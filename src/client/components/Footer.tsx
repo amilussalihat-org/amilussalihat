@@ -39,10 +39,14 @@ export function Footer() {
         <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
           {/* Brand */}
           <div className="md:col-span-4 space-y-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-700 text-amber-200 dark:bg-teal-500 dark:text-slate-950 font-bold">
-                ع
-              </div>
+            <div className="flex items-center gap-3">
+              <img
+                src="/logo.jpg"
+                alt="আমিলুস সালিহাত (Amilus Salihat) লোগো"
+                width={44}
+                height={44}
+                className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-teal-400/35"
+              />
               <div>
                 <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)]">
                   আমিলুস সালিহাত

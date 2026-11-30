@@ -1,0 +1,21 @@
+{
+  "name": "আমিলুস সালিহাত — Amilus Salihat",
+  "short_name": "Amilus Salihat",
+  "description": "কুরআন তিলাওয়াত, শব্দে শব্দে অনুবাদ, বাংলা উচ্চারণ, বাংলা ও ইংরেজি অনুবাদ এবং ইসলামী প্রবন্ধ পাঠের ডিজিটাল প্ল্যাটফর্ম।",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf8f4",
+  "theme_color": "#065f46",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

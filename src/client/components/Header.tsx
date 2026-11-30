@@ -80,15 +80,13 @@ export function Header() {
             className="flex items-center gap-3 group"
             onClick={() => setMobileOpen(false)}
           >
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-700 to-teal-800 text-amber-200 shadow-sm ring-1 ring-amber-400/30 dark:from-teal-500 dark:to-emerald-700 dark:text-slate-950">
-              <svg
-                viewBox="0 0 24 24"
-                className="h-5 w-5 fill-current"
-                aria-hidden="true"
-              >
-                <path d="M12 2l2.4 4.8 5.3.8-3.8 3.7.9 5.3L12 14l-4.8 2.6.9-5.3L4.3 7.6l5.3-.8L12 2z" />
-              </svg>
-            </div>
+            <img
+              src="/logo.jpg"
+              alt="আমিলুস সালিহাত (Amilus Salihat) লোগো"
+              width={44}
+              height={44}
+              className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-teal-400/35 transition-transform duration-200 group-hover:scale-105"
+            />
             <div className="leading-tight">
               <div className="font-bengali text-lg font-bold tracking-tight text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-teal-300 transition-colors">
                 আমিলুস সালিহাত
