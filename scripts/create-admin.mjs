@@ -62,20 +62,14 @@ ON CONFLICT(email) DO UPDATE SET
     "utf8"
   );
 
-  const wranglerBin = path.join(
-    rootDir,
-    "node_modules",
-    ".bin",
-    process.platform === "win32" ? "wrangler.cmd" : "wrangler"
-  );
+  const wranglerEntry = path.join(rootDir, "node_modules", "wrangler", "bin", "wrangler.js");
 
   execFileSync(
-    wranglerBin,
-    ["d1", "execute", "DB", isRemote ? "--remote" : "--local", "--file", tmpFile],
+    process.execPath,
+    [wranglerEntry, "d1", "execute", "DB", isRemote ? "--remote" : "--local", "--file", tmpFile],
     {
       cwd: rootDir,
       stdio: "inherit",
-      shell: process.platform === "win32",
     }
   );
   fs.unlinkSync(tmpFile);

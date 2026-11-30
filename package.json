@@ -15,7 +15,8 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "db:import-quran": "node scripts/import-quran.mjs",
-    "db:create-admin": "node scripts/create-admin.mjs"
+    "db:create-admin": "node scripts/create-admin.mjs",
+    "ship": "node scripts/ship.mjs"
   },
   "dependencies": {
     "hono": "^4.13.23",

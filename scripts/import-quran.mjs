@@ -75,12 +75,7 @@ async function main() {
   fs.mkdirSync(tmpDir, { recursive: true });
 
   console.log(`Importing ${surahs.length} Surah(s) to D1 (${targetFlag})...`);
-  const wranglerBin = path.join(
-    rootDir,
-    "node_modules",
-    ".bin",
-    process.platform === "win32" ? "wrangler.cmd" : "wrangler"
-  );
+  const wranglerEntry = path.join(rootDir, "node_modules", "wrangler", "bin", "wrangler.js");
 
   for (const surahNum of surahs) {
     console.log(`Downloading Surah ${surahNum}...`);
@@ -117,10 +112,9 @@ async function main() {
     for (let i = 0; i < statements.length; i += 250) {
       const chunkFile = path.join(tmpDir, `surah-${surahNum}-${i}.sql`);
       fs.writeFileSync(chunkFile, statements.slice(i, i + 250).join("\n"), "utf8");
-      execFileSync(wranglerBin, ["d1", "execute", "DB", targetFlag, "--file", chunkFile], {
+      execFileSync(process.execPath, [wranglerEntry, "d1", "execute", "DB", targetFlag, "--file", chunkFile], {
         cwd: rootDir,
         stdio: "inherit",
-        shell: process.platform === "win32",
       });
     }
     console.log(`Synced Surah ${surahNum} (${versesBn.length} ayahs).`);
