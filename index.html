@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="bn">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>আমিলুস সালিহাত | Amilus Salihat — Al-Quran, Word-by-Word & Reflections</title>
+    <meta
+      name="description"
+      content="আমিলুস সালিহাত (Amilus Salihat) — কুরআন তিলাওয়াত, শব্দে শব্দে অনুবাদ, বাংলা উচ্চারণ, বাংলা ও ইংরেজি অনুবাদ এবং ইসলামী প্রবন্ধ পাঠের আধুনিক ডিজিটাল প্ল্যাটফর্ম।"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Amiri:wght@400;700&family=Hind+Siliguri:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Scheherazade+New:wght@400;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("amilus_theme");
+          var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (saved === "dark" || (!saved && prefersDark)) {
+            document.documentElement.classList.add("dark");
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/client/main.tsx"></script>
+  </body>
+</html>

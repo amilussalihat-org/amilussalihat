@@ -1,0 +1,168 @@
+import { useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
+import { CheckCircle2, Mail, Send } from "lucide-react";
+import { apiFetch } from "../lib/api";
+
+export function Footer() {
+  const [email, setEmail] = useState("");
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  async function handleQuickSubscribe(e: FormEvent) {
+    e.preventDefault();
+    if (!email.trim()) return;
+    setSubmitting(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const res = await apiFetch<{ message: string }>("/api/subscribers", {
+        method: "POST",
+        body: JSON.stringify({
+          email: email.trim(),
+          preferred_language: "bn",
+          source: "footer",
+        }),
+      });
+      setStatusMessage(res.message);
+      setEmail("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Subscription failed.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <footer className="mt-16 border-t border-[var(--border-soft)] bg-[var(--bg-surface)]">
+      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
+          {/* Brand */}
+          <div className="md:col-span-4 space-y-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-700 text-amber-200 dark:bg-teal-500 dark:text-slate-950 font-bold">
+                ع
+              </div>
+              <div>
+                <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)]">
+                  আমিলুস সালিহাত
+                </h3>
+                <p className="text-xs uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                  Amilus Salihat
+                </p>
+              </div>
+            </div>
+            <p className="font-bengali text-sm leading-relaxed text-[var(--text-secondary)]">
+              পবিত্র কুরআনুল কারীম—শব্দে শব্দে অর্থ, বাংলা উচ্চারণ, বাংলা ও ইংরেজি অনুবাদ এবং
+              চিন্তাশীল ইসলামী প্রবন্ধ পাঠের একটি উন্মুক্ত ডিজিটাল প্ল্যাটফর্ম।
+            </p>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Powered by Cloudflare Workers &amp; D1 SQLite.
+            </p>
+          </div>
+
+          {/* Quick Quran Links */}
+          <div className="md:col-span-2 space-y-3">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+              কুরআন পাঠ (Quran)
+            </h4>
+            <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
+              <li>
+                <Link to="/surah/1" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                  সূরা আল-ফাতিহা (১)
+                </Link>
+              </li>
+              <li>
+                <Link to="/surah/67" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                  সূরা আল-মুলক (৬৭)
+                </Link>
+              </li>
+              <li>
+                <Link to="/surah/103" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                  সূরা আল-আসর (১০৩)
+                </Link>
+              </li>
+              <li>
+                <Link to="/surah/112" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                  সূরা আল-ইখলাস (১১২)
+                </Link>
+              </li>
+              <li>
+                <Link to="/" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                  সকল ১১৪ সূরা
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          {/* Platform Links */}
+          <div className="md:col-span-2 space-y-3">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+              প্ল্যাটফর্ম (Links)
+            </h4>
+            <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
+              <li>
+                <Link to="/articles" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                  প্রবন্ধ ও তাফসীর চিন্তা
+                </Link>
+              </li>
+              <li>
+                <Link to="/membership" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                  সদস্যপদ ও সাবস্ক্রিপশন
+                </Link>
+              </li>
+              <li>
+                <Link to="/admin" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                  অ্যাডমিন ড্যাশবোর্ড
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          {/* Newsletter Form */}
+          <div className="md:col-span-4 space-y-3">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+              নিউজলেটার সাবস্ক্রিপশন (Newsletter)
+            </h4>
+            <p className="font-bengali text-xs text-[var(--text-secondary)]">
+              সাপ্তাহিক কুরআনিক রিফ্লেকশন ও নতুন প্রবন্ধের আপডেট সরাসরি ইনবক্সে পেতে ইমেইল দিন।
+            </p>
+            <form onSubmit={handleQuickSubscribe} className="flex gap-2">
+              <div className="relative flex-1">
+                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-secondary)]" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="your@email.com"
+                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] py-2 pl-9 pr-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>{submitting ? "..." : "যুক্ত হোন"}</span>
+              </button>
+            </form>
+            {statusMessage && (
+              <p className="flex items-center gap-1.5 text-xs text-emerald-700 dark:text-teal-300">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>{statusMessage}</span>
+              </p>
+            )}
+            {error && <p className="text-xs text-rose-600 dark:text-rose-400">{error}</p>}
+          </div>
+        </div>
+
+        <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-[var(--border-soft)] pt-6 text-xs text-[var(--text-secondary)] sm:flex-row">
+          <p>© {new Date().getFullYear()} আমিলুস সালিহাত (Amilus Salihat). All rights reserved.</p>
+          <p>إِنَّ ٱلَّذِينَ ءَامَنُوا۟ وَعَمِلُوا۟ ٱلصَّـٰلِحَـٰتِ — Faith &amp; Righteous Action</p>
+        </div>
+      </div>
+    </footer>
+  );
+}

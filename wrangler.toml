@@ -1,0 +1,41 @@
+# Cloudflare Workers & D1 Configuration for আমিলুস সালিহাত (Amilus Salihat)
+# Production Workers URL: https://amilussalihat.amilussalihat-org.workers.dev
+
+name = "amilussalihat"
+main = "src/worker/index.ts"
+compatibility_date = "2026-11-30"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[assets]
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "amilussalihat"
+database_id = "80816053-c7ce-41cb-9ac4-918b6f25a5c9"
+migrations_dir = "migrations"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
+
+[vars]
+APP_NAME = "আমিলুস সালিহাত"
+APP_SUBTITLE = "Amilus Salihat"
+APP_URL = "https://amilussalihat.amilussalihat-org.workers.dev"
+AUTO_HYDRATE_QURAN = "true"
+ENVIRONMENT = "production"
+
+# Secrets (NEVER commit secrets here — set via `wrangler secret put` or `.dev.vars` locally):
+# - SESSION_SECRET
+# - ADMIN_EMAIL
+# - ADMIN_PASSWORD

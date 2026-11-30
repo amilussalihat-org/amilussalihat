@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+.vite/
+
+# Cloudflare Wrangler & local state
+.wrangler/
+.dev.vars
+.env
+.env.*
+!.dev.vars.example
+!.env.example
+
+# Generated worker types (optional to commit or ignore; keep ignored or regenerated via cf/wrangler types)
+# We regenerate worker-configuration.d.ts via `npm run types`
+
+# Logs & OS files
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db

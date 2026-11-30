@@ -1,0 +1,1402 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import {
+  BookOpen,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  Eye,
+  FileText,
+  LayoutDashboard,
+  Lock,
+  Plus,
+  RefreshCw,
+  Save,
+  Trash2,
+  Users,
+} from "lucide-react";
+import type {
+  Article,
+  Ayah,
+  AyahWord,
+  MemberProfile,
+  Subscriber,
+  Surah,
+} from "../../shared/types";
+import { toBengaliDigits } from "../../shared/transliteration";
+import { MarkdownRenderer } from "../components/MarkdownRenderer";
+import { useApp } from "../context/AppContext";
+import { apiFetch } from "../lib/api";
+
+interface AdminStats {
+  total_surahs: number;
+  loaded_surahs: number;
+  total_ayahs: number;
+  total_words: number;
+  published_articles: number;
+  draft_articles: number;
+  active_subscribers: number;
+  total_members: number;
+}
+
+type AdminTab = "overview" | "quran" | "articles" | "community";
+
+export function AdminPage() {
+  const { user, authLoading, refreshAuth, logout } = useApp();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const initialTab = (searchParams.get("tab") as AdminTab) || "overview";
+  const [tab, setTab] = useState<AdminTab>(
+    ["overview", "quran", "articles", "community"].includes(initialTab) ? initialTab : "overview"
+  );
+
+  // Admin Login Form
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loggingIn, setLoggingIn] = useState(false);
+
+  // Overview & Sync
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [syncSurahNum, setSyncSurahNum] = useState(1);
+  const [syncOverwrite, setSyncOverwrite] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+
+  // Quran Live Editor
+  const [surahs, setSurahs] = useState<Surah[]>([]);
+  const [selectedSurahNum, setSelectedSurahNum] = useState<number>(
+    Number.parseInt(searchParams.get("surah") ?? "1", 10) || 1
+  );
+  const [surahMeta, setSurahMeta] = useState<Surah | null>(null);
+  const [ayahs, setAyahs] = useState<Ayah[]>([]);
+  const [selectedAyahId, setSelectedAyahId] = useState<number | "new" | null>(null);
+  const [ayahDraft, setAyahDraft] = useState<{
+    surah_number: number;
+    ayah_number: number;
+    arabic_text: string;
+    transliteration: string;
+    transliteration_bn: string;
+    translation_bn: string;
+    translation_en: string;
+    tafsir_note_bn: string;
+    tafsir_note_en: string;
+    words: Array<Omit<AyahWord, "id" | "ayah_id" | "surah_number" | "ayah_number"> & { id?: number }>;
+  } | null>(null);
+  const [quranSaving, setQuranSaving] = useState(false);
+  const [quranStatus, setQuranStatus] = useState<string | null>(null);
+
+  // Articles Manager
+  const [articles, setArticles] = useState<Article[]>([]);
+  const [editingArticleId, setEditingArticleId] = useState<number | "new">("new");
+  const [articleForm, setArticleForm] = useState({
+    slug: "",
+    title: "",
+    title_bn: "",
+    category: "Quranic Reflections",
+    author_name: "আমিলুস সালিহাত সম্পাদকীয়",
+    excerpt: "",
+    content: "",
+    is_published: true,
+  });
+  const [previewMarkdown, setPreviewMarkdown] = useState(false);
+  const [articleStatus, setArticleStatus] = useState<string | null>(null);
+  const [articleSaving, setArticleSaving] = useState(false);
+
+  // Community (Subscribers & Members)
+  const [subscribers, setSubscribers] = useState<Subscriber[]>([]);
+  const [members, setMembers] = useState<MemberProfile[]>([]);
+
+  const isAdmin = user?.role === "admin";
+
+  const loadOverviewAndSurahs = useCallback(async () => {
+    if (!isAdmin) return;
+    const [ov, su] = await Promise.all([
+      apiFetch<{ stats: AdminStats }>("/api/admin/overview"),
+      apiFetch<{ surahs: Surah[] }>("/api/surahs"),
+    ]);
+    setStats(ov.stats);
+    setSurahs(su.surahs);
+  }, [isAdmin]);
+
+  const loadSurahForEditor = useCallback(
+    async (num: number) => {
+      if (!isAdmin) return;
+      const res = await apiFetch<{ surah: Surah; ayahs: Ayah[] }>(`/api/surahs/${num}`);
+      setSurahMeta(res.surah);
+      setAyahs(res.ayahs);
+
+      const paramAyahNum = Number.parseInt(searchParams.get("ayah") ?? "0", 10);
+      const targetAyah =
+        (paramAyahNum > 0
+          ? res.ayahs.find((a) => a.ayah_number === paramAyahNum)
+          : undefined) ?? res.ayahs[0];
+
+      if (targetAyah) {
+        selectAyahForEdit(targetAyah);
+      } else {
+        setSelectedAyahId(null);
+        setAyahDraft(null);
+      }
+    },
+    [isAdmin, searchParams]
+  );
+
+  const loadArticles = useCallback(async () => {
+    if (!isAdmin) return;
+    const res = await apiFetch<{ articles: Article[] }>("/api/admin/articles");
+    setArticles(res.articles);
+    const paramArticleId = Number.parseInt(searchParams.get("articleId") ?? "0", 10);
+    if (paramArticleId > 0) {
+      const target = res.articles.find((a) => a.id === paramArticleId);
+      if (target) loadArticleIntoForm(target);
+    }
+  }, [isAdmin, searchParams]);
+
+  const loadCommunity = useCallback(async () => {
+    if (!isAdmin) return;
+    const [subRes, memRes] = await Promise.all([
+      apiFetch<{ subscribers: Subscriber[] }>("/api/admin/subscribers"),
+      apiFetch<{ members: MemberProfile[] }>("/api/admin/members"),
+    ]);
+    setSubscribers(subRes.subscribers);
+    setMembers(memRes.members);
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    void loadOverviewAndSurahs();
+  }, [isAdmin, loadOverviewAndSurahs]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    if (tab === "quran") void loadSurahForEditor(selectedSurahNum);
+    if (tab === "articles") void loadArticles();
+    if (tab === "community") void loadCommunity();
+  }, [isAdmin, tab, selectedSurahNum, loadSurahForEditor, loadArticles, loadCommunity]);
+
+  function switchTab(next: AdminTab) {
+    setTab(next);
+    setSearchParams({ tab: next });
+  }
+
+  function selectAyahForEdit(ayah: Ayah) {
+    setSelectedAyahId(ayah.id);
+    setAyahDraft({
+      surah_number: ayah.surah_number,
+      ayah_number: ayah.ayah_number,
+      arabic_text: ayah.arabic_text,
+      transliteration: ayah.transliteration,
+      transliteration_bn: ayah.transliteration_bn,
+      translation_bn: ayah.translation_bn,
+      translation_en: ayah.translation_en,
+      tafsir_note_bn: ayah.tafsir_note_bn ?? "",
+      tafsir_note_en: ayah.tafsir_note_en ?? "",
+      words: (ayah.words ?? []).map((w) => ({
+        id: w.id,
+        word_position: w.word_position,
+        arabic_word: w.arabic_word,
+        transliteration: w.transliteration,
+        transliteration_bn: w.transliteration_bn,
+        meaning_bn: w.meaning_bn,
+        meaning_en: w.meaning_en,
+        audio_url: w.audio_url,
+      })),
+    });
+    setQuranStatus(null);
+  }
+
+  function startNewAyah() {
+    const nextNum = ayahs.length > 0 ? Math.max(...ayahs.map((a) => a.ayah_number)) + 1 : 1;
+    setSelectedAyahId("new");
+    setAyahDraft({
+      surah_number: selectedSurahNum,
+      ayah_number: nextNum,
+      arabic_text: "",
+      transliteration: "",
+      transliteration_bn: "",
+      translation_bn: "",
+      translation_en: "",
+      tafsir_note_bn: "",
+      tafsir_note_en: "",
+      words: [],
+    });
+    setQuranStatus(null);
+  }
+
+  function loadArticleIntoForm(art: Article) {
+    setEditingArticleId(art.id);
+    setArticleForm({
+      slug: art.slug,
+      title: art.title,
+      title_bn: art.title_bn,
+      category: art.category,
+      author_name: art.author_name,
+      excerpt: art.excerpt,
+      content: art.content,
+      is_published: art.is_published === 1,
+    });
+    setArticleStatus(null);
+  }
+
+  function resetArticleForm() {
+    setEditingArticleId("new");
+    setArticleForm({
+      slug: "",
+      title: "",
+      title_bn: "",
+      category: "Quranic Reflections",
+      author_name: "আমিলুস সালিহাত সম্পাদকীয়",
+      excerpt: "",
+      content: "",
+      is_published: true,
+    });
+    setArticleStatus(null);
+  }
+
+  async function handleAdminLogin(e: FormEvent) {
+    e.preventDefault();
+    setLoggingIn(true);
+    setLoginError(null);
+    try {
+      const res = await apiFetch<{ user: MemberProfile }>("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
+      });
+      await refreshAuth();
+      if (res.user.role !== "admin") {
+        setLoginError("Signed in account does not have admin privileges.");
+      }
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : "Invalid admin credentials.");
+    } finally {
+      setLoggingIn(false);
+    }
+  }
+
+  async function handleSyncSurah(e: FormEvent) {
+    e.preventDefault();
+    setSyncing(true);
+    setSyncMessage(null);
+    try {
+      const res = await apiFetch<{ importedAyahs: number; importedWords: number }>(
+        `/api/admin/surahs/${syncSurahNum}/sync`,
+        {
+          method: "POST",
+          body: JSON.stringify({ overwrite: syncOverwrite }),
+        }
+      );
+      setSyncMessage(
+        `Surah ${syncSurahNum} synced into D1: ${res.importedAyahs} ayahs, ${res.importedWords} words.`
+      );
+      await loadOverviewAndSurahs();
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? err.message : "Sync failed.");
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  async function handleSaveSurahMeta(e: FormEvent) {
+    e.preventDefault();
+    if (!surahMeta) return;
+    setQuranSaving(true);
+    setQuranStatus(null);
+    try {
+      const res = await apiFetch<{ surah: Surah }>(
+        `/api/admin/surahs/${surahMeta.surah_number}`,
+        {
+          method: "PUT",
+          body: JSON.stringify(surahMeta),
+        }
+      );
+      setSurahMeta(res.surah);
+      setQuranStatus(`Surah ${res.surah.surah_number} metadata saved to D1.`);
+    } catch (err) {
+      setQuranStatus(err instanceof Error ? err.message : "Failed to save Surah metadata.");
+    } finally {
+      setQuranSaving(false);
+    }
+  }
+
+  async function handleSaveAyah(e: FormEvent) {
+    e.preventDefault();
+    if (!ayahDraft) return;
+    setQuranSaving(true);
+    setQuranStatus(null);
+    try {
+      const payload = {
+        ...ayahDraft,
+        words: ayahDraft.words.map((w, idx) => ({
+          ...w,
+          word_position: idx + 1,
+        })),
+      };
+
+      const res =
+        selectedAyahId === "new"
+          ? await apiFetch<{ ayah: Ayah }>("/api/admin/ayahs", {
+              method: "POST",
+              body: JSON.stringify(payload),
+            })
+          : await apiFetch<{ ayah: Ayah }>(`/api/admin/ayahs/${selectedAyahId}`, {
+              method: "PUT",
+              body: JSON.stringify(payload),
+            });
+
+      await loadSurahForEditor(selectedSurahNum);
+      if (res.ayah) selectAyahForEdit(res.ayah);
+      setQuranStatus(`Ayah ${ayahDraft.surah_number}:${ayahDraft.ayah_number} & WBW saved to D1.`);
+    } catch (err) {
+      setQuranStatus(err instanceof Error ? err.message : "Failed to save Ayah.");
+    } finally {
+      setQuranSaving(false);
+    }
+  }
+
+  async function handleSaveArticle(e: FormEvent) {
+    e.preventDefault();
+    setArticleSaving(true);
+    setArticleStatus(null);
+    try {
+      const body = {
+        ...articleForm,
+        slug: articleForm.slug.trim() || undefined,
+      };
+      const res =
+        editingArticleId === "new"
+          ? await apiFetch<{ article: Article }>("/api/admin/articles", {
+              method: "POST",
+              body: JSON.stringify(body),
+            })
+          : await apiFetch<{ article: Article }>(`/api/admin/articles/${editingArticleId}`, {
+              method: "PUT",
+              body: JSON.stringify(body),
+            });
+      await loadArticles();
+      loadArticleIntoForm(res.article);
+      setArticleStatus("Article saved to D1.");
+    } catch (err) {
+      setArticleStatus(err instanceof Error ? err.message : "Failed to save article.");
+    } finally {
+      setArticleSaving(false);
+    }
+  }
+
+  async function handleToggleArticlePublish(art: Article) {
+    await apiFetch<{ article: Article }>(`/api/admin/articles/${art.id}/publish`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_published: art.is_published === 0 }),
+    });
+    await loadArticles();
+  }
+
+  async function handleDeleteArticle(art: Article) {
+    if (!window.confirm(`Delete "${art.title}" permanently from D1?`)) return;
+    await apiFetch(`/api/admin/articles/${art.id}`, { method: "DELETE" });
+    if (editingArticleId === art.id) resetArticleForm();
+    await loadArticles();
+  }
+
+  async function handleMemberUpdate(
+    memberId: number,
+    patch: Partial<Pick<MemberProfile, "membership_tier" | "membership_status" | "role">>
+  ) {
+    await apiFetch(`/api/admin/members/${memberId}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+    await loadCommunity();
+  }
+
+  function exportSubscribersCsv() {
+    const header = "email,name,preferred_language,status,source,created_at";
+    const rows = subscribers.map((s) =>
+      [s.email, s.name, s.preferred_language, s.status, s.source, s.created_at]
+        .map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`)
+        .join(",")
+    );
+    const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "amilussalihat-subscribers.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  if (authLoading) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-16 text-center text-sm text-[var(--text-secondary)]">
+        Checking session...
+      </div>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-16">
+        <div className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-8 shadow-lg space-y-6">
+          <div className="text-center space-y-2">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-700/10 text-emerald-700 dark:bg-teal-400/15 dark:text-teal-300">
+              <Lock className="h-6 w-6" />
+            </div>
+            <h1 className="font-bengali text-2xl font-bold">অ্যাডমিন প্যানেল লগইন</h1>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Protected Cloudflare D1 Live Editor for আমিলুস সালিহাত
+            </p>
+          </div>
+
+          {user && user.role !== "admin" && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+              <span>Signed in as member ({user.email}). Admin role required.</span>
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="font-bold underline cursor-pointer"
+              >
+                Sign out
+              </button>
+            </div>
+          )}
+
+          <form onSubmit={handleAdminLogin} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                Admin Email
+              </label>
+              <input
+                type="email"
+                required
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                placeholder="admin@amilussalihat.org"
+                className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                Admin Password
+              </label>
+              <input
+                type="password"
+                required
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            {loginError && (
+              <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400">
+                {loginError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={loggingIn}
+              className="w-full rounded-xl bg-emerald-700 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 cursor-pointer"
+            >
+              {loggingIn ? "যাচাই হচ্ছে..." : "অ্যাডমিন ড্যাশবোর্ডে প্রবেশ করুন"}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
+      {/* Top Admin Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--border-soft)] pb-5">
+        <div>
+          <h1 className="font-bengali text-2xl sm:text-3xl font-bold">
+            অ্যাডমিন কন্ট্রোল ও লাইভ D1 এডিটর
+          </h1>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Signed in as <span className="font-semibold">{user.email}</span> • Changes save
+            directly to Cloudflare D1
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: "overview", label: "Overview & Sync", icon: LayoutDashboard },
+            { id: "quran", label: "Quran & WBW Editor", icon: BookOpen },
+            { id: "articles", label: "Articles / Blog", icon: FileText },
+            { id: "community", label: "Subscribers & Members", icon: Users },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => switchTab(item.id as AdminTab)}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold border transition-colors cursor-pointer ${
+                  tab === item.id
+                    ? "border-emerald-700 bg-emerald-700 text-white dark:border-teal-400 dark:bg-teal-500 dark:text-slate-950"
+                    : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* TAB 1: Overview & Sync */}
+      {tab === "overview" && (
+        <div className="space-y-8">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            {[
+              { label: "Total Surahs", value: stats?.total_surahs ?? 0 },
+              { label: "Loaded Surahs (D1)", value: stats?.loaded_surahs ?? 0 },
+              { label: "Ayahs in D1", value: stats?.total_ayahs ?? 0 },
+              { label: "WBW Words in D1", value: stats?.total_words ?? 0 },
+              { label: "Published Articles", value: stats?.published_articles ?? 0 },
+              { label: "Draft Articles", value: stats?.draft_articles ?? 0 },
+              { label: "Active Subscribers", value: stats?.active_subscribers ?? 0 },
+              { label: "Registered Members", value: stats?.total_members ?? 0 },
+            ].map((card) => (
+              <div
+                key={card.label}
+                className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-5"
+              >
+                <div className="text-xs text-[var(--text-secondary)]">{card.label}</div>
+                <div className="mt-1 text-2xl font-bold text-emerald-700 dark:text-teal-300">
+                  {card.value}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
+            <h2 className="font-bengali text-lg font-bold">
+              যেকোনো সূরা D1-এ সিঙ্ক / ইম্পোর্ট করুন (Surah Importer)
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Fetch verified Uthmani Arabic, Word-by-Word Bengali &amp; English meanings,
+              transliteration, and Ayah translations into Cloudflare D1 for live editing.
+            </p>
+            <form onSubmit={handleSyncSurah} className="flex flex-wrap items-center gap-3">
+              <select
+                value={syncSurahNum}
+                onChange={(e) => setSyncSurahNum(Number(e.target.value))}
+                className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+              >
+                {surahs.map((s) => (
+                  <option key={s.surah_number} value={s.surah_number}>
+                    {s.surah_number}. {s.name_bengali} ({s.name_simple})
+                  </option>
+                ))}
+              </select>
+
+              <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={syncOverwrite}
+                  onChange={(e) => setSyncOverwrite(e.target.checked)}
+                />
+                <span>Overwrite existing D1 edits</span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={syncing}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+                <span>{syncing ? "Syncing..." : "Sync Surah to D1"}</span>
+              </button>
+            </form>
+
+            {syncMessage && (
+              <p className="text-xs font-medium text-emerald-700 dark:text-teal-300">
+                {syncMessage}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: Quran & Word-by-Word Live Editor */}
+      {tab === "quran" && (
+        <div className="space-y-6">
+          {/* Surah Selector & Metadata Editor */}
+          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <label className="text-xs font-semibold text-[var(--text-secondary)]">
+                  সূরা নির্বাচন করুন:
+                </label>
+                <select
+                  value={selectedSurahNum}
+                  onChange={(e) => setSelectedSurahNum(Number(e.target.value))}
+                  className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm font-medium"
+                >
+                  {surahs.map((s) => (
+                    <option key={s.surah_number} value={s.surah_number}>
+                      {s.surah_number}. {s.name_bengali} ({s.name_simple})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={startNewAyah}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/30 bg-emerald-700/10 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-teal-300 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add New Ayah</span>
+                </button>
+                <Link
+                  to={`/surah/${selectedSurahNum}`}
+                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-soft)] px-3 py-1.5 text-xs font-semibold hover:border-emerald-600/50"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Open Reader</span>
+                </Link>
+              </div>
+            </div>
+
+            {surahMeta && (
+              <details className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-4">
+                <summary className="cursor-pointer text-xs font-bold text-[var(--text-primary)]">
+                  Edit Surah #{surahMeta.surah_number} Metadata ({surahMeta.name_bengali})
+                </summary>
+                <form onSubmit={handleSaveSurahMeta} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1">Bengali Name</label>
+                    <input
+                      type="text"
+                      value={surahMeta.name_bengali}
+                      onChange={(e) =>
+                        setSurahMeta({ ...surahMeta, name_bengali: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1">English Meaning</label>
+                    <input
+                      type="text"
+                      value={surahMeta.name_english}
+                      onChange={(e) =>
+                        setSurahMeta({ ...surahMeta, name_english: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1">Summary (Bengali)</label>
+                    <textarea
+                      rows={2}
+                      value={surahMeta.summary_bn}
+                      onChange={(e) => setSurahMeta({ ...surahMeta, summary_bn: e.target.value })}
+                      className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1">Summary (English)</label>
+                    <textarea
+                      rows={2}
+                      value={surahMeta.summary_en}
+                      onChange={(e) => setSurahMeta({ ...surahMeta, summary_en: e.target.value })}
+                      className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <button
+                      type="submit"
+                      disabled={quranSaving}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      <span>Save Surah Metadata</span>
+                    </button>
+                  </div>
+                </form>
+              </details>
+            )}
+          </div>
+
+          {/* Ayah Picker + Live Editor Grid */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            {/* Ayah List */}
+            <div className="lg:col-span-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] overflow-hidden self-start">
+              <div className="border-b border-[var(--border-soft)] px-4 py-3 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                Ayahs ({ayahs.length})
+              </div>
+              <div className="max-h-[65vh] overflow-y-auto divide-y divide-[var(--border-soft)]/60">
+                {ayahs.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => selectAyahForEdit(a)}
+                    className={`w-full px-4 py-2.5 text-left transition-colors cursor-pointer ${
+                      selectedAyahId === a.id
+                        ? "bg-emerald-700/10 text-emerald-800 dark:bg-teal-400/15 dark:text-teal-200"
+                        : "hover:bg-[var(--bg-subtle)]/50"
+                    }`}
+                  >
+                    <div className="text-xs font-bold">
+                      {a.verse_key} ({toBengaliDigits(a.ayah_number)})
+                    </div>
+                    <div className="font-arabic text-sm truncate text-right">{a.arabic_text}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Ayah & WBW Form */}
+            <div className="lg:col-span-9">
+              {!ayahDraft ? (
+                <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-10 text-center text-sm text-[var(--text-secondary)]">
+                  Select an Ayah on the left or click “Add New Ayah” to edit directly in D1.
+                </div>
+              ) : (
+                <form
+                  onSubmit={handleSaveAyah}
+                  className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-3">
+                    <h3 className="font-bengali text-lg font-bold">
+                      {selectedAyahId === "new"
+                        ? `New Ayah (${ayahDraft.surah_number}:${ayahDraft.ayah_number})`
+                        : `Editing Ayah ${ayahDraft.surah_number}:${ayahDraft.ayah_number}`}
+                    </h3>
+                    {quranStatus && (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-teal-300">
+                        <CheckCircle2 className="h-4 w-4" />
+                        {quranStatus}
+                      </span>
+                    )}
+                  </div>
+
+                  {selectedAyahId === "new" && (
+                    <div className="w-40">
+                      <label className="block text-xs font-semibold mb-1">Ayah Number</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={286}
+                        value={ayahDraft.ayah_number}
+                        onChange={(e) =>
+                          setAyahDraft({
+                            ...ayahDraft,
+                            ayah_number: Number.parseInt(e.target.value, 10) || 1,
+                          })
+                        }
+                        className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Arabic Text (Uthmani)</label>
+                    <textarea
+                      rows={2}
+                      required
+                      dir="rtl"
+                      value={ayahDraft.arabic_text}
+                      onChange={(e) => setAyahDraft({ ...ayahDraft, arabic_text: e.target.value })}
+                      className="font-arabic w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-4 py-2.5 text-2xl leading-relaxed"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">
+                        বাংলা উচ্চারণ (Bengali Transliteration)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={ayahDraft.transliteration_bn}
+                        onChange={(e) =>
+                          setAyahDraft({ ...ayahDraft, transliteration_bn: e.target.value })
+                        }
+                        className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">
+                        Latin Transliteration
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={ayahDraft.transliteration}
+                        onChange={(e) =>
+                          setAyahDraft({ ...ayahDraft, transliteration: e.target.value })
+                        }
+                        className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">
+                        বাংলা অনুবাদ (Bengali Translation)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={ayahDraft.translation_bn}
+                        onChange={(e) =>
+                          setAyahDraft({ ...ayahDraft, translation_bn: e.target.value })
+                        }
+                        className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">
+                        English Translation
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={ayahDraft.translation_en}
+                        onChange={(e) =>
+                          setAyahDraft({ ...ayahDraft, translation_en: e.target.value })
+                        }
+                        className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">
+                        Tafsir / Editorial Note (Bengali)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={ayahDraft.tafsir_note_bn}
+                        onChange={(e) =>
+                          setAyahDraft({ ...ayahDraft, tafsir_note_bn: e.target.value })
+                        }
+                        className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">
+                        Tafsir / Editorial Note (English)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={ayahDraft.tafsir_note_en}
+                        onChange={(e) =>
+                          setAyahDraft({ ...ayahDraft, tafsir_note_en: e.target.value })
+                        }
+                        className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Word-by-Word Live Editor */}
+                  <div className="space-y-3 pt-3 border-t border-[var(--border-soft)]">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        Word-by-Word Editor ({ayahDraft.words.length} words)
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAyahDraft({
+                            ...ayahDraft,
+                            words: [
+                              ...ayahDraft.words,
+                              {
+                                word_position: ayahDraft.words.length + 1,
+                                arabic_word: "",
+                                transliteration: "",
+                                transliteration_bn: "",
+                                meaning_bn: "",
+                                meaning_en: "",
+                                audio_url: "",
+                              },
+                            ],
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-soft)] px-2.5 py-1 text-xs font-semibold hover:bg-[var(--bg-subtle)] cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Add Word</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {ayahDraft.words.map((w, idx) => (
+                        <div
+                          key={idx}
+                          className="grid grid-cols-1 gap-2 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-3 sm:grid-cols-12 items-center"
+                        >
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10px] text-[var(--text-secondary)]">
+                              Arabic #{idx + 1}
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              dir="rtl"
+                              value={w.arabic_word}
+                              onChange={(e) => {
+                                const next = [...ayahDraft.words];
+                                next[idx] = { ...w, arabic_word: e.target.value };
+                                setAyahDraft({ ...ayahDraft, words: next });
+                              }}
+                              className="font-arabic w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2 py-1 text-lg"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10px] text-[var(--text-secondary)]">
+                              উচ্চারণ (BN)
+                            </label>
+                            <input
+                              type="text"
+                              value={w.transliteration_bn}
+                              onChange={(e) => {
+                                const next = [...ayahDraft.words];
+                                next[idx] = { ...w, transliteration_bn: e.target.value };
+                                setAyahDraft({ ...ayahDraft, words: next });
+                              }}
+                              className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10px] text-[var(--text-secondary)]">
+                              Translit (EN)
+                            </label>
+                            <input
+                              type="text"
+                              value={w.transliteration}
+                              onChange={(e) => {
+                                const next = [...ayahDraft.words];
+                                next[idx] = { ...w, transliteration: e.target.value };
+                                setAyahDraft({ ...ayahDraft, words: next });
+                              }}
+                              className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div className="sm:col-span-3">
+                            <label className="block text-[10px] text-[var(--text-secondary)]">
+                              শব্দার্থ (বাংলা)
+                            </label>
+                            <input
+                              type="text"
+                              value={w.meaning_bn}
+                              onChange={(e) => {
+                                const next = [...ayahDraft.words];
+                                next[idx] = { ...w, meaning_bn: e.target.value };
+                                setAyahDraft({ ...ayahDraft, words: next });
+                              }}
+                              className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10px] text-[var(--text-secondary)]">
+                              Meaning (EN)
+                            </label>
+                            <input
+                              type="text"
+                              value={w.meaning_en}
+                              onChange={(e) => {
+                                const next = [...ayahDraft.words];
+                                next[idx] = { ...w, meaning_en: e.target.value };
+                                setAyahDraft({ ...ayahDraft, words: next });
+                              }}
+                              className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div className="sm:col-span-1 flex justify-end pt-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = ayahDraft.words.filter((_, i) => i !== idx);
+                                setAyahDraft({ ...ayahDraft, words: next });
+                              }}
+                              className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                              aria-label="Remove word"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-3 pt-2">
+                    <button
+                      type="submit"
+                      disabled={quranSaving}
+                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 cursor-pointer"
+                    >
+                      <Save className="h-4 w-4" />
+                      <span>{quranSaving ? "Saving to D1..." : "Save Ayah & Words to D1"}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: Articles Manager */}
+      {tab === "articles" && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Article List */}
+          <div className="lg:col-span-4 space-y-3">
+            <button
+              type="button"
+              onClick={resetArticleForm}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 dark:bg-teal-500 dark:text-slate-950 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              <span>নতুন প্রবন্ধ লিখুন (New Article)</span>
+            </button>
+
+            <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] divide-y divide-[var(--border-soft)] overflow-hidden">
+              {articles.map((art) => (
+                <div
+                  key={art.id}
+                  className={`p-3.5 space-y-2 ${
+                    editingArticleId === art.id ? "bg-emerald-700/5 dark:bg-teal-400/10" : ""
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => loadArticleIntoForm(art)}
+                      className="text-left cursor-pointer"
+                    >
+                      <div className="font-bengali text-sm font-bold text-[var(--text-primary)] line-clamp-1">
+                        {art.title_bn || art.title}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-secondary)] line-clamp-1">
+                        {art.title}
+                      </div>
+                    </button>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        art.is_published === 1
+                          ? "bg-emerald-700/15 text-emerald-800 dark:text-teal-300"
+                          : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                      }`}
+                    >
+                      {art.is_published === 1 ? "Published" : "Draft"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleArticlePublish(art)}
+                      className="rounded-lg border border-[var(--border-soft)] px-2 py-1 font-medium hover:bg-[var(--bg-subtle)] cursor-pointer"
+                    >
+                      {art.is_published === 1 ? "Unpublish" : "Publish"}
+                    </button>
+                    <Link
+                      to={`/articles/${art.slug}`}
+                      className="rounded-lg border border-[var(--border-soft)] px-2 py-1 font-medium hover:bg-[var(--bg-subtle)]"
+                    >
+                      View
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteArticle(art)}
+                      className="ml-auto text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Article Editor */}
+          <div className="lg:col-span-8">
+            <form
+              onSubmit={handleSaveArticle}
+              className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-3">
+                <h2 className="font-bengali text-lg font-bold">
+                  {editingArticleId === "new" ? "নতুন প্রবন্ধ তৈরি" : "প্রবন্ধ সম্পাদনা"}
+                </h2>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMarkdown((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-soft)] px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>{previewMarkdown ? "Edit Markdown" : "Preview"}</span>
+                  </button>
+                  {articleStatus && (
+                    <span className="text-xs font-semibold text-emerald-700 dark:text-teal-300">
+                      ✓ {articleStatus}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">
+                    English / Primary Title *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={articleForm.title}
+                    onChange={(e) => setArticleForm({ ...articleForm, title: e.target.value })}
+                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">
+                    বাংলা শিরোনাম (Bengali Title)
+                  </label>
+                  <input
+                    type="text"
+                    value={articleForm.title_bn}
+                    onChange={(e) => setArticleForm({ ...articleForm, title_bn: e.target.value })}
+                    className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Category</label>
+                  <input
+                    type="text"
+                    required
+                    value={articleForm.category}
+                    onChange={(e) => setArticleForm({ ...articleForm, category: e.target.value })}
+                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">
+                    Slug (optional auto-generated)
+                  </label>
+                  <input
+                    type="text"
+                    value={articleForm.slug}
+                    onChange={(e) => setArticleForm({ ...articleForm, slug: e.target.value })}
+                    placeholder="my-article-slug"
+                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Author Name</label>
+                  <input
+                    type="text"
+                    value={articleForm.author_name}
+                    onChange={(e) =>
+                      setArticleForm({ ...articleForm, author_name: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="flex items-end pb-2">
+                  <label className="inline-flex items-center gap-2 text-sm font-medium cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={articleForm.is_published}
+                      onChange={(e) =>
+                        setArticleForm({ ...articleForm, is_published: e.target.checked })
+                      }
+                    />
+                    <span>Publish immediately (প্রকাশ করুন)</span>
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Short Excerpt</label>
+                <textarea
+                  rows={2}
+                  value={articleForm.excerpt}
+                  onChange={(e) => setArticleForm({ ...articleForm, excerpt: e.target.value })}
+                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  Article Content (Markdown supported) *
+                </label>
+                {previewMarkdown ? (
+                  <div className="min-h-[260px] rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-5">
+                    <MarkdownRenderer content={articleForm.content} />
+                  </div>
+                ) : (
+                  <textarea
+                    rows={12}
+                    required
+                    value={articleForm.content}
+                    onChange={(e) => setArticleForm({ ...articleForm, content: e.target.value })}
+                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm font-mono"
+                  />
+                )}
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={articleSaving}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 cursor-pointer"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>{articleSaving ? "Saving..." : "Save Article to D1"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: Subscribers & Members */}
+      {tab === "community" && (
+        <div className="space-y-8">
+          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bengali text-lg font-bold">
+                নিউজলেটার সাবস্ক্রাইবার ({subscribers.length})
+              </h2>
+              <button
+                type="button"
+                onClick={exportSubscribersCsv}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-soft)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export CSV</span>
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[var(--border-soft)] text-[var(--text-secondary)]">
+                  <tr>
+                    <th className="py-2 pr-4">Email</th>
+                    <th className="py-2 pr-4">Name</th>
+                    <th className="py-2 pr-4">Language</th>
+                    <th className="py-2 pr-4">Status</th>
+                    <th className="py-2 pr-4">Source</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-soft)]/50">
+                  {subscribers.map((s) => (
+                    <tr key={s.id}>
+                      <td className="py-2.5 pr-4 font-medium">{s.email}</td>
+                      <td className="py-2.5 pr-4">{s.name || "—"}</td>
+                      <td className="py-2.5 pr-4 uppercase">{s.preferred_language}</td>
+                      <td className="py-2.5 pr-4">{s.status}</td>
+                      <td className="py-2.5 pr-4">{s.source}</td>
+                    </tr>
+                  ))}
+                  {subscribers.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-[var(--text-secondary)]">
+                        No subscribers yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
+            <h2 className="font-bengali text-lg font-bold">
+              নিবন্ধিত সদস্যবৃন্দ ({members.length})
+            </h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[var(--border-soft)] text-[var(--text-secondary)]">
+                  <tr>
+                    <th className="py-2 pr-4">Name</th>
+                    <th className="py-2 pr-4">Email</th>
+                    <th className="py-2 pr-4">Role</th>
+                    <th className="py-2 pr-4">Tier</th>
+                    <th className="py-2 pr-4">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-soft)]/50">
+                  {members.map((m) => (
+                    <tr key={m.email}>
+                      <td className="py-2.5 pr-4 font-medium">{m.full_name}</td>
+                      <td className="py-2.5 pr-4">{m.email}</td>
+                      <td className="py-2.5 pr-4">
+                        <select
+                          value={m.role}
+                          onChange={(e) =>
+                            m.id &&
+                            void handleMemberUpdate(m.id, {
+                              role: e.target.value as MemberProfile["role"],
+                            })
+                          }
+                          className="rounded border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1"
+                        >
+                          <option value="member">member</option>
+                          <option value="admin">admin</option>
+                        </select>
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <select
+                          value={m.membership_tier}
+                          onChange={(e) =>
+                            m.id &&
+                            void handleMemberUpdate(m.id, {
+                              membership_tier: e.target.value as MemberProfile["membership_tier"],
+                            })
+                          }
+                          className="rounded border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1"
+                        >
+                          <option value="free">free</option>
+                          <option value="supporter">supporter</option>
+                          <option value="patron">patron</option>
+                        </select>
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <select
+                          value={m.membership_status}
+                          onChange={(e) =>
+                            m.id &&
+                            void handleMemberUpdate(m.id, {
+                              membership_status: e.target
+                                .value as MemberProfile["membership_status"],
+                            })
+                          }
+                          className="rounded border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1"
+                        >
+                          <option value="active">active</option>
+                          <option value="pending">pending</option>
+                          <option value="cancelled">cancelled</option>
+                          <option value="suspended">suspended</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                  {members.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-[var(--text-secondary)]">
+                        No registered members yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

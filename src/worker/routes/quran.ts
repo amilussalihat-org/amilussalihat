@@ -1,0 +1,178 @@
+import { Hono } from "hono";
+import type { Surah } from "../../shared/types";
+import type { AppEnv } from "../lib/auth";
+import { hydrateSurahIntoDb, loadSurahWithAyahs } from "../lib/quran-hydrator";
+
+export const quranRoutes = new Hono<AppEnv>();
+
+// GET /api/surahs - List all 114 Surahs with optional search/filter and loaded ayah counts
+quranRoutes.get("/surahs", async (c) => {
+  const q = (c.req.query("q") ?? "").trim();
+  const place = (c.req.query("place") ?? "").trim().toLowerCase();
+
+  let sql = `
+    SELECT s.*, COALESCE(a.loaded_count, 0) AS loaded_ayahs
+    FROM surahs s
+    LEFT JOIN (
+      SELECT surah_number, COUNT(*) AS loaded_count
+      FROM ayahs
+      GROUP BY surah_number
+    ) a ON a.surah_number = s.surah_number
+    WHERE 1=1
+  `;
+  const params: Array<string | number> = [];
+
+  if (place === "makkah" || place === "madinah") {
+    sql += " AND s.revelation_place = ?";
+    params.push(place);
+  }
+
+  if (q) {
+    const num = Number.parseInt(q, 10);
+    const pattern = `%${q}%`;
+    if (Number.isFinite(num) && String(num) === q) {
+      sql += " AND (s.surah_number = ? OR s.name_simple LIKE ? OR s.name_bengali LIKE ?)";
+      params.push(num, pattern, pattern);
+    } else {
+      sql += ` AND (
+        s.name_simple LIKE ?
+        OR s.name_english LIKE ?
+        OR s.name_bengali LIKE ?
+        OR s.name_arabic LIKE ?
+      )`;
+      params.push(pattern, pattern, pattern, pattern);
+    }
+  }
+
+  sql += " ORDER BY s.surah_number ASC";
+
+  const { results } = await c.env.DB.prepare(sql)
+    .bind(...params)
+    .all<Surah & { loaded_ayahs: number }>();
+
+  return c.json({ surahs: results });
+});
+
+// GET /api/surahs/:number - Fetch Surah + Ayahs + Word-by-Word data (auto-hydrating if empty)
+quranRoutes.get("/surahs/:number", async (c) => {
+  const surahNumber = Number.parseInt(c.req.param("number"), 10);
+  if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
+    return c.json({ error: "Invalid Surah number. Expected 1 to 114." }, 400);
+  }
+
+  let { surah, ayahs } = await loadSurahWithAyahs(c.env.DB, surahNumber);
+  if (!surah) {
+    return c.json({ error: "Surah not found." }, 404);
+  }
+
+  let autoHydrated = false;
+  if (ayahs.length === 0 && c.env.AUTO_HYDRATE_QURAN === "true") {
+    try {
+      const res = await hydrateSurahIntoDb(c.env.DB, surahNumber, { overwrite: false });
+      if (res.importedAyahs > 0) {
+        const reloaded = await loadSurahWithAyahs(c.env.DB, surahNumber);
+        ayahs = reloaded.ayahs;
+        autoHydrated = true;
+      }
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          level: "warn",
+          message: "auto-hydrate failed",
+          surahNumber,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  }
+
+  return c.json({
+    surah,
+    ayahs,
+    autoHydrated,
+  });
+});
+
+// GET /api/search?q=... - Unified search across Surahs, Ayahs, Word meanings, and Articles
+quranRoutes.get("/search", async (c) => {
+  const q = (c.req.query("q") ?? "").trim();
+  if (!q) {
+    return c.json({ surahs: [], ayahs: [], articles: [] });
+  }
+
+  // If user searches an exact verse key (e.g. "2:255") and that Surah isn't hydrated yet, hydrate it cleanly
+  const verseKeyMatch = /^(\d{1,3}):(\d{1,3})$/.exec(q);
+  if (verseKeyMatch && c.env.AUTO_HYDRATE_QURAN === "true") {
+    const sNum = Number.parseInt(verseKeyMatch[1], 10);
+    if (sNum >= 1 && sNum <= 114) {
+      const existing = await c.env.DB.prepare(
+        "SELECT 1 FROM ayahs WHERE verse_key = ? LIMIT 1"
+      )
+        .bind(q)
+        .first();
+      if (!existing) {
+        try {
+          await hydrateSurahIntoDb(c.env.DB, sNum, { overwrite: false });
+        } catch {
+          // Graceful fallback if upstream is unavailable
+        }
+      }
+    }
+  }
+
+  const pattern = `%${q}%`;
+  const num = Number.parseInt(q, 10);
+
+  const [surahsRes, ayahsRes, articlesRes] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT * FROM surahs
+       WHERE surah_number = ?
+          OR name_simple LIKE ?
+          OR name_english LIKE ?
+          OR name_bengali LIKE ?
+          OR name_arabic LIKE ?
+       ORDER BY surah_number ASC
+       LIMIT 12`
+    )
+      .bind(Number.isFinite(num) ? num : -1, pattern, pattern, pattern, pattern)
+      .all<Surah>(),
+
+    c.env.DB.prepare(
+      `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
+       FROM ayahs a
+       JOIN surahs s ON s.surah_number = a.surah_number
+       WHERE a.verse_key = ?
+          OR a.arabic_text LIKE ?
+          OR a.transliteration LIKE ?
+          OR a.transliteration_bn LIKE ?
+          OR a.translation_bn LIKE ?
+          OR a.translation_en LIKE ?
+          OR EXISTS (
+            SELECT 1 FROM ayah_words w
+            WHERE w.ayah_id = a.id
+              AND (w.meaning_bn LIKE ? OR w.meaning_en LIKE ? OR w.arabic_word LIKE ?)
+          )
+       ORDER BY CASE WHEN a.verse_key = ? THEN 0 ELSE 1 END, a.surah_number ASC, a.ayah_number ASC
+       LIMIT 30`
+    )
+      .bind(q, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, q)
+      .all(),
+
+    c.env.DB.prepare(
+      `SELECT id, slug, title, title_bn, excerpt, category, published_at
+       FROM articles
+       WHERE is_published = 1
+         AND (title LIKE ? OR title_bn LIKE ? OR excerpt LIKE ? OR content LIKE ? OR category LIKE ?)
+       ORDER BY published_at DESC
+       LIMIT 10`
+    )
+      .bind(pattern, pattern, pattern, pattern, pattern)
+      .all(),
+  ]);
+
+  return c.json({
+    surahs: surahsRes.results,
+    ayahs: ayahsRes.results,
+    articles: articlesRes.results,
+  });
+});

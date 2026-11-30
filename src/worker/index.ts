@@ -1,0 +1,73 @@
+import { Hono } from "hono";
+import { type AppEnv, attachSessionMiddleware } from "./lib/auth";
+import { adminRoutes } from "./routes/admin";
+import { articleRoutes } from "./routes/articles";
+import { communityRoutes } from "./routes/community";
+import { quranRoutes } from "./routes/quran";
+
+const app = new Hono<AppEnv>();
+
+// Structured JSON logging middleware
+app.use("/api/*", async (c, next) => {
+  const startedAt = Date.now();
+  await next();
+  console.log(
+    JSON.stringify({
+      level: "info",
+      message: "api request",
+      method: c.req.method,
+      path: c.req.path,
+      status: c.res.status,
+      durationMs: Date.now() - startedAt,
+    })
+  );
+});
+
+// Attach authenticated session (if valid HttpOnly cookie exists)
+app.use("/api/*", attachSessionMiddleware);
+
+// Health & diagnostics endpoint
+app.get("/api/health", async (c) => {
+  const counts = await c.env.DB.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM surahs) AS surahs,
+       (SELECT COUNT(*) FROM ayahs) AS ayahs,
+       (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles`
+  ).first();
+
+  return c.json({
+    ok: true,
+    app: c.env.APP_NAME,
+    database: "connected",
+    counts,
+  });
+});
+
+// Register API route groups
+app.route("/api", quranRoutes);
+app.route("/api", articleRoutes);
+app.route("/api", communityRoutes);
+app.route("/api/admin", adminRoutes);
+
+app.notFound((c) => {
+  if (c.req.path.startsWith("/api/")) {
+    return c.json({ error: "API endpoint not found." }, 404);
+  }
+  return c.text("Not Found", 404);
+});
+
+app.onError((err, c) => {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error(
+    JSON.stringify({
+      level: "error",
+      message: "unhandled worker error",
+      path: c.req.path,
+      method: c.req.method,
+      error: message,
+    })
+  );
+  return c.json({ error: "Internal server error" }, 500);
+});
+
+export default app satisfies ExportedHandler<Env>;

@@ -1,0 +1,11 @@
+# Local Wrangler / Cloudflare Vite secrets (copy to .dev.vars for local development)
+# NEVER commit .dev.vars or real secrets to Git.
+# In production, set these using:
+#   npx wrangler secret put SESSION_SECRET
+#   npx wrangler secret put ADMIN_EMAIL
+#   npx wrangler secret put ADMIN_PASSWORD
+
+ENVIRONMENT=development
+SESSION_SECRET=replace-with-a-long-random-hex-secret-at-least-32-chars
+ADMIN_EMAIL=admin@amilussalihat.org
+ADMIN_PASSWORD=change-this-strong-local-admin-password

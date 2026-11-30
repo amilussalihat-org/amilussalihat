@@ -1,0 +1,387 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import type { MemberBookmark } from "../../shared/types";
+import {
+  type AppEnv,
+  createSession,
+  destroySession,
+  getMemberProfileForSession,
+  requireAuth,
+} from "../lib/auth";
+import { hashPassword, timingSafeStringEqual, verifyPassword } from "../lib/crypto";
+
+export const communityRoutes = new Hono<AppEnv>();
+
+const subscribeSchema = z.object({
+  email: z.string().trim().email("Please enter a valid email address."),
+  name: z.string().trim().max(120).optional().default(""),
+  preferred_language: z.enum(["bn", "en", "both"]).optional().default("bn"),
+  source: z.string().trim().max(60).optional().default("website"),
+});
+
+const registerSchema = z.object({
+  email: z.string().trim().email("Please enter a valid email address."),
+  full_name: z.string().trim().min(2, "Name must be at least 2 characters.").max(120),
+  password: z.string().min(8, "Password must be at least 8 characters.").max(128),
+  membership_tier: z.enum(["free", "supporter", "patron"]).optional().default("free"),
+  subscribe_newsletter: z.boolean().optional().default(true),
+});
+
+const loginSchema = z.object({
+  email: z.string().trim().email("Valid email is required."),
+  password: z.string().min(1, "Password is required.").max(128),
+});
+
+const profileUpdateSchema = z.object({
+  full_name: z.string().trim().min(2).max(120).optional(),
+  bio: z.string().trim().max(500).optional(),
+  preferred_reading_mode: z.string().trim().max(40).optional(),
+  membership_tier: z.enum(["free", "supporter", "patron"]).optional(),
+});
+
+const bookmarkSchema = z.object({
+  surah_number: z.number().int().min(1).max(114),
+  ayah_number: z.number().int().min(1).max(286),
+  verse_key: z.string().trim().regex(/^\d{1,3}:\d{1,3}$/),
+  note: z.string().trim().max(500).optional().default(""),
+});
+
+// POST /api/subscribers - Subscribe to newsletter in D1
+communityRoutes.post("/subscribers", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = subscribeSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid subscription input." }, 400);
+  }
+
+  const email = parsed.data.email.toLowerCase();
+  await c.env.DB.prepare(
+    `INSERT INTO subscribers (email, name, preferred_language, status, source)
+     VALUES (?, ?, ?, 'active', ?)
+     ON CONFLICT(email) DO UPDATE SET
+       name = CASE WHEN excluded.name != '' THEN excluded.name ELSE subscribers.name END,
+       preferred_language = excluded.preferred_language,
+       status = 'active',
+       updated_at = datetime('now')`
+  )
+    .bind(email, parsed.data.name, parsed.data.preferred_language, parsed.data.source)
+    .run();
+
+  return c.json(
+    {
+      message: "জাযাকাল্লাহু খাইরান! আপনার ইমেইল সাবস্ক্রিপশন সফলভাবে সম্পন্ন হয়েছে।",
+      email,
+    },
+    201
+  );
+});
+
+// POST /api/subscribers/unsubscribe - Unsubscribe from newsletter
+communityRoutes.post("/subscribers/unsubscribe", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+  if (!email) {
+    return c.json({ error: "Email is required." }, 400);
+  }
+
+  await c.env.DB.prepare(
+    "UPDATE subscribers SET status = 'unsubscribed', updated_at = datetime('now') WHERE email = ?"
+  )
+    .bind(email)
+    .run();
+
+  return c.json({ message: "You have been unsubscribed." });
+});
+
+// POST /api/auth/register - Register a new member account in D1
+communityRoutes.post("/auth/register", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = registerSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid registration details." }, 400);
+  }
+
+  const email = parsed.data.email.toLowerCase();
+  const existing = await c.env.DB.prepare("SELECT id FROM members WHERE email = ?")
+    .bind(email)
+    .first<{ id: number }>();
+
+  if (existing) {
+    return c.json({ error: "An account with this email already exists." }, 409);
+  }
+
+  const passwordHash = await hashPassword(parsed.data.password);
+  // Extensible billing readiness: free activates immediately; paid tiers start as 'pending' unless upgraded via billing/admin
+  const initialStatus = parsed.data.membership_tier === "free" ? "active" : "pending";
+
+  const insertRes = await c.env.DB.prepare(
+    `INSERT INTO members (email, full_name, password_hash, role, membership_tier, membership_status, last_login_at)
+     VALUES (?, ?, ?, 'member', ?, ?, datetime('now'))`
+  )
+    .bind(email, parsed.data.full_name, passwordHash, parsed.data.membership_tier, initialStatus)
+    .run();
+
+  const memberId = Number(insertRes.meta.last_row_id);
+
+  if (parsed.data.subscribe_newsletter) {
+    await c.env.DB.prepare(
+      `INSERT INTO subscribers (email, name, preferred_language, status, source)
+       VALUES (?, ?, 'bn', 'active', 'membership_signup')
+       ON CONFLICT(email) DO UPDATE SET status = 'active', updated_at = datetime('now')`
+    )
+      .bind(email, parsed.data.full_name)
+      .run();
+  }
+
+  await createSession(c, {
+    memberId,
+    email,
+    fullName: parsed.data.full_name,
+    role: "member",
+  });
+
+  const user = await getMemberProfileForSession(c.env.DB, {
+    sessionIdHash: "",
+    memberId,
+    email,
+    fullName: parsed.data.full_name,
+    role: "member",
+  });
+
+  return c.json({ user }, 201);
+});
+
+// POST /api/auth/login - Sign in as Member or Admin
+communityRoutes.post("/auth/login", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = loginSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid login payload." }, 400);
+  }
+
+  const email = parsed.data.email.toLowerCase();
+  const password = parsed.data.password;
+
+  // 1. Check Worker secret-backed admin credentials (if configured)
+  const envAdminEmail = (c.env.ADMIN_EMAIL ?? "").trim().toLowerCase();
+  const envAdminPass = c.env.ADMIN_PASSWORD ?? "";
+
+  if (envAdminEmail && envAdminPass) {
+    const [emailMatches, passMatches] = await Promise.all([
+      timingSafeStringEqual(email, envAdminEmail),
+      timingSafeStringEqual(password, envAdminPass),
+    ]);
+
+    if (emailMatches && passMatches) {
+      const dbAdmin = await c.env.DB.prepare(
+        "SELECT id, full_name FROM members WHERE email = ? AND role = 'admin'"
+      )
+        .bind(email)
+        .first<{ id: number; full_name: string }>();
+
+      if (dbAdmin) {
+        await c.env.DB.prepare(
+          "UPDATE members SET last_login_at = datetime('now') WHERE id = ?"
+        )
+          .bind(dbAdmin.id)
+          .run();
+      }
+
+      await createSession(c, {
+        memberId: dbAdmin?.id ?? null,
+        email,
+        fullName: dbAdmin?.full_name ?? "আমিলুস সালিহাত Admin",
+        role: "admin",
+      });
+
+      const user = await getMemberProfileForSession(c.env.DB, {
+        sessionIdHash: "",
+        memberId: dbAdmin?.id ?? null,
+        email,
+        fullName: dbAdmin?.full_name ?? "আমিলুস সালিহাত Admin",
+        role: "admin",
+      });
+
+      return c.json({ user });
+    }
+  }
+
+  // 2. Check D1 members table (supports both 'member' and 'admin' roles)
+  const memberRow = await c.env.DB.prepare(
+    `SELECT id, email, full_name, password_hash, role, membership_status
+     FROM members
+     WHERE email = ?`
+  )
+    .bind(email)
+    .first<{
+      id: number;
+      email: string;
+      full_name: string;
+      password_hash: string;
+      role: "member" | "admin";
+      membership_status: string;
+    }>();
+
+  if (!memberRow) {
+    return c.json({ error: "Invalid email or password." }, 401);
+  }
+
+  const valid = await verifyPassword(password, memberRow.password_hash);
+  if (!valid) {
+    return c.json({ error: "Invalid email or password." }, 401);
+  }
+
+  if (memberRow.membership_status === "suspended") {
+    return c.json({ error: "This account is currently suspended." }, 403);
+  }
+
+  await c.env.DB.prepare("UPDATE members SET last_login_at = datetime('now') WHERE id = ?")
+    .bind(memberRow.id)
+    .run();
+
+  await createSession(c, {
+    memberId: memberRow.id,
+    email: memberRow.email,
+    fullName: memberRow.full_name,
+    role: memberRow.role,
+  });
+
+  const user = await getMemberProfileForSession(c.env.DB, {
+    sessionIdHash: "",
+    memberId: memberRow.id,
+    email: memberRow.email,
+    fullName: memberRow.full_name,
+    role: memberRow.role,
+  });
+
+  return c.json({ user });
+});
+
+// POST /api/auth/logout - Revoke current session
+communityRoutes.post("/auth/logout", async (c) => {
+  await destroySession(c);
+  return c.json({ ok: true });
+});
+
+// GET /api/auth/me - Return current authenticated member/admin or null
+communityRoutes.get("/auth/me", async (c) => {
+  const authUser = c.get("authUser");
+  if (!authUser) {
+    return c.json({ user: null });
+  }
+  const user = await getMemberProfileForSession(c.env.DB, authUser);
+  return c.json({ user });
+});
+
+// PATCH /api/member/profile - Update authenticated member profile / tier preference
+communityRoutes.patch("/member/profile", requireAuth, async (c) => {
+  const authUser = c.get("authUser");
+  if (!authUser || authUser.memberId === null) {
+    return c.json({ error: "Profile editing is available for registered D1 member accounts." }, 400);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = profileUpdateSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid profile data." }, 400);
+  }
+
+  const updates: string[] = [];
+  const params: Array<string | number> = [];
+
+  if (parsed.data.full_name !== undefined) {
+    updates.push("full_name = ?");
+    params.push(parsed.data.full_name);
+  }
+  if (parsed.data.bio !== undefined) {
+    updates.push("bio = ?");
+    params.push(parsed.data.bio);
+  }
+  if (parsed.data.preferred_reading_mode !== undefined) {
+    updates.push("preferred_reading_mode = ?");
+    params.push(parsed.data.preferred_reading_mode);
+  }
+  if (parsed.data.membership_tier !== undefined) {
+    updates.push("membership_tier = ?");
+    params.push(parsed.data.membership_tier);
+    updates.push("membership_status = ?");
+    params.push(parsed.data.membership_tier === "free" ? "active" : "pending");
+  }
+
+  if (updates.length > 0) {
+    updates.push("updated_at = datetime('now')");
+    params.push(authUser.memberId);
+    await c.env.DB.prepare(`UPDATE members SET ${updates.join(", ")} WHERE id = ?`)
+      .bind(...params)
+      .run();
+  }
+
+  const user = await getMemberProfileForSession(c.env.DB, authUser);
+  return c.json({ user });
+});
+
+// Member Bookmarks (Cloudflare D1 synced)
+communityRoutes.get("/member/bookmarks", requireAuth, async (c) => {
+  const authUser = c.get("authUser");
+  if (!authUser || authUser.memberId === null) {
+    return c.json({ bookmarks: [] });
+  }
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, surah_number, ayah_number, verse_key, note, created_at
+     FROM member_bookmarks
+     WHERE member_id = ?
+     ORDER BY created_at DESC`
+  )
+    .bind(authUser.memberId)
+    .all<MemberBookmark>();
+
+  return c.json({ bookmarks: results });
+});
+
+communityRoutes.post("/member/bookmarks", requireAuth, async (c) => {
+  const authUser = c.get("authUser");
+  if (!authUser || authUser.memberId === null) {
+    return c.json({ error: "Member account required to save D1 bookmarks." }, 400);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = bookmarkSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid bookmark input." }, 400);
+  }
+
+  await c.env.DB.prepare(
+    `INSERT INTO member_bookmarks (member_id, surah_number, ayah_number, verse_key, note)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(member_id, verse_key) DO UPDATE SET note = excluded.note`
+  )
+    .bind(
+      authUser.memberId,
+      parsed.data.surah_number,
+      parsed.data.ayah_number,
+      parsed.data.verse_key,
+      parsed.data.note
+    )
+    .run();
+
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, surah_number, ayah_number, verse_key, note, created_at FROM member_bookmarks WHERE member_id = ? ORDER BY created_at DESC"
+  )
+    .bind(authUser.memberId)
+    .all<MemberBookmark>();
+
+  return c.json({ bookmarks: results }, 201);
+});
+
+communityRoutes.delete("/member/bookmarks/:verseKey", requireAuth, async (c) => {
+  const authUser = c.get("authUser");
+  if (!authUser || authUser.memberId === null) {
+    return c.json({ ok: true });
+  }
+  const verseKey = c.req.param("verseKey");
+  await c.env.DB.prepare("DELETE FROM member_bookmarks WHERE member_id = ? AND verse_key = ?")
+    .bind(authUser.memberId, verseKey)
+    .run();
+
+  return c.json({ ok: true });
+});
