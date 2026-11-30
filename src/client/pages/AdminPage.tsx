@@ -438,7 +438,7 @@ export function AdminPage() {
       <div className="mx-auto max-w-md px-4 py-16">
         <div className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-8 shadow-lg space-y-6">
           <div className="text-center space-y-2">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-500/25 bg-[var(--bg-subtle)] text-slate-800 dark:border-sky-300/25 dark:text-sky-200">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-700/10 text-emerald-700 dark:border dark:border-white/25 dark:bg-white/10 dark:text-zinc-100">
               <Lock className="h-6 w-6" />
             </div>
             <h1 className="font-bengali text-2xl font-bold">অ্যাডমিন প্যানেল লগইন</h1>
@@ -448,7 +448,7 @@ export function AdminPage() {
           </div>
 
           {user && user.role !== "admin" && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:border-white/30 dark:bg-white/10 dark:text-zinc-100 flex items-center justify-between gap-2">
               <span>Signed in as member ({user.email}). Admin role required.</span>
               <button
                 type="button"
@@ -490,7 +490,7 @@ export function AdminPage() {
             </div>
 
             {loginError && (
-              <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400">
+              <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:border dark:border-white/30 dark:bg-white/10 dark:text-zinc-100">
                 {loginError}
               </p>
             )}
@@ -568,7 +568,7 @@ export function AdminPage() {
                 className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-5"
               >
                 <div className="text-xs text-[var(--text-secondary)]">{card.label}</div>
-                <div className="mt-1 text-2xl font-bold text-slate-900 dark:text-sky-300">
+                <div className="mt-1 text-2xl font-bold text-emerald-700 dark:text-white">
                   {card.value}
                 </div>
               </div>
@@ -616,7 +616,7 @@ export function AdminPage() {
             </form>
 
             {syncMessage && (
-              <p className="text-xs font-medium text-slate-700 dark:text-sky-300">
+              <p className="text-xs font-medium text-emerald-700 dark:text-zinc-200">
                 {syncMessage}
               </p>
             )}
@@ -742,7 +742,7 @@ export function AdminPage() {
                     onClick={() => selectAyahForEdit(a)}
                     className={`w-full px-4 py-2.5 text-left transition-colors cursor-pointer ${
                       selectedAyahId === a.id
-                        ? "bg-slate-800/10 text-slate-900 dark:bg-sky-400/15 dark:text-sky-200"
+                        ? "bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-white"
                         : "hover:bg-[var(--bg-subtle)]/50"
                     }`}
                   >
@@ -773,7 +773,7 @@ export function AdminPage() {
                         : `Editing Ayah ${ayahDraft.surah_number}:${ayahDraft.ayah_number}`}
                     </h3>
                     {quranStatus && (
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-sky-300">
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-zinc-200">
                         <CheckCircle2 className="h-4 w-4" />
                         {quranStatus}
                       </span>
@@ -1020,7 +1020,7 @@ export function AdminPage() {
                                 const next = ayahDraft.words.filter((_, i) => i !== idx);
                                 setAyahDraft({ ...ayahDraft, words: next });
                               }}
-                              className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                              className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-500/10 dark:text-zinc-300 dark:hover:bg-white/10 cursor-pointer"
                               aria-label="Remove word"
                             >
                               <Trash2 className="h-4 w-4" />
@@ -1067,7 +1067,7 @@ export function AdminPage() {
                 <div
                   key={art.id}
                   className={`p-3.5 space-y-2 ${
-                    editingArticleId === art.id ? "bg-slate-800/5 dark:bg-sky-400/10" : ""
+                    editingArticleId === art.id ? "bg-emerald-700/5 dark:bg-white/10" : ""
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -1086,8 +1086,8 @@ export function AdminPage() {
                     <span
                       className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                         art.is_published === 1
-                          ? "bg-slate-800/10 text-slate-800 dark:bg-sky-400/15 dark:text-sky-300"
-                          : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                          ? "bg-emerald-700/15 text-emerald-800 dark:border dark:border-white/25 dark:bg-white/15 dark:text-white"
+                          : "bg-amber-500/15 text-amber-800 dark:border dark:border-white/15 dark:bg-white/5 dark:text-zinc-300"
                       }`}
                     >
                       {art.is_published === 1 ? "Published" : "Draft"}
@@ -1111,7 +1111,7 @@ export function AdminPage() {
                     <button
                       type="button"
                       onClick={() => void handleDeleteArticle(art)}
-                      className="ml-auto text-rose-600 hover:underline cursor-pointer"
+                      className="ml-auto text-rose-600 dark:text-zinc-300 hover:underline cursor-pointer"
                     >
                       Delete
                     </button>
@@ -1141,7 +1141,7 @@ export function AdminPage() {
                     <span>{previewMarkdown ? "Edit Markdown" : "Preview"}</span>
                   </button>
                   {articleStatus && (
-                    <span className="text-xs font-semibold text-slate-700 dark:text-sky-300">
+                    <span className="text-xs font-semibold text-emerald-700 dark:text-zinc-200">
                       ✓ {articleStatus}
                     </span>
                   )}

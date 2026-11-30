@@ -66,7 +66,7 @@ export function Header() {
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
       isActive
-        ? "bg-slate-800/10 text-slate-900 dark:bg-sky-400/15 dark:text-sky-200 border border-slate-500/20 dark:border-sky-300/25"
+        ? "bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-white dark:border dark:border-white/25"
         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/5"
     }`;
 
@@ -85,13 +85,13 @@ export function Header() {
               alt="আমিলুস সালিহাত (Amilus Salihat) লোগো"
               width={44}
               height={44}
-              className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-slate-400/45 dark:ring-slate-300/35 transition-transform duration-200 group-hover:scale-105"
+              className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-white/30 transition-transform duration-200 group-hover:scale-105"
             />
             <div className="leading-tight">
-              <div className="font-bengali text-lg font-bold tracking-tight text-[var(--text-primary)] group-hover:text-slate-600 dark:group-hover:text-sky-300 transition-colors">
+              <div className="font-bengali text-lg font-bold tracking-tight text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-zinc-300 transition-colors">
                 আমিলুস সালিহাত
               </div>
-              <div className="text-[11px] font-semibold uppercase tracking-widest text-amber-700 dark:text-amber-400">
+              <div className="text-[11px] font-semibold uppercase tracking-widest text-amber-700 dark:text-zinc-300">
                 Amilus Salihat
               </div>
             </div>
@@ -144,14 +144,14 @@ export function Header() {
               title={theme === "dark" ? "Light Mode" : "Dark Mode"}
             >
               {theme === "dark" ? (
-                <Sun className="h-4 w-4 text-amber-300" />
+                <Sun className="h-4 w-4 text-zinc-100" />
               ) : (
-                <Moon className="h-4 w-4 text-slate-700" />
+                <Moon className="h-4 w-4 text-emerald-800" />
               )}
             </button>
 
             {user && (
-              <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-slate-500/30 bg-slate-800/10 px-2.5 py-1 text-xs font-medium text-slate-800 dark:border-sky-300/30 dark:bg-sky-400/10 dark:text-sky-200">
+              <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-emerald-600/25 bg-emerald-700/10 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:border-white/25 dark:bg-white/10 dark:text-zinc-100">
                 <UserCheck className="h-3.5 w-3.5" />
                 <span className="max-w-[110px] truncate">{user.full_name}</span>
                 <button
@@ -222,7 +222,7 @@ export function Header() {
                     void logout();
                     setMobileOpen(false);
                   }}
-                  className="text-rose-600 dark:text-rose-400 font-medium"
+                  className="text-rose-600 dark:text-zinc-200 dark:underline font-medium"
                 >
                   Sign Out
                 </button>
@@ -243,7 +243,7 @@ export function Header() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3 border-b border-[var(--border-soft)] px-4 py-3">
-              <Search className="h-5 w-5 text-slate-700 dark:text-sky-300" />
+              <Search className="h-5 w-5 text-emerald-700 dark:text-zinc-200" />
               <input
                 type="text"
                 autoFocus
@@ -303,7 +303,7 @@ export function Header() {
                               setSearchOpen(false);
                               navigate(`/surah/${s.surah_number}`);
                             }}
-                            className="flex items-center justify-between rounded-xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/50 px-3 py-2 text-left hover:border-slate-500/60 dark:hover:border-sky-300/50 transition-colors cursor-pointer"
+                            className="flex items-center justify-between rounded-xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/50 px-3 py-2 text-left hover:border-emerald-600/50 dark:hover:border-white/45 transition-colors cursor-pointer"
                           >
                             <div>
                               <div className="text-sm font-semibold text-[var(--text-primary)]">
@@ -313,7 +313,7 @@ export function Header() {
                                 {s.name_simple} • {s.name_english}
                               </div>
                             </div>
-                            <span className="font-arabic text-lg text-slate-700 dark:text-sky-300">
+                            <span className="font-arabic text-lg text-emerald-700 dark:text-zinc-100">
                               {s.name_arabic}
                             </span>
                           </button>
@@ -336,9 +336,9 @@ export function Header() {
                               setSearchOpen(false);
                               navigate(`/surah/${a.surah_number}?ayah=${a.ayah_number}`);
                             }}
-                            className="w-full rounded-xl border border-[var(--border-soft)] p-3 text-left hover:border-slate-500/60 dark:hover:border-sky-300/50 transition-colors cursor-pointer"
+                            className="w-full rounded-xl border border-[var(--border-soft)] p-3 text-left hover:border-emerald-600/50 dark:hover:border-white/45 transition-colors cursor-pointer"
                           >
-                            <div className="flex items-center justify-between text-xs text-slate-700 dark:text-sky-300 font-semibold mb-1">
+                            <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-zinc-200 font-semibold mb-1">
                               <span>
                                 {a.surah_name_bengali} ({a.surah_name_simple}) — {a.verse_key}
                               </span>
@@ -369,7 +369,7 @@ export function Header() {
                               setSearchOpen(false);
                               navigate(`/articles/${art.slug}`);
                             }}
-                            className="w-full rounded-xl border border-[var(--border-soft)] p-3 text-left hover:border-slate-500/60 dark:hover:border-sky-300/50 transition-colors cursor-pointer"
+                            className="w-full rounded-xl border border-[var(--border-soft)] p-3 text-left hover:border-emerald-600/50 dark:hover:border-white/45 transition-colors cursor-pointer"
                           >
                             <div className="text-sm font-semibold text-[var(--text-primary)]">
                               {art.title_bn || art.title}

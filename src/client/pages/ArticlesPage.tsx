@@ -36,7 +36,7 @@ export function ArticlesPage() {
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-8">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 border-b border-[var(--border-soft)] pb-6">
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-sky-300">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-zinc-300">
             <FileText className="h-4 w-4" />
             <span>আমিলুস সালিহাত ব্লগ ও প্রবন্ধ</span>
           </div>
@@ -55,7 +55,7 @@ export function ArticlesPage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="প্রবন্ধ খুঁজুন..."
-            className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] py-2 pl-9 pr-3 text-sm text-[var(--text-primary)] focus:border-sky-400 focus:outline-none"
+            className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] py-2 pl-9 pr-3 text-sm text-[var(--text-primary)] focus:border-emerald-600 dark:focus:border-white/50 focus:outline-none"
           />
         </div>
       </div>
@@ -109,11 +109,11 @@ export function ArticlesPage() {
             <Link
               key={article.id}
               to={`/articles/${article.slug}`}
-              className="group flex flex-col justify-between rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-6 transition-all hover:-translate-y-0.5 hover:border-slate-500/60 dark:hover:border-sky-300/50 hover:shadow-lg"
+              className="group flex flex-col justify-between rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-6 transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 dark:hover:border-white/40 hover:shadow-lg"
             >
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-800 dark:text-amber-300">
+                  <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-zinc-200">
                     {article.category}
                   </span>
                   <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
@@ -122,7 +122,7 @@ export function ArticlesPage() {
                   </span>
                 </div>
 
-                <h2 className="font-bengali text-xl font-bold text-[var(--text-primary)] group-hover:text-slate-600 dark:group-hover:text-sky-300 transition-colors">
+                <h2 className="font-bengali text-xl font-bold text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-zinc-300 transition-colors">
                   {article.title_bn || article.title}
                 </h2>
                 <p className="text-xs font-medium text-[var(--text-secondary)]">

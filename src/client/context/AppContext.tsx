@@ -97,6 +97,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     void refreshAuth();
   }, [refreshAuth]);
 
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute("content", theme === "dark" ? "#061124" : "#065f46");
+    }
+  }, [theme]);
+
   return (
     <AppContext.Provider
       value={{
