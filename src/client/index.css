@@ -4,27 +4,31 @@
 
 @layer base {
   :root {
-    --bg-canvas: #faf8f4;
-    --bg-surface: #ffffff;
-    --bg-subtle: #f1ede4;
-    --border-soft: #e4ddd0;
-    --text-primary: #17201c;
-    --text-secondary: #4c5a54;
-    --accent-primary: #0f5c4d;
-    --accent-primary-hover: #0b473b;
+    --bg-canvas: #eef3fa;
+    --bg-surface: rgba(255, 255, 255, 0.9);
+    --bg-subtle: rgba(223, 232, 245, 0.78);
+    --border-soft: rgba(25, 48, 88, 0.16);
+    --text-primary: #0f1b2e;
+    --text-secondary: #435673;
+    --accent-primary: #373c43;
+    --accent-primary-hover: #4f565f;
     --accent-gold: #b58938;
+    --grid-major: rgba(18, 42, 84, 0.11);
+    --grid-minor: rgba(18, 42, 84, 0.036);
   }
 
   .dark {
-    --bg-canvas: #0b1210;
-    --bg-surface: #121d1a;
-    --bg-subtle: #182723;
-    --border-soft: #243832;
-    --text-primary: #f2f5f3;
-    --text-secondary: #a4b5ae;
-    --accent-primary: #2dd4bf;
-    --accent-primary-hover: #14b8a6;
-    --accent-gold: #e2b45a;
+    --bg-canvas: #061124;
+    --bg-surface: rgba(10, 22, 46, 0.86);
+    --bg-subtle: rgba(18, 37, 74, 0.78);
+    --border-soft: rgba(162, 182, 214, 0.22);
+    --text-primary: #f1f5f9;
+    --text-secondary: #a5b7d2;
+    --accent-primary: #cbd5e1;
+    --accent-primary-hover: #f8fafc;
+    --accent-gold: #e2bd6c;
+    --grid-major: rgba(148, 180, 230, 0.16);
+    --grid-minor: rgba(148, 180, 230, 0.055);
   }
 
   html {
@@ -38,6 +42,13 @@
     margin: 0;
     min-height: 100vh;
     background-color: var(--bg-canvas);
+    background-image:
+      linear-gradient(to right, var(--grid-major) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--grid-major) 1px, transparent 1px),
+      linear-gradient(to right, var(--grid-minor) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--grid-minor) 1px, transparent 1px);
+    background-size: 96px 96px, 96px 96px, 24px 24px, 24px 24px;
+    background-position: -1px -1px;
     color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
   }
@@ -53,12 +64,92 @@
   font-family: "Hind Siliguri", "Plus Jakarta Sans", system-ui, sans-serif;
 }
 
-/* Subtle Islamic geometric pattern overlay */
-.islamic-pattern-bg {
-  background-image: radial-gradient(circle at 1px 1px, rgba(15, 92, 77, 0.08) 1px, transparent 0);
-  background-size: 24px 24px;
+/* Signature metallic graphite-silver buttons matching the Amilus Salihat calligraphy logo */
+.btn-logo,
+.btn-logo-outline {
+  overflow: hidden;
+  font-weight: 600;
 }
 
-.dark .islamic-pattern-bg {
-  background-image: radial-gradient(circle at 1px 1px, rgba(45, 212, 191, 0.08) 1px, transparent 0);
+.btn-logo:not(.fixed):not(.absolute):not(.sticky),
+.btn-logo-outline:not(.fixed):not(.absolute):not(.sticky) {
+  position: relative;
+}
+
+.btn-logo {
+  background: linear-gradient(145deg, #52575e 0%, #373b40 48%, #25282c 100%);
+  color: #f3f5f8;
+  border: 1px solid rgba(226, 232, 240, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 4px 14px rgba(2, 8, 23, 0.42);
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 220ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease,
+    color 220ms ease;
+}
+
+.btn-logo::after,
+.btn-logo-outline::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 25%,
+    rgba(255, 255, 255, 0.22) 50%,
+    transparent 75%
+  );
+  transform: translateX(-125%);
+  transition: transform 550ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.btn-logo:hover:not(:disabled) {
+  background: linear-gradient(145deg, #6c737d 0%, #4a4f57 48%, #34383e 100%);
+  color: #ffffff;
+  border-color: rgba(248, 250, 252, 0.68);
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.44),
+    0 10px 24px rgba(148, 163, 184, 0.22),
+    0 3px 10px rgba(2, 8, 23, 0.55);
+}
+
+.btn-logo:hover:not(:disabled)::after,
+.btn-logo-outline:hover:not(:disabled)::after {
+  transform: translateX(125%);
+}
+
+.btn-logo:active:not(:disabled),
+.btn-logo-outline:active:not(:disabled) {
+  transform: translateY(0);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.38),
+    0 2px 6px rgba(2, 8, 23, 0.4);
+}
+
+.btn-logo-outline {
+  background: linear-gradient(145deg, rgba(72, 78, 86, 0.2), rgba(35, 39, 45, 0.28));
+  color: var(--text-primary);
+  border: 1px solid rgba(180, 194, 214, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 200ms ease,
+    border-color 200ms ease,
+    box-shadow 200ms ease,
+    color 200ms ease;
+}
+
+.btn-logo-outline:hover:not(:disabled) {
+  background: linear-gradient(145deg, #5a6068 0%, #3a3e44 100%);
+  color: #ffffff;
+  border-color: rgba(241, 245, 249, 0.58);
+  transform: translateY(-1.5px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 6px 18px rgba(2, 8, 23, 0.4);
 }

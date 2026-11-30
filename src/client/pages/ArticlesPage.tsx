@@ -36,7 +36,7 @@ export function ArticlesPage() {
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-8">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 border-b border-[var(--border-soft)] pb-6">
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-teal-300">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-sky-300">
             <FileText className="h-4 w-4" />
             <span>আমিলুস সালিহাত ব্লগ ও প্রবন্ধ</span>
           </div>
@@ -55,7 +55,7 @@ export function ArticlesPage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="প্রবন্ধ খুঁজুন..."
-            className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] py-2 pl-9 pr-3 text-sm text-[var(--text-primary)] focus:border-emerald-600 focus:outline-none"
+            className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] py-2 pl-9 pr-3 text-sm text-[var(--text-primary)] focus:border-sky-400 focus:outline-none"
           />
         </div>
       </div>
@@ -65,10 +65,10 @@ export function ArticlesPage() {
         <button
           type="button"
           onClick={() => setSelectedCategory("all")}
-          className={`rounded-full px-4 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
+          className={`rounded-full px-4 py-1.5 text-xs font-semibold cursor-pointer ${
             selectedCategory === "all"
-              ? "border-emerald-700 bg-emerald-700 text-white dark:border-teal-400 dark:bg-teal-500 dark:text-slate-950"
-              : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+              ? "btn-logo"
+              : "btn-logo-outline"
           }`}
         >
           সকল বিষয় (All)
@@ -78,10 +78,10 @@ export function ArticlesPage() {
             key={cat}
             type="button"
             onClick={() => setSelectedCategory(cat)}
-            className={`rounded-full px-4 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
+            className={`rounded-full px-4 py-1.5 text-xs font-semibold cursor-pointer ${
               selectedCategory === cat
-                ? "border-emerald-700 bg-emerald-700 text-white dark:border-teal-400 dark:bg-teal-500 dark:text-slate-950"
-                : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                ? "btn-logo"
+                : "btn-logo-outline"
             }`}
           >
             {cat}
@@ -109,7 +109,7 @@ export function ArticlesPage() {
             <Link
               key={article.id}
               to={`/articles/${article.slug}`}
-              className="group flex flex-col justify-between rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 hover:shadow-md"
+              className="group flex flex-col justify-between rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-6 transition-all hover:-translate-y-0.5 hover:border-slate-500/60 dark:hover:border-sky-300/50 hover:shadow-lg"
             >
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -122,7 +122,7 @@ export function ArticlesPage() {
                   </span>
                 </div>
 
-                <h2 className="font-bengali text-xl font-bold text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-teal-300 transition-colors">
+                <h2 className="font-bengali text-xl font-bold text-[var(--text-primary)] group-hover:text-slate-600 dark:group-hover:text-sky-300 transition-colors">
                   {article.title_bn || article.title}
                 </h2>
                 <p className="text-xs font-medium text-[var(--text-secondary)]">

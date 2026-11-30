@@ -438,7 +438,7 @@ export function AdminPage() {
       <div className="mx-auto max-w-md px-4 py-16">
         <div className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-8 shadow-lg space-y-6">
           <div className="text-center space-y-2">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-700/10 text-emerald-700 dark:bg-teal-400/15 dark:text-teal-300">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-500/25 bg-[var(--bg-subtle)] text-slate-800 dark:border-sky-300/25 dark:text-sky-200">
               <Lock className="h-6 w-6" />
             </div>
             <h1 className="font-bengali text-2xl font-bold">অ্যাডমিন প্যানেল লগইন</h1>
@@ -498,7 +498,7 @@ export function AdminPage() {
             <button
               type="submit"
               disabled={loggingIn}
-              className="w-full rounded-xl bg-emerald-700 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 cursor-pointer"
+              className="btn-logo w-full rounded-xl py-3 text-sm disabled:opacity-60 cursor-pointer"
             >
               {loggingIn ? "যাচাই হচ্ছে..." : "অ্যাডমিন ড্যাশবোর্ডে প্রবেশ করুন"}
             </button>
@@ -535,10 +535,10 @@ export function AdminPage() {
                 key={item.id}
                 type="button"
                 onClick={() => switchTab(item.id as AdminTab)}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold border transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer ${
                   tab === item.id
-                    ? "border-emerald-700 bg-emerald-700 text-white dark:border-teal-400 dark:bg-teal-500 dark:text-slate-950"
-                    : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    ? "btn-logo"
+                    : "btn-logo-outline"
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -568,7 +568,7 @@ export function AdminPage() {
                 className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-5"
               >
                 <div className="text-xs text-[var(--text-secondary)]">{card.label}</div>
-                <div className="mt-1 text-2xl font-bold text-emerald-700 dark:text-teal-300">
+                <div className="mt-1 text-2xl font-bold text-slate-900 dark:text-sky-300">
                   {card.value}
                 </div>
               </div>
@@ -608,7 +608,7 @@ export function AdminPage() {
               <button
                 type="submit"
                 disabled={syncing}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 cursor-pointer"
+                className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs disabled:opacity-60 cursor-pointer"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
                 <span>{syncing ? "Syncing..." : "Sync Surah to D1"}</span>
@@ -616,7 +616,7 @@ export function AdminPage() {
             </form>
 
             {syncMessage && (
-              <p className="text-xs font-medium text-emerald-700 dark:text-teal-300">
+              <p className="text-xs font-medium text-slate-700 dark:text-sky-300">
                 {syncMessage}
               </p>
             )}
@@ -651,14 +651,14 @@ export function AdminPage() {
                 <button
                   type="button"
                   onClick={startNewAyah}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/30 bg-emerald-700/10 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-teal-300 cursor-pointer"
+                  className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>Add New Ayah</span>
                 </button>
                 <Link
                   to={`/surah/${selectedSurahNum}`}
-                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-soft)] px-3 py-1.5 text-xs font-semibold hover:border-emerald-600/50"
+                  className="btn-logo-outline inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   <span>Open Reader</span>
@@ -716,7 +716,7 @@ export function AdminPage() {
                     <button
                       type="submit"
                       disabled={quranSaving}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                      className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs cursor-pointer"
                     >
                       <Save className="h-3.5 w-3.5" />
                       <span>Save Surah Metadata</span>
@@ -742,7 +742,7 @@ export function AdminPage() {
                     onClick={() => selectAyahForEdit(a)}
                     className={`w-full px-4 py-2.5 text-left transition-colors cursor-pointer ${
                       selectedAyahId === a.id
-                        ? "bg-emerald-700/10 text-emerald-800 dark:bg-teal-400/15 dark:text-teal-200"
+                        ? "bg-slate-800/10 text-slate-900 dark:bg-sky-400/15 dark:text-sky-200"
                         : "hover:bg-[var(--bg-subtle)]/50"
                     }`}
                   >
@@ -773,7 +773,7 @@ export function AdminPage() {
                         : `Editing Ayah ${ayahDraft.surah_number}:${ayahDraft.ayah_number}`}
                     </h3>
                     {quranStatus && (
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-teal-300">
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-sky-300">
                         <CheckCircle2 className="h-4 w-4" />
                         {quranStatus}
                       </span>
@@ -1035,7 +1035,7 @@ export function AdminPage() {
                     <button
                       type="submit"
                       disabled={quranSaving}
-                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 cursor-pointer"
+                      className="btn-logo inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm disabled:opacity-60 cursor-pointer"
                     >
                       <Save className="h-4 w-4" />
                       <span>{quranSaving ? "Saving to D1..." : "Save Ayah & Words to D1"}</span>
@@ -1056,7 +1056,7 @@ export function AdminPage() {
             <button
               type="button"
               onClick={resetArticleForm}
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 dark:bg-teal-500 dark:text-slate-950 cursor-pointer"
+              className="btn-logo w-full inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs cursor-pointer"
             >
               <Plus className="h-4 w-4" />
               <span>নতুন প্রবন্ধ লিখুন (New Article)</span>
@@ -1067,7 +1067,7 @@ export function AdminPage() {
                 <div
                   key={art.id}
                   className={`p-3.5 space-y-2 ${
-                    editingArticleId === art.id ? "bg-emerald-700/5 dark:bg-teal-400/10" : ""
+                    editingArticleId === art.id ? "bg-slate-800/5 dark:bg-sky-400/10" : ""
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -1086,7 +1086,7 @@ export function AdminPage() {
                     <span
                       className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                         art.is_published === 1
-                          ? "bg-emerald-700/15 text-emerald-800 dark:text-teal-300"
+                          ? "bg-slate-800/10 text-slate-800 dark:bg-sky-400/15 dark:text-sky-300"
                           : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
                       }`}
                     >
@@ -1135,13 +1135,13 @@ export function AdminPage() {
                   <button
                     type="button"
                     onClick={() => setPreviewMarkdown((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-soft)] px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                    className="btn-logo-outline inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs cursor-pointer"
                   >
                     <Eye className="h-3.5 w-3.5" />
                     <span>{previewMarkdown ? "Edit Markdown" : "Preview"}</span>
                   </button>
                   {articleStatus && (
-                    <span className="text-xs font-semibold text-emerald-700 dark:text-teal-300">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-sky-300">
                       ✓ {articleStatus}
                     </span>
                   )}
@@ -1252,7 +1252,7 @@ export function AdminPage() {
                 <button
                   type="submit"
                   disabled={articleSaving}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 cursor-pointer"
+                  className="btn-logo inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm disabled:opacity-60 cursor-pointer"
                 >
                   <Save className="h-4 w-4" />
                   <span>{articleSaving ? "Saving..." : "Save Article to D1"}</span>
@@ -1274,7 +1274,7 @@ export function AdminPage() {
               <button
                 type="button"
                 onClick={exportSubscribersCsv}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-soft)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--bg-subtle)] cursor-pointer"
+                className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Export CSV</span>

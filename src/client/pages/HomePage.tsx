@@ -96,17 +96,17 @@ export function HomePage() {
   return (
     <div className="space-y-14">
       {/* Hero Banner */}
-      <section className="relative overflow-hidden border-b border-[var(--border-soft)] bg-gradient-to-b from-emerald-950 via-emerald-900 to-teal-950 text-white">
-        <div className="islamic-pattern-bg absolute inset-0 opacity-35" />
+      <section className="relative overflow-hidden border-b border-[var(--border-soft)] bg-gradient-to-b from-slate-900/5 to-transparent dark:from-[#0c1e42]/70 dark:via-[#07132c]/45 dark:to-transparent text-[var(--text-primary)]">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(148,180,230,0.12),transparent_65%)]" />
         <div className="relative mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
           <div className="mx-auto max-w-3xl text-center space-y-6">
-            <div className="inline-flex items-center gap-2 rounded-full border border-amber-300/30 bg-white/10 px-4 py-1 text-xs font-medium text-amber-200 backdrop-blur-sm">
+            <div className="inline-flex items-center gap-2 rounded-full border border-slate-500/30 bg-[var(--bg-surface)]/80 px-4 py-1 text-xs font-medium text-slate-700 dark:border-sky-300/25 dark:bg-[#0d1f44]/80 dark:text-slate-200 backdrop-blur-sm">
               <Sparkles className="h-3.5 w-3.5" />
               <span>বিসমিল্লাহির রাহমানির রাহীম • আল-কুরআন ও তাফসীর</span>
             </div>
 
             <p
-              className="font-arabic text-3xl sm:text-4xl leading-relaxed text-amber-200"
+              className="font-arabic text-3xl sm:text-4xl leading-relaxed text-slate-800 dark:text-slate-100"
               lang="ar"
               dir="rtl"
             >
@@ -116,7 +116,7 @@ export function HomePage() {
             <h1 className="font-bengali text-3xl sm:text-5xl font-bold tracking-tight">
               আমিলুস সালিহাত — কুরআন অধ্যয়নের প্রশান্ত ভুবন
             </h1>
-            <p className="font-bengali text-base sm:text-lg text-emerald-100/90 leading-relaxed">
+            <p className="font-bengali text-base sm:text-lg text-[var(--text-secondary)] leading-relaxed">
               শব্দে শব্দে আরবি অর্থ (Word-by-Word), বাংলা উচ্চারণ, বিশুদ্ধ বাংলা অনুবাদ ও ইংরেজি
               অনুবাদসহ পবিত্র কুরআনুল কারীম পাঠ করুন।
             </p>
@@ -124,7 +124,7 @@ export function HomePage() {
             {/* Hero Search Box */}
             <div className="mx-auto max-w-2xl">
               <div className="relative flex items-center rounded-2xl border border-white/20 bg-white/95 p-1.5 shadow-xl dark:bg-slate-900/95">
-                <Search className="ml-3 h-5 w-5 text-emerald-700 dark:text-teal-300 shrink-0" />
+                <Search className="ml-3 h-5 w-5 text-slate-700 dark:text-sky-300 shrink-0" />
                 <input
                   type="text"
                   value={query}
@@ -154,10 +154,10 @@ export function HomePage() {
                       key={a.verse_key}
                       type="button"
                       onClick={() => navigate(`/surah/${a.surah_number}?ayah=${a.ayah_number}`)}
-                      className="flex w-full items-center justify-between gap-3 rounded-xl bg-[var(--bg-subtle)]/70 px-3 py-2 text-left hover:bg-emerald-700/10 cursor-pointer"
+                      className="flex w-full items-center justify-between gap-3 rounded-xl bg-[var(--bg-subtle)]/70 px-3 py-2 text-left hover:bg-slate-500/10 dark:hover:bg-sky-400/10 transition-colors cursor-pointer"
                     >
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-emerald-700 dark:text-teal-300">
+                        <div className="text-xs font-semibold text-slate-700 dark:text-sky-300">
                           {a.surah_name_bengali} ({a.verse_key})
                         </div>
                         <div className="truncate font-bengali text-xs text-[var(--text-secondary)]">
@@ -177,7 +177,7 @@ export function HomePage() {
                 <Link
                   key={item.number}
                   to={`/surah/${item.number}`}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-white/20 transition-colors"
+                  className="btn-logo-outline inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium"
                 >
                   <span className="text-amber-200">{toBengaliDigits(item.number)}.</span>
                   <span className="font-bengali">{item.labelBn}</span>
@@ -192,13 +192,13 @@ export function HomePage() {
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-14">
         {/* Continue Reading Card */}
         {lastRead && (
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-2xl border border-emerald-600/25 bg-emerald-700/5 p-5 dark:border-teal-400/25 dark:bg-teal-400/5">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-5 shadow-md">
             <div className="flex items-center gap-3.5">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-700 text-white dark:bg-teal-500 dark:text-slate-950">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-b from-[#494e55] to-[#282c31] text-slate-100 border border-slate-400/30 shadow-inner">
                 <Bookmark className="h-5 w-5" />
               </div>
               <div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-teal-300">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-sky-300">
                   সর্বশেষ পঠিত / Continue Reading
                 </div>
                 <div className="font-bengali text-base font-bold text-[var(--text-primary)]">
@@ -208,7 +208,7 @@ export function HomePage() {
             </div>
             <Link
               to={`/surah/${lastRead.surah}?ayah=${lastRead.ayah}`}
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 dark:bg-teal-500 dark:text-slate-950"
+              className="btn-logo inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm"
             >
               <span>পাঠ চালিয়ে যান</span>
               <ArrowRight className="h-4 w-4" />
@@ -221,7 +221,7 @@ export function HomePage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h2 className="font-bengali text-2xl font-bold text-[var(--text-primary)] flex items-center gap-2">
-                <BookOpen className="h-6 w-6 text-emerald-700 dark:text-teal-300" />
+                <BookOpen className="h-6 w-6 text-slate-700 dark:text-sky-300" />
                 <span>সূরাসমূহের তালিকা (১১৪ সূরা)</span>
               </h2>
               <p className="text-sm text-[var(--text-secondary)]">
@@ -241,7 +241,7 @@ export function HomePage() {
                   onClick={() => setPlaceFilter(tab.key as typeof placeFilter)}
                   className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                     placeFilter === tab.key
-                      ? "bg-emerald-700 text-white dark:bg-teal-500 dark:text-slate-950"
+                      ? "btn-logo"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
@@ -270,10 +270,10 @@ export function HomePage() {
                 <Link
                   key={surah.surah_number}
                   to={`/surah/${surah.surah_number}`}
-                  className="group flex items-center justify-between gap-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-4 transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 hover:shadow-md dark:hover:border-teal-400/50"
+                  className="group flex items-center justify-between gap-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-4 transition-all hover:-translate-y-0.5 hover:border-slate-500/60 hover:shadow-lg dark:hover:border-sky-300/45"
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-subtle)] text-sm font-bold text-emerald-800 group-hover:bg-emerald-700 group-hover:text-white dark:text-teal-300 dark:group-hover:bg-teal-500 dark:group-hover:text-slate-950 transition-colors">
+                    <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-subtle)] text-sm font-bold text-slate-800 border border-[var(--border-soft)] group-hover:bg-[#35393e] group-hover:text-slate-100 group-hover:border-slate-300/40 dark:text-slate-200 dark:group-hover:bg-[#494e55] dark:group-hover:text-white transition-all">
                       {toBengaliDigits(surah.surah_number)}
                     </div>
                     <div className="min-w-0">
@@ -293,14 +293,14 @@ export function HomePage() {
 
                   <div className="text-right shrink-0">
                     <div
-                      className="font-arabic text-xl text-emerald-800 dark:text-teal-300"
+                      className="font-arabic text-xl text-slate-800 dark:text-slate-100"
                       lang="ar"
                       dir="rtl"
                     >
                       {surah.name_arabic}
                     </div>
                     {Boolean(surah.loaded_ayahs && surah.loaded_ayahs > 0) && (
-                      <span className="mt-1 inline-block rounded-full bg-emerald-700/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-teal-400/15 dark:text-teal-300">
+                      <span className="mt-1 inline-block rounded-full border border-slate-500/25 bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-sky-300/25 dark:text-sky-200">
                         D1 Ready
                       </span>
                     )}
@@ -316,7 +316,7 @@ export function HomePage() {
           <div className="flex items-center justify-between gap-4">
             <div>
               <h2 className="font-bengali text-2xl font-bold text-[var(--text-primary)] flex items-center gap-2">
-                <FileText className="h-6 w-6 text-emerald-700 dark:text-teal-300" />
+                <FileText className="h-6 w-6 text-slate-700 dark:text-sky-300" />
                 <span>সাম্প্রতিক প্রবন্ধ ও তাফসীর চিন্তা (Articles)</span>
               </h2>
               <p className="text-sm text-[var(--text-secondary)]">
@@ -325,7 +325,7 @@ export function HomePage() {
             </div>
             <Link
               to="/articles"
-              className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 hover:underline dark:text-teal-300"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-700 hover:underline dark:text-sky-300"
             >
               <span>সব প্রবন্ধ দেখুন</span>
               <ArrowRight className="h-4 w-4" />
@@ -337,7 +337,7 @@ export function HomePage() {
               <Link
                 key={article.id}
                 to={`/articles/${article.slug}`}
-                className="flex flex-col justify-between rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-5 transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 hover:shadow-md"
+                className="flex flex-col justify-between rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-5 transition-all hover:-translate-y-0.5 hover:border-slate-500/60 dark:hover:border-sky-300/45 hover:shadow-lg"
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-xs">
@@ -351,7 +351,7 @@ export function HomePage() {
                   <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)] line-clamp-2">
                     {article.title_bn || article.title}
                   </h3>
-                  <p className="text-xs font-medium text-emerald-800 dark:text-teal-300 line-clamp-1">
+                  <p className="text-xs font-medium text-slate-700 dark:text-sky-300 line-clamp-1">
                     {article.title}
                   </p>
                   <p className="font-bengali text-sm text-[var(--text-secondary)] line-clamp-3">
@@ -360,7 +360,7 @@ export function HomePage() {
                 </div>
                 <div className="mt-4 flex items-center justify-between border-t border-[var(--border-soft)] pt-3 text-xs text-[var(--text-secondary)]">
                   <span>{article.author_name}</span>
-                  <span className="font-semibold text-emerald-700 dark:text-teal-300">
+                  <span className="font-semibold text-slate-700 dark:text-sky-300">
                     পড়ুন →
                   </span>
                 </div>
@@ -370,7 +370,7 @@ export function HomePage() {
         </section>
 
         {/* Membership CTA */}
-        <section className="rounded-3xl border border-[var(--border-soft)] bg-gradient-to-r from-emerald-900 to-teal-900 p-8 sm:p-10 text-white shadow-lg">
+        <section className="rounded-3xl border border-[var(--border-soft)] bg-gradient-to-r from-[#0e1f44]/90 via-[#0a1734]/90 to-[#11244c]/90 backdrop-blur-md p-8 sm:p-10 text-slate-100 shadow-xl">
           <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
             <div className="space-y-2 max-w-2xl">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-300">
@@ -380,7 +380,7 @@ export function HomePage() {
               <h2 className="font-bengali text-2xl sm:text-3xl font-bold">
                 আমিলুস সালিহাত সদস্য হয়ে বুকমার্ক ও সাপ্তাহিক দারস সংরক্ষণ করুন
               </h2>
-              <p className="font-bengali text-sm text-emerald-100/90">
+              <p className="font-bengali text-sm text-slate-300">
                 ফ্রি মেম্বার অ্যাকাউন্ট খুলুন অথবা নিউজলেটারে যুক্ত হয়ে নিয়মিত কুরআন অধ্যয়নের
                 অগ্রগতি ক্লাউডে সংরক্ষণ করুন।
               </p>
@@ -388,7 +388,7 @@ export function HomePage() {
             <div className="flex flex-wrap gap-3">
               <Link
                 to="/membership"
-                className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-5 py-3 text-sm font-bold text-slate-950 hover:bg-amber-300 transition-colors"
+                className="btn-logo inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm"
               >
                 <Users className="h-4 w-4" />
                 <span>সদস্য হোন / সাইন ইন</span>

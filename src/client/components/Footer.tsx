@@ -45,7 +45,7 @@ export function Footer() {
                 alt="আমিলুস সালিহাত (Amilus Salihat) লোগো"
                 width={44}
                 height={44}
-                className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-teal-400/35"
+                className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-slate-400/45 dark:ring-slate-300/35"
               />
               <div>
                 <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)]">
@@ -72,27 +72,27 @@ export function Footer() {
             </h4>
             <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
               <li>
-                <Link to="/surah/1" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                <Link to="/surah/1" className="hover:text-slate-900 dark:hover:text-sky-300 transition-colors">
                   সূরা আল-ফাতিহা (১)
                 </Link>
               </li>
               <li>
-                <Link to="/surah/67" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                <Link to="/surah/67" className="hover:text-slate-900 dark:hover:text-sky-300 transition-colors">
                   সূরা আল-মুলক (৬৭)
                 </Link>
               </li>
               <li>
-                <Link to="/surah/103" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                <Link to="/surah/103" className="hover:text-slate-900 dark:hover:text-sky-300 transition-colors">
                   সূরা আল-আসর (১০৩)
                 </Link>
               </li>
               <li>
-                <Link to="/surah/112" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                <Link to="/surah/112" className="hover:text-slate-900 dark:hover:text-sky-300 transition-colors">
                   সূরা আল-ইখলাস (১১২)
                 </Link>
               </li>
               <li>
-                <Link to="/" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                <Link to="/" className="hover:text-slate-900 dark:hover:text-sky-300 transition-colors">
                   সকল ১১৪ সূরা
                 </Link>
               </li>
@@ -106,17 +106,17 @@ export function Footer() {
             </h4>
             <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
               <li>
-                <Link to="/articles" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                <Link to="/articles" className="hover:text-slate-900 dark:hover:text-sky-300 transition-colors">
                   প্রবন্ধ ও তাফসীর চিন্তা
                 </Link>
               </li>
               <li>
-                <Link to="/membership" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                <Link to="/membership" className="hover:text-slate-900 dark:hover:text-sky-300 transition-colors">
                   সদস্যপদ ও সাবস্ক্রিপশন
                 </Link>
               </li>
               <li>
-                <Link to="/admin" className="hover:text-emerald-700 dark:hover:text-teal-300">
+                <Link to="/admin" className="hover:text-slate-900 dark:hover:text-sky-300 transition-colors">
                   অ্যাডমিন ড্যাশবোর্ড
                 </Link>
               </li>
@@ -140,20 +140,20 @@ export function Footer() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="your@email.com"
-                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] py-2 pl-9 pr-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:border-emerald-600 focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] py-2 pl-9 pr-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:border-sky-400 focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 cursor-pointer"
+                className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm disabled:opacity-60 cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>{submitting ? "..." : "যুক্ত হোন"}</span>
               </button>
             </form>
             {statusMessage && (
-              <p className="flex items-center gap-1.5 text-xs text-emerald-700 dark:text-teal-300">
+              <p className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-sky-300">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                 <span>{statusMessage}</span>
               </p>

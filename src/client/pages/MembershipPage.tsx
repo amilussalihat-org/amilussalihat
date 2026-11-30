@@ -178,7 +178,7 @@ export function MembershipPage() {
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-12">
       <div className="space-y-2 border-b border-[var(--border-soft)] pb-6">
-        <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-teal-300">
+        <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-sky-300">
           <Sparkles className="h-4 w-4" />
           <span>সদস্যপদ ও নিউজলেটার (Membership &amp; Subscriptions)</span>
         </div>
@@ -202,7 +202,7 @@ export function MembershipPage() {
                     <h2 className="font-bengali text-2xl font-bold text-[var(--text-primary)]">
                       স্বাগতম, {user.full_name}
                     </h2>
-                    <span className="rounded-full bg-emerald-700/10 px-2.5 py-0.5 text-xs font-bold uppercase text-emerald-800 dark:bg-teal-400/15 dark:text-teal-300">
+                    <span className="rounded-full border border-slate-500/25 bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-bold uppercase text-slate-800 dark:border-sky-300/25 dark:text-sky-200">
                       {user.membership_tier} ({user.membership_status})
                     </span>
                   </div>
@@ -273,12 +273,12 @@ export function MembershipPage() {
                   <div className="flex items-center gap-3">
                     <button
                       type="submit"
-                      className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 dark:bg-teal-500 dark:text-slate-950 cursor-pointer"
+                      className="btn-logo rounded-xl px-4 py-2 text-xs cursor-pointer"
                     >
                       প্রোফাইল সংরক্ষণ করুন
                     </button>
                     {profileSaved && (
-                      <span className="text-xs font-medium text-emerald-700 dark:text-teal-300">
+                      <span className="text-xs font-medium text-slate-700 dark:text-sky-300">
                         ✓ প্রোফাইল D1-এ আপডেট হয়েছে
                       </span>
                     )}
@@ -306,7 +306,7 @@ export function MembershipPage() {
                       >
                         <Link
                           to={`/surah/${bm.surah_number}?ayah=${bm.ayah_number}`}
-                          className="text-sm font-semibold text-emerald-700 hover:underline dark:text-teal-300"
+                          className="text-sm font-semibold text-slate-700 hover:underline dark:text-sky-300"
                         >
                           {bm.note || `Surah ${bm.surah_number}`} ({bm.verse_key})
                         </Link>
@@ -335,7 +335,7 @@ export function MembershipPage() {
                   }}
                   className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold cursor-pointer ${
                     authTab === "register"
-                      ? "bg-emerald-700 text-white dark:bg-teal-500 dark:text-slate-950"
+                      ? "btn-logo"
                       : "text-[var(--text-secondary)]"
                   }`}
                 >
@@ -350,7 +350,7 @@ export function MembershipPage() {
                   }}
                   className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold cursor-pointer ${
                     authTab === "login"
-                      ? "bg-emerald-700 text-white dark:bg-teal-500 dark:text-slate-950"
+                      ? "btn-logo"
                       : "text-[var(--text-secondary)]"
                   }`}
                 >
@@ -441,7 +441,7 @@ export function MembershipPage() {
                 <button
                   type="submit"
                   disabled={authSubmitting}
-                  className="w-full rounded-xl bg-emerald-700 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 cursor-pointer"
+                  className="btn-logo w-full rounded-xl py-3 text-sm disabled:opacity-60 cursor-pointer"
                 >
                   {authSubmitting
                     ? "প্রক্রিয়াধীন..."
@@ -518,7 +518,7 @@ export function MembershipPage() {
               </div>
 
               {subResult && (
-                <p className="flex items-center gap-2 rounded-xl bg-emerald-700/10 px-3 py-2.5 text-xs font-medium text-emerald-800 dark:bg-teal-400/15 dark:text-teal-300">
+                <p className="flex items-center gap-2 rounded-xl border border-slate-500/25 bg-[var(--bg-subtle)] px-3 py-2.5 text-xs font-medium text-slate-800 dark:border-sky-300/25 dark:text-sky-200">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span>{subResult}</span>
                 </p>
@@ -533,7 +533,7 @@ export function MembershipPage() {
               <button
                 type="submit"
                 disabled={subLoading}
-                className="w-full rounded-xl bg-amber-500 py-3 text-sm font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-60 cursor-pointer"
+                className="btn-logo w-full rounded-xl py-3 text-sm disabled:opacity-60 cursor-pointer"
               >
                 {subLoading ? "সংরক্ষণ হচ্ছে..." : "নিউজলেটারে সাবস্ক্রাইব করুন"}
               </button>
@@ -563,7 +563,7 @@ export function MembershipPage() {
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-bengali text-lg font-bold">{tier.titleBn}</h3>
-                <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-teal-300">
+                <span className="rounded-full border border-slate-500/20 bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-semibold text-slate-800 dark:border-sky-300/20 dark:text-sky-200">
                   {tier.priceLabel}
                 </span>
               </div>
@@ -571,7 +571,7 @@ export function MembershipPage() {
               <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
                 {tier.features.map((f) => (
                   <li key={f} className="flex items-start gap-2">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-teal-400 shrink-0 mt-0.5" />
+                    <CheckCircle2 className="h-4 w-4 text-slate-700 dark:text-sky-300 shrink-0 mt-0.5" />
                     <span className="font-bengali text-xs">{f}</span>
                   </li>
                 ))}

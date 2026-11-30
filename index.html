@@ -8,7 +8,7 @@
       name="description"
       content="আমিলুস সালিহাত (Amilus Salihat) — কুরআন তিলাওয়াত, শব্দে শব্দে অনুবাদ, বাংলা উচ্চারণ, বাংলা ও ইংরেজি অনুবাদ এবং ইসলামী প্রবন্ধ পাঠের আধুনিক ডিজিটাল প্ল্যাটফর্ম।"
     />
-    <meta name="theme-color" content="#065f46" />
+    <meta name="theme-color" content="#061124" />
     <meta property="og:title" content="আমিলুস সালিহাত | Amilus Salihat" />
     <meta
       property="og:description"
@@ -29,12 +29,13 @@
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem("amilus_theme");
-          var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-          if (saved === "dark" || (!saved && prefersDark)) {
+          var saved = localStorage.getItem("amilus_theme_v2");
+          if (saved !== "light") {
             document.documentElement.classList.add("dark");
           }
-        } catch (e) {}
+        } catch (e) {
+          document.documentElement.classList.add("dark");
+        }
       })();
     </script>
   </head>
