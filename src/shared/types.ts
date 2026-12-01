@@ -3,6 +3,26 @@ export type MemberRole = "member" | "admin";
 export type MembershipTier = "free" | "supporter" | "patron";
 export type MembershipStatus = "active" | "pending" | "cancelled" | "suspended";
 
+export type FundCategory =
+  | "education"
+  | "welfare"
+  | "dawah"
+  | "zakat"
+  | "emergency"
+  | "general";
+export type ActivityPillar = "education" | "service" | "dawah";
+export type ActivityStatus = "ongoing" | "upcoming" | "completed";
+export type DonationFrequency = "one_time" | "daily" | "monthly";
+export type PaymentMethod = "bkash" | "nagad" | "rocket" | "bank" | "pledge";
+export type PaymentStatus = "pending" | "verified" | "rejected";
+export type VolunteerRole =
+  | "field_relief"
+  | "quran_teaching"
+  | "dawah_media"
+  | "tech_admin"
+  | "medical";
+export type VolunteerStatus = "pending" | "approved" | "active";
+
 export interface Surah {
   id: number;
   surah_number: number;
@@ -101,6 +121,84 @@ export interface MemberBookmark {
   verse_key: string;
   note: string;
   created_at: string;
+}
+
+export interface DonationFund {
+  id: number;
+  slug: string;
+  title_bn: string;
+  title_en: string;
+  description_bn: string;
+  description_en: string;
+  quran_ref: string;
+  quran_ayah_ar: string;
+  quran_ayah_bn: string;
+  category: FundCategory;
+  target_amount: number;
+  raised_amount: number;
+  suggested_amounts: string;
+  is_featured: number;
+  is_active: number;
+  sort_order: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SocialActivity {
+  id: number;
+  slug: string;
+  title_bn: string;
+  title_en: string;
+  pillar: ActivityPillar;
+  summary_bn: string;
+  details_bn: string;
+  quran_ref: string;
+  quran_verse_bn: string;
+  beneficiary_count: number;
+  location_bn: string;
+  status: ActivityStatus;
+  fund_slug: string;
+  is_featured: number;
+  sort_order: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DonationRecord {
+  id: number;
+  receipt_no: string;
+  fund_id: number;
+  fund_slug: string;
+  fund_title: string;
+  donor_name: string;
+  donor_contact: string;
+  donor_email: string;
+  donor_phone: string;
+  amount: number;
+  currency: string;
+  frequency: DonationFrequency;
+  payment_method: PaymentMethod;
+  transaction_ref: string;
+  payment_status: PaymentStatus;
+  note: string;
+  member_id: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VolunteerApplication {
+  id: number;
+  full_name: string;
+  email: string;
+  phone: string;
+  district: string;
+  skills: string;
+  role_interest: VolunteerRole;
+  availability: string;
+  motivation: string;
+  status: VolunteerStatus;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface QuranSearchResult {

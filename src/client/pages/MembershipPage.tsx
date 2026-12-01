@@ -1,17 +1,24 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   Bookmark,
   CheckCircle2,
   Crown,
+  HeartHandshake,
   LogIn,
   Mail,
   Shield,
   Sparkles,
   Trash2,
   UserPlus,
+  Users,
 } from "lucide-react";
-import type { MemberBookmark, MemberProfile, MembershipTier } from "../../shared/types";
+import type {
+  MemberBookmark,
+  MemberProfile,
+  MembershipTier,
+  VolunteerRole,
+} from "../../shared/types";
 import { toBengaliDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
@@ -60,6 +67,8 @@ const TIERS: Array<{
 
 export function MembershipPage() {
   const { user, refreshAuth, logout } = useApp();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeSection = searchParams.get("tab") === "volunteer" ? "volunteer" : "member";
 
   // Newsletter form state
   const [subEmail, setSubEmail] = useState("");
@@ -68,6 +77,19 @@ export function MembershipPage() {
   const [subResult, setSubResult] = useState<string | null>(null);
   const [subError, setSubError] = useState<string | null>(null);
   const [subLoading, setSubLoading] = useState(false);
+
+  // Volunteer application state
+  const [volName, setVolName] = useState("");
+  const [volEmail, setVolEmail] = useState("");
+  const [volPhone, setVolPhone] = useState("");
+  const [volDistrict, setVolDistrict] = useState("");
+  const [volSkills, setVolSkills] = useState("");
+  const [volRole, setVolRole] = useState<VolunteerRole>("field_relief");
+  const [volAvailability, setVolAvailability] = useState("সপ্তাহান্তে (Weekends)");
+  const [volMotivation, setVolMotivation] = useState("");
+  const [volSubmitting, setVolSubmitting] = useState(false);
+  const [volResult, setVolResult] = useState<string | null>(null);
+  const [volError, setVolError] = useState<string | null>(null);
 
   // Auth form state
   const [authTab, setAuthTab] = useState<"login" | "register">("register");
@@ -175,26 +197,239 @@ export function MembershipPage() {
     setBookmarks((prev) => prev.filter((b) => b.verse_key !== verseKey));
   }
 
+  async function handleVolunteerSubmit(e: FormEvent) {
+    e.preventDefault();
+    setVolSubmitting(true);
+    setVolError(null);
+    setVolResult(null);
+    try {
+      const res = await apiFetch<{ message: string }>("/api/volunteers", {
+        method: "POST",
+        body: JSON.stringify({
+          full_name: volName,
+          email: volEmail,
+          phone: volPhone,
+          district: volDistrict,
+          skills: volSkills,
+          role_interest: volRole,
+          availability: volAvailability,
+          motivation: volMotivation,
+        }),
+      });
+      setVolResult(res.message);
+      setVolName("");
+      setVolEmail("");
+      setVolPhone("");
+      setVolDistrict("");
+      setVolSkills("");
+      setVolMotivation("");
+    } catch (err) {
+      setVolError(err instanceof Error ? err.message : "আবেদন জমা দেওয়া যায়নি।");
+    } finally {
+      setVolSubmitting(false);
+    }
+  }
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-12">
-      <div className="space-y-2 border-b border-[var(--border-soft)] pb-6">
-        <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-[#E0CEBA]">
-          <Sparkles className="h-4 w-4" />
-          <span>সদস্যপদ ও নিউজলেটার (Membership &amp; Subscriptions)</span>
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[var(--border-soft)] pb-6">
+        <div className="space-y-2 max-w-2xl">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-[#E0CEBA]">
+            <Sparkles className="h-4 w-4" />
+            <span>আমাদের সাথে যুক্ত হোন • সদস্যপদ ও স্বেচ্ছাসেবা</span>
+          </div>
+          <h1 className="font-bengali text-3xl sm:text-4xl font-bold text-[var(--text-primary)]">
+            আমিলুস সালিহাত কমিউনিটি ও স্বেচ্ছাসেবক পোর্টাল
+          </h1>
+          <p className="font-bengali text-sm text-[var(--text-secondary)]">
+            সদস্য অ্যাকাউন্ট তৈরি করে কুরআনের আয়াত বুকমার্ক সংরক্ষণ করুন, স্বেচ্ছাসেবক হিসেবে
+            মাঠপর্যায়ে যুক্ত হোন অথবা নিয়মিত দাতা হিসেবে অংশ নিন।
+          </p>
         </div>
-        <h1 className="font-bengali text-3xl sm:text-4xl font-bold text-[var(--text-primary)]">
-          আমিলুস সালিহাত কমিউনিটিতে যুক্ত হোন
-        </h1>
-        <p className="font-bengali text-sm text-[var(--text-secondary)] max-w-2xl">
-          সদস্য অ্যাকাউন্ট তৈরি করে আপনার পঠিত আয়াতের বুকমার্ক ক্লাউডে (Cloudflare D1) সংরক্ষণ করুন
-          অথবা নিউজলেটারে সাবস্ক্রাইব করুন।
-        </p>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setSearchParams({})}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer ${
+              activeSection === "member" ? "btn-logo" : "btn-logo-outline"
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            <span>সদস্য ও বুকমার্ক</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSearchParams({ tab: "volunteer" })}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer ${
+              activeSection === "volunteer" ? "btn-logo" : "btn-logo-outline"
+            }`}
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            <span>স্বেচ্ছাসেবক আবেদন</span>
+          </button>
+          <Link
+            to="/donate?frequency=monthly"
+            className="btn-cta inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"
+          >
+            <HeartHandshake className="h-3.5 w-3.5" />
+            <span>নিয়মিত দাতা হোন</span>
+          </Link>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-        {/* Left: Member Auth or Profile Dashboard */}
+        {/* Left: Volunteer Form OR Member Auth/Profile Dashboard */}
         <div className="lg:col-span-7 space-y-6">
-          {user ? (
+          {activeSection === "volunteer" ? (
+            <div className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-6 sm:p-8 space-y-5">
+              <div className="space-y-1 border-b border-[var(--border-soft)] pb-4">
+                <h2 className="font-bengali text-2xl font-bold text-[var(--text-primary)]">
+                  স্বেচ্ছাসেবক নিবন্ধন (Volunteer Registration)
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  কুরআনের আলোকে মানবকল্যাণমূলক কাজে অংশ নিতে আপনার তথ্য Cloudflare D1-এ জমা দিন।
+                </p>
+              </div>
+
+              <form onSubmit={handleVolunteerSubmit} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                      পূর্ণ নাম *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={volName}
+                      onChange={(e) => setVolName(e.target.value)}
+                      placeholder="আপনার নাম"
+                      className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                      মোবাইল নম্বর *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={volPhone}
+                      onChange={(e) => setVolPhone(e.target.value)}
+                      placeholder="017XXXXXXXX"
+                      className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                      ইমেইল *
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={volEmail}
+                      onChange={(e) => setVolEmail(e.target.value)}
+                      placeholder="volunteer@example.com"
+                      className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                      জেলা / এলাকা
+                    </label>
+                    <input
+                      type="text"
+                      value={volDistrict}
+                      onChange={(e) => setVolDistrict(e.target.value)}
+                      placeholder="যেমন: ঢাকা / সিলেট"
+                      className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                      কাজের আগ্রহ (Role)
+                    </label>
+                    <select
+                      value={volRole}
+                      onChange={(e) => setVolRole(e.target.value as VolunteerRole)}
+                      className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                    >
+                      <option value="field_relief">দুর্যোগ ত্রাণ ও মাঠপর্যায়ের সেবা</option>
+                      <option value="quran_teaching">কুরআন মক্তব ও তিলাওয়াত পাঠদান</option>
+                      <option value="dawah_media">দাওয়াহ, লেখালেখি ও অনুবাদ</option>
+                      <option value="medical">মেডিকেল ও স্বাস্থ্যসেবা ক্যাম্প</option>
+                      <option value="tech_admin">আইটি, ডিজাইন ও সমন্বয়</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                      সময় দেওয়ার সুবিধা (Availability)
+                    </label>
+                    <input
+                      type="text"
+                      value={volAvailability}
+                      onChange={(e) => setVolAvailability(e.target.value)}
+                      placeholder="সপ্তাহান্তে / প্রতিদিন ২ ঘণ্টা"
+                      className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                    দক্ষতা বা পূর্ব অভিজ্ঞতা (Skills)
+                  </label>
+                  <input
+                    type="text"
+                    value={volSkills}
+                    onChange={(e) => setVolSkills(e.target.value)}
+                    placeholder="যেমন: কুরআন পাঠদান, প্রাথমিক চিকিৎসা, গ্রাফিক্স, ব্যবস্থাপনা"
+                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                    কেন স্বেচ্ছাসেবক হতে চান? (ঐচ্ছিক)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={volMotivation}
+                    onChange={(e) => setVolMotivation(e.target.value)}
+                    placeholder="সংক্ষেপে লিখুন..."
+                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm"
+                  />
+                </div>
+
+                {volResult && (
+                  <p className="flex items-center gap-2 rounded-xl bg-emerald-700/10 px-3 py-2.5 text-xs font-medium text-emerald-800 dark:border dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>{volResult}</span>
+                  </p>
+                )}
+
+                {volError && (
+                  <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:border dark:border-white/30 dark:bg-white/10 dark:text-[#E0CEBA]">
+                    {volError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={volSubmitting}
+                  className="btn-logo w-full rounded-xl py-3 text-sm disabled:opacity-60 cursor-pointer"
+                >
+                  {volSubmitting ? "সংরক্ষণ হচ্ছে..." : "স্বেচ্ছাসেবক আবেদন জমা দিন"}
+                </button>
+              </form>
+            </div>
+          ) : user ? (
             <div className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 sm:p-8 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-soft)] pb-4">
                 <div>

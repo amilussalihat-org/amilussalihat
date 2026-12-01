@@ -57,62 +57,73 @@ export function Footer() {
               </div>
             </div>
             <p className="font-bengali text-sm leading-relaxed text-[var(--text-secondary)]">
-              পবিত্র কুরআনুল কারীম—শব্দে শব্দে অর্থ, বাংলা উচ্চারণ, বাংলা ও ইংরেজি অনুবাদ এবং
-              চিন্তাশীল ইসলামী প্রবন্ধ পাঠের একটি উন্মুক্ত ডিজিটাল প্ল্যাটফর্ম।
+              পবিত্র কুরআনের আলোকে নৈতিক ও কল্যাণমুখী আদর্শ সমাজ বিনির্মাণ, শব্দে শব্দে কুরআন
+              অধ্যয়ন এবং এতিম-অসহায় ও মানবকল্যাণমূলক সামাজিক কার্যক্রম পরিচালনার একটি অলাভজনক
+              ডিজিটাল প্ল্যাটফর্ম।
             </p>
             <p className="text-xs text-[var(--text-secondary)]">
-              Powered by Cloudflare Workers &amp; D1 SQLite.
+              Built on Cloudflare Workers &amp; D1 SQLite.
             </p>
           </div>
 
-          {/* Quick Quran Links */}
+          {/* Welfare & Society Links */}
           <div className="md:col-span-2 space-y-3">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
-              কুরআন পাঠ (Quran)
+              সমাজকল্যাণ (Welfare)
             </h4>
             <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
+              <li>
+                <Link to="/activities" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
+                  সামাজিক কার্যক্রম
+                </Link>
+              </li>
+              <li>
+                <Link to="/donate" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
+                  অনুদান তহবিলসমূহ
+                </Link>
+              </li>
+              <li>
+                <Link to="/donate/general?frequency=daily" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
+                  নিয়মিত সাদাকা
+                </Link>
+              </li>
+              <li>
+                <Link to="/articles" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
+                  কুরআনিক সমাজ চিন্তা
+                </Link>
+              </li>
+              <li>
+                <Link to="/get-involved?tab=volunteer" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
+                  স্বেচ্ছাসেবক আবেদন
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          {/* Quran & Links */}
+          <div className="md:col-span-2 space-y-3">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+              কুরআন ও প্ল্যাটফর্ম
+            </h4>
+            <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
+              <li>
+                <Link to="/quran" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
+                  সকল ১১৪ সূরা
+                </Link>
+              </li>
               <li>
                 <Link to="/surah/1" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   সূরা আল-ফাতিহা (১)
                 </Link>
               </li>
               <li>
-                <Link to="/surah/67" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
-                  সূরা আল-মুলক (৬৭)
+                <Link to="/surah/16?ayah=90" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
+                  সূরা আন-নাহল (১৬:৯০)
                 </Link>
               </li>
               <li>
-                <Link to="/surah/103" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
-                  সূরা আল-আসর (১০৩)
-                </Link>
-              </li>
-              <li>
-                <Link to="/surah/112" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
-                  সূরা আল-ইখলাস (১১২)
-                </Link>
-              </li>
-              <li>
-                <Link to="/" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
-                  সকল ১১৪ সূরা
-                </Link>
-              </li>
-            </ul>
-          </div>
-
-          {/* Platform Links */}
-          <div className="md:col-span-2 space-y-3">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
-              প্ল্যাটফর্ম (Links)
-            </h4>
-            <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
-              <li>
-                <Link to="/articles" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
-                  প্রবন্ধ ও তাফসীর চিন্তা
-                </Link>
-              </li>
-              <li>
-                <Link to="/membership" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
-                  সদস্যপদ ও সাবস্ক্রিপশন
+                <Link to="/get-involved" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
+                  সদস্যপদ ও যুক্ত হোন
                 </Link>
               </li>
               <li>

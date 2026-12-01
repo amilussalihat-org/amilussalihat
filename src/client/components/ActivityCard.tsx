@@ -1,0 +1,88 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { ArrowRight, BookOpen, MapPin, Users } from "lucide-react";
+import type { SocialActivity } from "../../shared/types";
+import { PILLAR_LABELS, toBengaliDigits, toQuranVersePath } from "../lib/format";
+
+export function ActivityCard({
+  activity,
+  expandable = false,
+}: {
+  activity: SocialActivity;
+  expandable?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <article className="flex flex-col justify-between rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-5 sm:p-6 transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 dark:hover:border-white/40 hover:shadow-lg">
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="rounded-full bg-emerald-700/10 px-2.5 py-0.5 font-semibold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
+            {PILLAR_LABELS[activity.pillar]}
+          </span>
+          <Link
+            to={toQuranVersePath(activity.quran_ref)}
+            className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-800 hover:underline dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]"
+            title="কুরআনে দলীল দেখুন"
+          >
+            <BookOpen className="h-3 w-3" />
+            <span>আয়াত {toBengaliDigits(activity.quran_ref)}</span>
+          </Link>
+        </div>
+
+        <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)] leading-snug">
+          {activity.title_bn}
+        </h3>
+        <p className="font-bengali text-sm text-[var(--text-secondary)] leading-relaxed">
+          {activity.summary_bn}
+        </p>
+
+        {activity.quran_verse_bn && (
+          <blockquote className="rounded-xl border-l-2 border-amber-500 dark:border-[#E0CEBA]/60 bg-[var(--bg-subtle)]/65 px-3 py-2 text-xs font-bengali italic text-[var(--text-secondary)]">
+            “{activity.quran_verse_bn}”
+          </blockquote>
+        )}
+
+        {expandable && expanded && activity.details_bn && (
+          <p className="font-bengali text-xs leading-relaxed text-[var(--text-secondary)] pt-1 border-t border-[var(--border-soft)]/60">
+            {activity.details_bn}
+          </p>
+        )}
+      </div>
+
+      <div className="mt-5 space-y-3 pt-3 border-t border-[var(--border-soft)]/70">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+          <span className="inline-flex items-center gap-1">
+            <MapPin className="h-3.5 w-3.5" />
+            {activity.location_bn}
+          </span>
+          {activity.beneficiary_count > 0 && (
+            <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 dark:text-[#E0CEBA]">
+              <Users className="h-3.5 w-3.5" />
+              {toBengaliDigits(activity.beneficiary_count)}+ উপকারভোগী
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {expandable && activity.details_bn && (
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="btn-logo-outline flex-1 rounded-xl px-3 py-2 text-xs cursor-pointer"
+            >
+              {expanded ? "সংক্ষিপ্ত করুন" : "বিস্তারিত দেখুন"}
+            </button>
+          )}
+          <Link
+            to={activity.fund_slug ? `/donate/${activity.fund_slug}` : "/donate"}
+            className="btn-logo flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold"
+          >
+            <span>সহযোগিতা করুন</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+      </div>
+    </article>
+  );
+}

@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Eye,
   FileText,
+  HeartHandshake,
   LayoutDashboard,
   Lock,
   Plus,
@@ -16,17 +17,31 @@ import {
   Users,
 } from "lucide-react";
 import type {
+  ActivityPillar,
   Article,
   Ayah,
   AyahWord,
+  DonationFund,
+  DonationRecord,
+  FundCategory,
   MemberProfile,
+  PaymentStatus,
+  SocialActivity,
   Subscriber,
   Surah,
+  VolunteerApplication,
+  VolunteerStatus,
 } from "../../shared/types";
-import { toBengaliDigits } from "../../shared/transliteration";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
+import {
+  formatBdt,
+  PAYMENT_METHOD_LABELS,
+  PAYMENT_STATUS_LABELS,
+  PILLAR_LABELS,
+  toBengaliDigits,
+} from "../lib/format";
 
 interface AdminStats {
   total_surahs: number;
@@ -37,9 +52,28 @@ interface AdminStats {
   draft_articles: number;
   active_subscribers: number;
   total_members: number;
+  active_funds?: number;
+  total_activities?: number;
+  pending_donations?: number;
+  verified_donations_amount?: number;
+  total_funds_raised?: number;
+  total_volunteers?: number;
 }
 
-type AdminTab = "overview" | "quran" | "articles" | "community";
+type AdminTab = "overview" | "welfare" | "quran" | "articles" | "community";
+
+function triggerCsvDownload(filename: string, header: string, matrix: unknown[][]) {
+  const rows = matrix.map((cols) =>
+    cols.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")
+  );
+  const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export function AdminPage() {
   const { user, authLoading, refreshAuth, logout } = useApp();
@@ -47,7 +81,9 @@ export function AdminPage() {
 
   const initialTab = (searchParams.get("tab") as AdminTab) || "overview";
   const [tab, setTab] = useState<AdminTab>(
-    ["overview", "quran", "articles", "community"].includes(initialTab) ? initialTab : "overview"
+    ["overview", "welfare", "quran", "articles", "community"].includes(initialTab)
+      ? initialTab
+      : "overview"
   );
 
   // Admin Login Form
@@ -107,6 +143,31 @@ export function AdminPage() {
   const [subscribers, setSubscribers] = useState<Subscriber[]>([]);
   const [members, setMembers] = useState<MemberProfile[]>([]);
 
+  // Welfare (Funds, Activities, Donations, Volunteers)
+  const [funds, setFunds] = useState<DonationFund[]>([]);
+  const [activities, setActivities] = useState<SocialActivity[]>([]);
+  const [donations, setDonations] = useState<DonationRecord[]>([]);
+  const [volunteers, setVolunteers] = useState<VolunteerApplication[]>([]);
+  const [welfareStatus, setWelfareStatus] = useState<string | null>(null);
+  const [newFund, setNewFund] = useState({
+    title_bn: "",
+    title_en: "",
+    description_bn: "",
+    quran_ref: "2:261",
+    category: "welfare" as FundCategory,
+    target_amount: "1000000",
+  });
+  const [newActivity, setNewActivity] = useState({
+    title_bn: "",
+    title_en: "",
+    pillar: "service" as ActivityPillar,
+    summary_bn: "",
+    quran_ref: "2:177",
+    location_bn: "সারা বাংলাদেশ",
+    fund_slug: "general",
+    beneficiary_count: "100",
+  });
+
   const isAdmin = user?.role === "admin";
 
   const loadOverviewAndSurahs = useCallback(async () => {
@@ -163,6 +224,20 @@ export function AdminPage() {
     setMembers(memRes.members);
   }, [isAdmin]);
 
+  const loadWelfare = useCallback(async () => {
+    if (!isAdmin) return;
+    const [fundRes, actRes, donRes, volRes] = await Promise.all([
+      apiFetch<{ funds: DonationFund[] }>("/api/admin/funds"),
+      apiFetch<{ activities: SocialActivity[] }>("/api/admin/activities"),
+      apiFetch<{ donations: DonationRecord[] }>("/api/admin/donations"),
+      apiFetch<{ volunteers: VolunteerApplication[] }>("/api/admin/volunteers"),
+    ]);
+    setFunds(fundRes.funds);
+    setActivities(actRes.activities);
+    setDonations(donRes.donations);
+    setVolunteers(volRes.volunteers);
+  }, [isAdmin]);
+
   useEffect(() => {
     if (!isAdmin) return;
     void loadOverviewAndSurahs();
@@ -170,10 +245,11 @@ export function AdminPage() {
 
   useEffect(() => {
     if (!isAdmin) return;
+    if (tab === "welfare") void loadWelfare();
     if (tab === "quran") void loadSurahForEditor(selectedSurahNum);
     if (tab === "articles") void loadArticles();
     if (tab === "community") void loadCommunity();
-  }, [isAdmin, tab, selectedSurahNum, loadSurahForEditor, loadArticles, loadCommunity]);
+  }, [isAdmin, tab, selectedSurahNum, loadWelfare, loadSurahForEditor, loadArticles, loadCommunity]);
 
   function switchTab(next: AdminTab) {
     setTab(next);
@@ -410,19 +486,108 @@ export function AdminPage() {
   }
 
   function exportSubscribersCsv() {
-    const header = "email,name,preferred_language,status,source,created_at";
-    const rows = subscribers.map((s) =>
-      [s.email, s.name, s.preferred_language, s.status, s.source, s.created_at]
-        .map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`)
-        .join(",")
+    triggerCsvDownload(
+      "amilussalihat-subscribers.csv",
+      "email,name,preferred_language,status,source,created_at",
+      subscribers.map((s) => [s.email, s.name, s.preferred_language, s.status, s.source, s.created_at])
     );
-    const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "amilussalihat-subscribers.csv";
-    a.click();
-    URL.revokeObjectURL(url);
+  }
+
+  function exportDonationsCsv() {
+    triggerCsvDownload(
+      "amilussalihat-donations.csv",
+      "receipt_no,fund_title,donor_name,donor_contact,amount,frequency,payment_method,transaction_ref,payment_status,created_at",
+      donations.map((d) => [
+        d.receipt_no,
+        d.fund_title,
+        d.donor_name,
+        d.donor_contact,
+        d.amount,
+        d.frequency,
+        d.payment_method,
+        d.transaction_ref,
+        d.payment_status,
+        d.created_at,
+      ])
+    );
+  }
+
+  async function handleDonationStatus(id: number, paymentStatus: PaymentStatus) {
+    await apiFetch(`/api/admin/donations/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ payment_status: paymentStatus }),
+    });
+    setWelfareStatus("অনুদান স্ট্যাটাস D1-এ আপডেট হয়েছে।");
+    await Promise.all([loadWelfare(), loadOverviewAndSurahs()]);
+  }
+
+  async function handleVolunteerStatus(id: number, status: VolunteerStatus) {
+    await apiFetch(`/api/admin/volunteers/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    });
+    setWelfareStatus("স্বেচ্ছাসেবক স্ট্যাটাস আপডেট হয়েছে।");
+    await Promise.all([loadWelfare(), loadOverviewAndSurahs()]);
+  }
+
+  async function handleCreateFund(e: FormEvent) {
+    e.preventDefault();
+    await apiFetch("/api/admin/funds", {
+      method: "POST",
+      body: JSON.stringify({
+        title_bn: newFund.title_bn,
+        title_en: newFund.title_en,
+        description_bn: newFund.description_bn,
+        quran_ref: newFund.quran_ref,
+        category: newFund.category,
+        target_amount: Number.parseInt(newFund.target_amount, 10) || 1000000,
+      }),
+    });
+    setNewFund({
+      title_bn: "",
+      title_en: "",
+      description_bn: "",
+      quran_ref: "2:261",
+      category: "welfare",
+      target_amount: "1000000",
+    });
+    setWelfareStatus("নতুন তহবিল D1-এ যুক্ত হয়েছে।");
+    await Promise.all([loadWelfare(), loadOverviewAndSurahs()]);
+  }
+
+  async function handleCreateActivity(e: FormEvent) {
+    e.preventDefault();
+    await apiFetch("/api/admin/activities", {
+      method: "POST",
+      body: JSON.stringify({
+        title_bn: newActivity.title_bn,
+        title_en: newActivity.title_en,
+        pillar: newActivity.pillar,
+        summary_bn: newActivity.summary_bn,
+        quran_ref: newActivity.quran_ref,
+        location_bn: newActivity.location_bn,
+        fund_slug: newActivity.fund_slug,
+        beneficiary_count: Number.parseInt(newActivity.beneficiary_count, 10) || 0,
+      }),
+    });
+    setNewActivity({
+      title_bn: "",
+      title_en: "",
+      pillar: "service",
+      summary_bn: "",
+      quran_ref: "2:177",
+      location_bn: "সারা বাংলাদেশ",
+      fund_slug: "general",
+      beneficiary_count: "100",
+    });
+    setWelfareStatus("নতুন সামাজিক কার্যক্রম D1-এ যুক্ত হয়েছে।");
+    await Promise.all([loadWelfare(), loadOverviewAndSurahs()]);
+  }
+
+  async function handleDeleteActivity(id: number) {
+    if (!window.confirm("এই কার্যক্রমটি মুছে ফেলতে চান?")) return;
+    await apiFetch(`/api/admin/activities/${id}`, { method: "DELETE" });
+    await Promise.all([loadWelfare(), loadOverviewAndSurahs()]);
   }
 
   if (authLoading) {
@@ -525,6 +690,7 @@ export function AdminPage() {
         <div className="flex flex-wrap gap-2">
           {[
             { id: "overview", label: "Overview & Sync", icon: LayoutDashboard },
+            { id: "welfare", label: "Donations & Welfare", icon: HeartHandshake },
             { id: "quran", label: "Quran & WBW Editor", icon: BookOpen },
             { id: "articles", label: "Articles / Blog", icon: FileText },
             { id: "community", label: "Subscribers & Members", icon: Users },
@@ -557,9 +723,11 @@ export function AdminPage() {
               { label: "Total Surahs", value: stats?.total_surahs ?? 0 },
               { label: "Loaded Surahs (D1)", value: stats?.loaded_surahs ?? 0 },
               { label: "Ayahs in D1", value: stats?.total_ayahs ?? 0 },
-              { label: "WBW Words in D1", value: stats?.total_words ?? 0 },
               { label: "Published Articles", value: stats?.published_articles ?? 0 },
-              { label: "Draft Articles", value: stats?.draft_articles ?? 0 },
+              { label: "Active Funds", value: stats?.active_funds ?? 0 },
+              { label: "Total Funds Raised", value: formatBdt(stats?.total_funds_raised ?? 0) },
+              { label: "Pending Donations", value: stats?.pending_donations ?? 0 },
+              { label: "Volunteer Applications", value: stats?.total_volunteers ?? 0 },
               { label: "Active Subscribers", value: stats?.active_subscribers ?? 0 },
               { label: "Registered Members", value: stats?.total_members ?? 0 },
             ].map((card) => (
@@ -1388,6 +1556,307 @@ export function AdminPage() {
                     <tr>
                       <td colSpan={5} className="py-6 text-center text-[var(--text-secondary)]">
                         No registered members yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: Donations, Funds, Social Activities & Volunteers */}
+      {tab === "welfare" && (
+        <div className="space-y-8">
+          {welfareStatus && (
+            <div className="rounded-xl bg-emerald-700/10 px-4 py-2.5 text-xs font-semibold text-emerald-800 dark:border dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
+              ✓ {welfareStatus}
+            </div>
+          )}
+
+          {/* Donations Ledger */}
+          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-bengali text-lg font-bold">
+                  অনুদানের তালিকা ও যাচাই ({donations.length})
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Verify করলে অনুদানের পরিমাণ স্বয়ংক্রিয়ভাবে সংশ্লিষ্ট তহবিলের সংগৃহীত অঙ্কে যুক্ত
+                  হবে।
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={exportDonationsCsv}
+                className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export Donations CSV</span>
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[var(--border-soft)] text-[var(--text-secondary)]">
+                  <tr>
+                    <th className="py-2 pr-4">Receipt</th>
+                    <th className="py-2 pr-4">Fund</th>
+                    <th className="py-2 pr-4">Donor / Contact</th>
+                    <th className="py-2 pr-4">Amount</th>
+                    <th className="py-2 pr-4">Method / TrxID</th>
+                    <th className="py-2 pr-4">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-soft)]/50">
+                  {donations.map((d) => (
+                    <tr key={d.id}>
+                      <td className="py-2.5 pr-4 font-mono font-bold">{d.receipt_no}</td>
+                      <td className="py-2.5 pr-4">{d.fund_title}</td>
+                      <td className="py-2.5 pr-4">
+                        <div className="font-medium">{d.donor_name}</div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          {d.donor_contact}
+                        </div>
+                      </td>
+                      <td className="py-2.5 pr-4 font-bold">{formatBdt(d.amount)}</td>
+                      <td className="py-2.5 pr-4">
+                        <div>{PAYMENT_METHOD_LABELS[d.payment_method]}</div>
+                        {d.transaction_ref && (
+                          <div className="font-mono text-[11px] text-[var(--text-secondary)]">
+                            {d.transaction_ref}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <select
+                          value={d.payment_status}
+                          onChange={(e) =>
+                            void handleDonationStatus(d.id, e.target.value as PaymentStatus)
+                          }
+                          className="rounded border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1"
+                        >
+                          {(["pending", "verified", "rejected"] as PaymentStatus[]).map((st) => (
+                            <option key={st} value={st}>
+                              {PAYMENT_STATUS_LABELS[st]}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                  {donations.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-6 text-center text-[var(--text-secondary)]">
+                        এখনো কোনো অনুদান রেকর্ড আসেনি।
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Add Fund & Add Activity */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
+              <h3 className="font-bengali text-lg font-bold">
+                অনুদান তহবিলসমূহ ({funds.length})
+              </h3>
+              <div className="space-y-2 max-h-60 overflow-y-auto">
+                {funds.map((f) => (
+                  <div
+                    key={f.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold truncate">{f.title_bn}</div>
+                      <div className="text-[11px] text-[var(--text-secondary)]">
+                        সূরা {toBengaliDigits(f.quran_ref)} • সংগৃহীত {formatBdt(f.raised_amount)}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <details className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-3">
+                <summary className="cursor-pointer text-xs font-bold">+ নতুন তহবিল যুক্ত করুন</summary>
+                <form onSubmit={handleCreateFund} className="mt-3 space-y-2.5 text-xs">
+                  <input
+                    type="text"
+                    required
+                    placeholder="বাংলা শিরোনাম *"
+                    value={newFund.title_bn}
+                    onChange={(e) => setNewFund({ ...newFund, title_bn: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="English Title *"
+                    value={newFund.title_en}
+                    onChange={(e) => setNewFund({ ...newFund, title_en: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      required
+                      placeholder="কুরআন আয়াত (যেমন 2:261)"
+                      value={newFund.quran_ref}
+                      onChange={(e) => setNewFund({ ...newFund, quran_ref: e.target.value })}
+                      className="rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
+                    />
+                    <input
+                      type="number"
+                      placeholder="লক্ষ্যমাত্রা (৳)"
+                      value={newFund.target_amount}
+                      onChange={(e) => setNewFund({ ...newFund, target_amount: e.target.value })}
+                      className="rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
+                    />
+                  </div>
+                  <textarea
+                    rows={2}
+                    required
+                    placeholder="বিবরণ *"
+                    value={newFund.description_bn}
+                    onChange={(e) => setNewFund({ ...newFund, description_bn: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
+                  />
+                  <button type="submit" className="btn-logo rounded-lg px-4 py-2 text-xs cursor-pointer">
+                    সংরক্ষণ করুন
+                  </button>
+                </form>
+              </details>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
+              <h3 className="font-bengali text-lg font-bold">
+                সামাজিক কার্যক্রমসমূহ ({activities.length})
+              </h3>
+              <div className="space-y-2 max-h-60 overflow-y-auto">
+                {activities.map((a) => (
+                  <div
+                    key={a.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold truncate">{a.title_bn}</div>
+                      <div className="text-[11px] text-[var(--text-secondary)]">
+                        {PILLAR_LABELS[a.pillar]} • আয়াত {a.quran_ref}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteActivity(a.id)}
+                      className="text-rose-600 dark:text-[#E0CEBA] hover:underline shrink-0 cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <details className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-3">
+                <summary className="cursor-pointer text-xs font-bold">+ নতুন কার্যক্রম যুক্ত করুন</summary>
+                <form onSubmit={handleCreateActivity} className="mt-3 space-y-2.5 text-xs">
+                  <input
+                    type="text"
+                    required
+                    placeholder="কার্যক্রমের বাংলা নাম *"
+                    value={newActivity.title_bn}
+                    onChange={(e) => setNewActivity({ ...newActivity, title_bn: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="English Title *"
+                    value={newActivity.title_en}
+                    onChange={(e) => setNewActivity({ ...newActivity, title_en: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={newActivity.pillar}
+                      onChange={(e) =>
+                        setNewActivity({ ...newActivity, pillar: e.target.value as ActivityPillar })
+                      }
+                      className="rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2 py-1.5"
+                    >
+                      <option value="education">কুরআন শিক্ষা</option>
+                      <option value="service">মানবকল্যাণ</option>
+                      <option value="dawah">দাওয়াহ ও সমাজ</option>
+                    </select>
+                    <input
+                      type="text"
+                      required
+                      placeholder="আয়াত রেফ (যেমন 2:177)"
+                      value={newActivity.quran_ref}
+                      onChange={(e) => setNewActivity({ ...newActivity, quran_ref: e.target.value })}
+                      className="rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
+                    />
+                  </div>
+                  <textarea
+                    rows={2}
+                    required
+                    placeholder="সংক্ষিপ্ত বিবরণ *"
+                    value={newActivity.summary_bn}
+                    onChange={(e) => setNewActivity({ ...newActivity, summary_bn: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
+                  />
+                  <button type="submit" className="btn-logo rounded-lg px-4 py-2 text-xs cursor-pointer">
+                    সংরক্ষণ করুন
+                  </button>
+                </form>
+              </details>
+            </div>
+          </div>
+
+          {/* Volunteers */}
+          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
+            <h2 className="font-bengali text-lg font-bold">
+              স্বেচ্ছাসেবক আবেদনসমূহ ({volunteers.length})
+            </h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[var(--border-soft)] text-[var(--text-secondary)]">
+                  <tr>
+                    <th className="py-2 pr-4">Name</th>
+                    <th className="py-2 pr-4">Phone / Email</th>
+                    <th className="py-2 pr-4">District</th>
+                    <th className="py-2 pr-4">Role</th>
+                    <th className="py-2 pr-4">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-soft)]/50">
+                  {volunteers.map((v) => (
+                    <tr key={v.id}>
+                      <td className="py-2.5 pr-4 font-medium">{v.full_name}</td>
+                      <td className="py-2.5 pr-4">
+                        <div>{v.phone}</div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">{v.email}</div>
+                      </td>
+                      <td className="py-2.5 pr-4">{v.district || "—"}</td>
+                      <td className="py-2.5 pr-4">{v.role_interest}</td>
+                      <td className="py-2.5 pr-4">
+                        <select
+                          value={v.status}
+                          onChange={(e) =>
+                            void handleVolunteerStatus(v.id, e.target.value as VolunteerStatus)
+                          }
+                          className="rounded border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1"
+                        >
+                          <option value="pending">pending</option>
+                          <option value="approved">approved</option>
+                          <option value="active">active</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                  {volunteers.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-[var(--text-secondary)]">
+                        এখনো কোনো স্বেচ্ছাসেবক আবেদন নেই।
                       </td>
                     </tr>
                   )}

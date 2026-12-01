@@ -1,6 +1,16 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { Article, Ayah, AyahWord, MemberProfile, Subscriber } from "../../shared/types";
+import type {
+  Article,
+  Ayah,
+  AyahWord,
+  DonationFund,
+  DonationRecord,
+  MemberProfile,
+  SocialActivity,
+  Subscriber,
+  VolunteerApplication,
+} from "../../shared/types";
 import { type AppEnv, requireAdmin } from "../lib/auth";
 import { hydrateSurahIntoDb } from "../lib/quran-hydrator";
 
@@ -94,7 +104,13 @@ adminRoutes.get("/overview", async (c) => {
        (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
        (SELECT COUNT(*) FROM articles WHERE is_published = 0) AS draft_articles,
        (SELECT COUNT(*) FROM subscribers WHERE status = 'active') AS active_subscribers,
-       (SELECT COUNT(*) FROM members) AS total_members`
+       (SELECT COUNT(*) FROM members) AS total_members,
+       (SELECT COUNT(*) FROM donation_funds WHERE is_active = 1) AS active_funds,
+       (SELECT COUNT(*) FROM social_activities) AS total_activities,
+       (SELECT COUNT(*) FROM donations WHERE payment_status = 'pending') AS pending_donations,
+       (SELECT COALESCE(SUM(amount), 0) FROM donations WHERE payment_status = 'verified') AS verified_donations_amount,
+       (SELECT COALESCE(SUM(raised_amount), 0) FROM donation_funds WHERE is_active = 1) AS total_funds_raised,
+       (SELECT COUNT(*) FROM volunteers) AS total_volunteers`
   ).first();
 
   return c.json({ stats: row });
@@ -610,4 +626,413 @@ adminRoutes.patch("/members/:id", async (c) => {
     .first<MemberProfile>();
 
   return c.json({ member });
+});
+
+// ==================== Donation Funds, Activities, Donations & Volunteers ====================
+
+const fundSchema = z.object({
+  slug: z
+    .string()
+    .trim()
+    .min(2)
+    .max(120)
+    .regex(/^[a-z0-9-]+$/, "Slug must contain lowercase letters, numbers, and hyphens.")
+    .optional(),
+  title_bn: z.string().trim().min(2).max(200),
+  title_en: z.string().trim().min(2).max(200),
+  description_bn: z.string().trim().min(5).max(800),
+  description_en: z.string().trim().max(800).optional().default(""),
+  quran_ref: z.string().trim().min(2).max(40),
+  quran_ayah_ar: z.string().trim().max(600).optional().default(""),
+  quran_ayah_bn: z.string().trim().max(600).optional().default(""),
+  category: z
+    .enum(["education", "welfare", "dawah", "zakat", "emergency", "general"])
+    .optional()
+    .default("welfare"),
+  target_amount: z.coerce.number().int().min(0).optional().default(1000000),
+  raised_amount: z.coerce.number().int().min(0).optional(),
+  is_featured: z.boolean().optional().default(true),
+  is_active: z.boolean().optional().default(true),
+  sort_order: z.coerce.number().int().min(0).optional().default(10),
+});
+
+const activitySchema = z.object({
+  slug: z
+    .string()
+    .trim()
+    .min(2)
+    .max(120)
+    .regex(/^[a-z0-9-]+$/)
+    .optional(),
+  title_bn: z.string().trim().min(2).max(200),
+  title_en: z.string().trim().min(2).max(200),
+  pillar: z.enum(["education", "service", "dawah"]),
+  summary_bn: z.string().trim().min(5).max(600),
+  details_bn: z.string().trim().max(2000).optional().default(""),
+  quran_ref: z.string().trim().min(2).max(40),
+  quran_verse_bn: z.string().trim().max(600).optional().default(""),
+  beneficiary_count: z.coerce.number().int().min(0).optional().default(0),
+  location_bn: z.string().trim().max(160).optional().default("সারা বাংলাদেশ"),
+  status: z.enum(["ongoing", "upcoming", "completed"]).optional().default("ongoing"),
+  fund_slug: z.string().trim().max(120).optional().default("general"),
+  is_featured: z.boolean().optional().default(true),
+  sort_order: z.coerce.number().int().min(0).optional().default(10),
+});
+
+adminRoutes.get("/funds", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM donation_funds ORDER BY sort_order ASC, id ASC"
+  ).all<DonationFund>();
+  return c.json({ funds: results });
+});
+
+adminRoutes.post("/funds", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = fundSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid fund data." }, 400);
+  }
+  const d = parsed.data;
+  let slug = d.slug || toSlug(d.title_en);
+  const existing = await c.env.DB.prepare("SELECT id FROM donation_funds WHERE slug = ?")
+    .bind(slug)
+    .first();
+  if (existing) {
+    slug = `${slug}-${Date.now().toString(36)}`;
+  }
+
+  const res = await c.env.DB.prepare(
+    `INSERT INTO donation_funds (
+       slug, title_bn, title_en, description_bn, description_en,
+       quran_ref, quran_ayah_ar, quran_ayah_bn, category,
+       target_amount, raised_amount, is_featured, is_active, sort_order
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      slug,
+      d.title_bn,
+      d.title_en,
+      d.description_bn,
+      d.description_en,
+      d.quran_ref,
+      d.quran_ayah_ar,
+      d.quran_ayah_bn,
+      d.category,
+      d.target_amount,
+      d.raised_amount ?? 0,
+      d.is_featured ? 1 : 0,
+      d.is_active ? 1 : 0,
+      d.sort_order
+    )
+    .run();
+
+  const fund = await c.env.DB.prepare("SELECT * FROM donation_funds WHERE id = ?")
+    .bind(Number(res.meta.last_row_id))
+    .first<DonationFund>();
+
+  return c.json({ fund }, 201);
+});
+
+adminRoutes.put("/funds/:id", async (c) => {
+  const fundId = Number.parseInt(c.req.param("id"), 10);
+  if (!Number.isInteger(fundId) || fundId <= 0) {
+    return c.json({ error: "Invalid Fund ID." }, 400);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = fundSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid fund data." }, 400);
+  }
+  const d = parsed.data;
+
+  await c.env.DB.prepare(
+    `UPDATE donation_funds SET
+       title_bn = ?,
+       title_en = ?,
+       description_bn = ?,
+       description_en = ?,
+       quran_ref = ?,
+       quran_ayah_ar = ?,
+       quran_ayah_bn = ?,
+       category = ?,
+       target_amount = ?,
+       raised_amount = COALESCE(?, raised_amount),
+       is_featured = ?,
+       is_active = ?,
+       sort_order = ?,
+       updated_at = datetime('now')
+     WHERE id = ?`
+  )
+    .bind(
+      d.title_bn,
+      d.title_en,
+      d.description_bn,
+      d.description_en,
+      d.quran_ref,
+      d.quran_ayah_ar,
+      d.quran_ayah_bn,
+      d.category,
+      d.target_amount,
+      d.raised_amount ?? null,
+      d.is_featured ? 1 : 0,
+      d.is_active ? 1 : 0,
+      d.sort_order,
+      fundId
+    )
+    .run();
+
+  const fund = await c.env.DB.prepare("SELECT * FROM donation_funds WHERE id = ?")
+    .bind(fundId)
+    .first<DonationFund>();
+  if (!fund) {
+    return c.json({ error: "Fund not found." }, 404);
+  }
+  return c.json({ fund });
+});
+
+adminRoutes.get("/activities", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM social_activities ORDER BY sort_order ASC, id ASC"
+  ).all<SocialActivity>();
+  return c.json({ activities: results });
+});
+
+adminRoutes.post("/activities", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = activitySchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid activity data." }, 400);
+  }
+  const d = parsed.data;
+  let slug = d.slug || toSlug(d.title_en);
+  const existing = await c.env.DB.prepare("SELECT id FROM social_activities WHERE slug = ?")
+    .bind(slug)
+    .first();
+  if (existing) {
+    slug = `${slug}-${Date.now().toString(36)}`;
+  }
+
+  const res = await c.env.DB.prepare(
+    `INSERT INTO social_activities (
+       slug, title_bn, title_en, pillar, summary_bn, details_bn,
+       quran_ref, quran_verse_bn, beneficiary_count, location_bn,
+       status, fund_slug, is_featured, sort_order
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      slug,
+      d.title_bn,
+      d.title_en,
+      d.pillar,
+      d.summary_bn,
+      d.details_bn,
+      d.quran_ref,
+      d.quran_verse_bn,
+      d.beneficiary_count,
+      d.location_bn,
+      d.status,
+      d.fund_slug,
+      d.is_featured ? 1 : 0,
+      d.sort_order
+    )
+    .run();
+
+  const activity = await c.env.DB.prepare("SELECT * FROM social_activities WHERE id = ?")
+    .bind(Number(res.meta.last_row_id))
+    .first<SocialActivity>();
+  return c.json({ activity }, 201);
+});
+
+adminRoutes.put("/activities/:id", async (c) => {
+  const activityId = Number.parseInt(c.req.param("id"), 10);
+  if (!Number.isInteger(activityId) || activityId <= 0) {
+    return c.json({ error: "Invalid Activity ID." }, 400);
+  }
+  const body = await c.req.json().catch(() => null);
+  const parsed = activitySchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid activity data." }, 400);
+  }
+  const d = parsed.data;
+
+  await c.env.DB.prepare(
+    `UPDATE social_activities SET
+       title_bn = ?,
+       title_en = ?,
+       pillar = ?,
+       summary_bn = ?,
+       details_bn = ?,
+       quran_ref = ?,
+       quran_verse_bn = ?,
+       beneficiary_count = ?,
+       location_bn = ?,
+       status = ?,
+       fund_slug = ?,
+       is_featured = ?,
+       sort_order = ?,
+       updated_at = datetime('now')
+     WHERE id = ?`
+  )
+    .bind(
+      d.title_bn,
+      d.title_en,
+      d.pillar,
+      d.summary_bn,
+      d.details_bn,
+      d.quran_ref,
+      d.quran_verse_bn,
+      d.beneficiary_count,
+      d.location_bn,
+      d.status,
+      d.fund_slug,
+      d.is_featured ? 1 : 0,
+      d.sort_order,
+      activityId
+    )
+    .run();
+
+  const activity = await c.env.DB.prepare("SELECT * FROM social_activities WHERE id = ?")
+    .bind(activityId)
+    .first<SocialActivity>();
+  if (!activity) {
+    return c.json({ error: "Activity not found." }, 404);
+  }
+  return c.json({ activity });
+});
+
+adminRoutes.delete("/activities/:id", async (c) => {
+  const activityId = Number.parseInt(c.req.param("id"), 10);
+  if (!Number.isInteger(activityId) || activityId <= 0) {
+    return c.json({ error: "Invalid Activity ID." }, 400);
+  }
+  await c.env.DB.prepare("DELETE FROM social_activities WHERE id = ?").bind(activityId).run();
+  return c.json({ ok: true });
+});
+
+adminRoutes.get("/donations", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM donations ORDER BY created_at DESC, id DESC LIMIT 500"
+  ).all<DonationRecord>();
+  return c.json({ donations: results });
+});
+
+adminRoutes.patch("/donations/:id", async (c) => {
+  const donationId = Number.parseInt(c.req.param("id"), 10);
+  if (!Number.isInteger(donationId) || donationId <= 0) {
+    return c.json({ error: "Invalid Donation ID." }, 400);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = z
+    .object({
+      payment_status: z.enum(["pending", "verified", "rejected"]),
+    })
+    .safeParse(body);
+
+  if (!parsed.success) {
+    return c.json({ error: "Invalid donation status." }, 400);
+  }
+
+  const existing = await c.env.DB.prepare(
+    "SELECT id, fund_id, amount, payment_status FROM donations WHERE id = ?"
+  )
+    .bind(donationId)
+    .first<{ id: number; fund_id: number; amount: number; payment_status: string }>();
+
+  if (!existing) {
+    return c.json({ error: "Donation record not found." }, 404);
+  }
+
+  const nextStatus = parsed.data.payment_status;
+  if (nextStatus === "verified") {
+    const res = await c.env.DB.prepare(
+      `UPDATE donations
+       SET payment_status = 'verified', updated_at = datetime('now')
+       WHERE id = ? AND payment_status != 'verified'`
+    )
+      .bind(donationId)
+      .run();
+
+    if (res.meta.changes === 1) {
+      await c.env.DB.prepare(
+        `UPDATE donation_funds
+         SET raised_amount = raised_amount + ?, updated_at = datetime('now')
+         WHERE id = ?`
+      )
+        .bind(existing.amount, existing.fund_id)
+        .run();
+    }
+  } else {
+    const res = await c.env.DB.prepare(
+      `UPDATE donations
+       SET payment_status = ?, updated_at = datetime('now')
+       WHERE id = ? AND payment_status = 'verified'`
+    )
+      .bind(nextStatus, donationId)
+      .run();
+
+    if (res.meta.changes === 1) {
+      await c.env.DB.prepare(
+        `UPDATE donation_funds
+         SET raised_amount = MAX(0, raised_amount - ?), updated_at = datetime('now')
+         WHERE id = ?`
+      )
+        .bind(existing.amount, existing.fund_id)
+        .run();
+    } else {
+      await c.env.DB.prepare(
+        `UPDATE donations
+         SET payment_status = ?, updated_at = datetime('now')
+         WHERE id = ?`
+      )
+        .bind(nextStatus, donationId)
+        .run();
+    }
+  }
+
+  const donation = await c.env.DB.prepare("SELECT * FROM donations WHERE id = ?")
+    .bind(donationId)
+    .first<DonationRecord>();
+
+  return c.json({ donation });
+});
+
+adminRoutes.get("/volunteers", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM volunteers ORDER BY created_at DESC, id DESC LIMIT 500"
+  ).all<VolunteerApplication>();
+  return c.json({ volunteers: results });
+});
+
+adminRoutes.patch("/volunteers/:id", async (c) => {
+  const volunteerId = Number.parseInt(c.req.param("id"), 10);
+  if (!Number.isInteger(volunteerId) || volunteerId <= 0) {
+    return c.json({ error: "Invalid Volunteer ID." }, 400);
+  }
+  const body = await c.req.json().catch(() => null);
+  const parsed = z
+    .object({
+      status: z.enum(["pending", "approved", "active"]),
+    })
+    .safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: "Invalid volunteer status." }, 400);
+  }
+
+  await c.env.DB.prepare(
+    "UPDATE volunteers SET status = ?, updated_at = datetime('now') WHERE id = ?"
+  )
+    .bind(parsed.data.status, volunteerId)
+    .run();
+
+  const volunteer = await c.env.DB.prepare("SELECT * FROM volunteers WHERE id = ?")
+    .bind(volunteerId)
+    .first<VolunteerApplication>();
+
+  if (!volunteer) {
+    return c.json({ error: "Volunteer application not found." }, 404);
+  }
+
+  return c.json({ volunteer });
 });

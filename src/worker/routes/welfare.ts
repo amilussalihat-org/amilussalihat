@@ -1,0 +1,284 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import type { DonationFund, DonationRecord, SocialActivity } from "../../shared/types";
+import type { AppEnv } from "../lib/auth";
+
+export const welfareRoutes = new Hono<AppEnv>();
+
+const createDonationSchema = z
+  .object({
+    fund_id: z.number().int().positive().optional(),
+    fund_slug: z.string().trim().min(1).max(120).optional(),
+    donor_name: z.string().trim().max(120).optional().default(""),
+    donor_contact: z
+      .string()
+      .trim()
+      .min(5, "অনুগ্রহ করে সঠিক মোবাইল নম্বর বা ইমেইল দিন।")
+      .max(120),
+    amount: z.coerce
+      .number()
+      .int("অনুদানের পরিমাণ পূর্ণ সংখ্যায় হতে হবে।")
+      .min(10, "সর্বনিম্ন অনুদান ৳১০।")
+      .max(50000000, "পরিমাণ অনুমোদিত সীমার বাইরে।"),
+    frequency: z.enum(["one_time", "daily", "monthly"]).optional().default("one_time"),
+    payment_method: z
+      .enum(["bkash", "nagad", "rocket", "bank", "pledge"])
+      .optional()
+      .default("bkash"),
+    transaction_ref: z.string().trim().max(120).optional().default(""),
+    note: z.string().trim().max(500).optional().default(""),
+  })
+  .refine((v) => v.fund_id !== undefined || Boolean(v.fund_slug), {
+    message: "অনুগ্রহ করে একটি অনুদান তহবিল নির্বাচন করুন।",
+  });
+
+const createVolunteerSchema = z.object({
+  full_name: z.string().trim().min(2, "পূর্ণ নাম লিখুন।").max(120),
+  email: z.string().trim().email("সঠিক ইমেইল ঠিকানা দিন।").max(140),
+  phone: z.string().trim().min(6, "সঠিক মোবাইল নম্বর দিন।").max(40),
+  district: z.string().trim().max(100).optional().default(""),
+  skills: z.string().trim().max(240).optional().default(""),
+  role_interest: z
+    .enum(["field_relief", "quran_teaching", "dawah_media", "tech_admin", "medical"])
+    .optional()
+    .default("field_relief"),
+  availability: z.string().trim().max(100).optional().default("weekends"),
+  motivation: z.string().trim().max(800).optional().default(""),
+});
+
+function generateReceiptNumber(): string {
+  const year = new Date().getUTCFullYear();
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  const suffix = Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase()
+    .slice(0, 6);
+  return `AS-${year}-${suffix}`;
+}
+
+// GET /api/funds - List all active Quran-grounded donation funds + live totals
+welfareRoutes.get("/funds", async (c) => {
+  const featured = c.req.query("featured") === "1";
+  const category = c.req.query("category");
+
+  const conditions = ["is_active = 1"];
+  const params: Array<string | number> = [];
+
+  if (featured) {
+    conditions.push("is_featured = 1");
+  }
+  if (category && category !== "all") {
+    conditions.push("category = ?");
+    params.push(category);
+  }
+
+  const [fundsRes, summaryRow] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT * FROM donation_funds WHERE ${conditions.join(" AND ")} ORDER BY sort_order ASC, id ASC`
+    )
+      .bind(...params)
+      .all<DonationFund>(),
+    c.env.DB.prepare(
+      `SELECT
+         COALESCE(SUM(raised_amount), 0) AS total_raised,
+         COUNT(*) AS active_funds_count,
+         (SELECT COUNT(*) FROM donations WHERE payment_status = 'verified') AS verified_donations_count
+       FROM donation_funds
+       WHERE is_active = 1`
+    ).first<{
+      total_raised: number;
+      active_funds_count: number;
+      verified_donations_count: number;
+    }>(),
+  ]);
+
+  return c.json({
+    funds: fundsRes.results,
+    summary: summaryRow ?? {
+      total_raised: 0,
+      active_funds_count: 0,
+      verified_donations_count: 0,
+    },
+  });
+});
+
+// GET /api/funds/:slug - Fund details with related social activities
+welfareRoutes.get("/funds/:slug", async (c) => {
+  const slug = c.req.param("slug");
+  const fund = await c.env.DB.prepare(
+    "SELECT * FROM donation_funds WHERE slug = ? AND is_active = 1"
+  )
+    .bind(slug)
+    .first<DonationFund>();
+
+  if (!fund) {
+    return c.json({ error: "তহবিলটি পাওয়া যায়নি।" }, 404);
+  }
+
+  const { results: relatedActivities } = await c.env.DB.prepare(
+    "SELECT * FROM social_activities WHERE fund_slug = ? ORDER BY sort_order ASC, id ASC"
+  )
+    .bind(slug)
+    .all<SocialActivity>();
+
+  return c.json({ fund, relatedActivities });
+});
+
+// GET /api/activities - List Quran-guided social activities
+welfareRoutes.get("/activities", async (c) => {
+  const pillar = c.req.query("pillar");
+  const featured = c.req.query("featured") === "1";
+
+  const conditions: string[] = ["1 = 1"];
+  const params: Array<string | number> = [];
+
+  if (pillar && pillar !== "all") {
+    conditions.push("pillar = ?");
+    params.push(pillar);
+  }
+  if (featured) {
+    conditions.push("is_featured = 1");
+  }
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT * FROM social_activities WHERE ${conditions.join(" AND ")} ORDER BY sort_order ASC, id ASC`
+  )
+    .bind(...params)
+    .all<SocialActivity>();
+
+  return c.json({ activities: results });
+});
+
+// POST /api/donations - Record a donation or recurring sadaqah pledge in D1
+welfareRoutes.post("/donations", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = createDonationSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message ?? "অনুদানের তথ্য সঠিক নয়।" },
+      400
+    );
+  }
+
+  const d = parsed.data;
+  const fund = d.fund_id
+    ? await c.env.DB.prepare("SELECT * FROM donation_funds WHERE id = ? AND is_active = 1")
+        .bind(d.fund_id)
+        .first<DonationFund>()
+    : await c.env.DB.prepare("SELECT * FROM donation_funds WHERE slug = ? AND is_active = 1")
+        .bind(d.fund_slug ?? "")
+        .first<DonationFund>();
+
+  if (!fund) {
+    return c.json({ error: "নির্বাচিত তহবিলটি সক্রিয় নয় বা পাওয়া যায়নি।" }, 404);
+  }
+
+  const cleanContact = d.donor_contact.trim();
+  const isEmail = cleanContact.includes("@");
+  const donorEmail = isEmail ? cleanContact.toLowerCase() : "";
+  const donorPhone = isEmail ? "" : cleanContact;
+  const donorName = d.donor_name.trim() || "নাম প্রকাশে অনিচ্ছুক";
+  const authUser = c.get("authUser");
+  const receiptNo = generateReceiptNumber();
+
+  const insertRes = await c.env.DB.prepare(
+    `INSERT INTO donations (
+       receipt_no, fund_id, fund_slug, fund_title,
+       donor_name, donor_contact, donor_email, donor_phone,
+       amount, currency, frequency, payment_method,
+       transaction_ref, payment_status, note, member_id
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'BDT', ?, ?, ?, 'pending', ?, ?)`
+  )
+    .bind(
+      receiptNo,
+      fund.id,
+      fund.slug,
+      fund.title_bn,
+      donorName,
+      isEmail ? donorEmail : cleanContact,
+      donorEmail,
+      donorPhone,
+      d.amount,
+      d.frequency,
+      d.payment_method,
+      d.transaction_ref,
+      d.note,
+      authUser?.memberId ?? null
+    )
+    .run();
+
+  const donation = await c.env.DB.prepare("SELECT * FROM donations WHERE id = ?")
+    .bind(Number(insertRes.meta.last_row_id))
+    .first<DonationRecord>();
+
+  return c.json(
+    {
+      donation,
+      message:
+        "জাযাকাল্লাহু খাইরান! আপনার অনুদান অনুরোধ সফলভাবে নথিভুক্ত হয়েছে। যাচাই শেষে মূল তহবিলে যুক্ত হবে।",
+    },
+    201
+  );
+});
+
+// GET /api/donations/lookup?contact=... - Donor receipt & history lookup by phone or email
+welfareRoutes.get("/donations/lookup", async (c) => {
+  const contact = (c.req.query("contact") ?? "").trim();
+  if (contact.length < 5) {
+    return c.json({ error: "অনুসন্ধানের জন্য কমপক্ষে ৫ অক্ষরের মোবাইল নম্বর বা ইমেইল দিন।" }, 400);
+  }
+
+  const normalized = contact.toLowerCase();
+  const { results } = await c.env.DB.prepare(
+    `SELECT receipt_no, fund_slug, fund_title, amount, currency, frequency,
+            payment_method, transaction_ref, payment_status, created_at
+     FROM donations
+     WHERE LOWER(donor_contact) = ? OR LOWER(donor_email) = ? OR donor_phone = ?
+     ORDER BY created_at DESC
+     LIMIT 50`
+  )
+    .bind(normalized, normalized, contact)
+    .all<Partial<DonationRecord>>();
+
+  return c.json({ donations: results });
+});
+
+// POST /api/volunteers - Register volunteer application in D1
+welfareRoutes.post("/volunteers", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = createVolunteerSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message ?? "স্বেচ্ছাসেবক আবেদনের তথ্য সঠিক নয়।" },
+      400
+    );
+  }
+
+  const v = parsed.data;
+  const res = await c.env.DB.prepare(
+    `INSERT INTO volunteers (
+       full_name, email, phone, district, skills, role_interest, availability, motivation, status
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
+  )
+    .bind(
+      v.full_name,
+      v.email.toLowerCase(),
+      v.phone,
+      v.district,
+      v.skills,
+      v.role_interest,
+      v.availability,
+      v.motivation
+    )
+    .run();
+
+  return c.json(
+    {
+      id: Number(res.meta.last_row_id),
+      message: "জাযাকাল্লাহু খাইরান! স্বেচ্ছাসেবক হিসেবে আপনার আবেদন D1-এ গৃহীত হয়েছে।",
+    },
+    201
+  );
+});

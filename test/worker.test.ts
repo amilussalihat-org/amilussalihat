@@ -239,4 +239,102 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(latinToBengaliPronunciation("bis'mi l-lahi l-raḥmāni l-raḥīmi")).toContain("বিসমি");
     expect(latinToBengaliPronunciation("bis'mi l-lahi l-raḥmāni l-raḥīmi")).toContain("ল্লাহি");
   });
+
+  it("serves Quran-guided funds & activities and processes donation receipts + admin verification", async () => {
+    const fundsRes = await exports.default.fetch("http://example.com/api/funds");
+    expect(fundsRes.status).toBe(200);
+    const fundsData = (await fundsRes.json()) as {
+      funds: Array<{ id: number; slug: string; raised_amount: number; quran_ref: string }>;
+    };
+    expect(fundsData.funds.length).toBeGreaterThanOrEqual(8);
+    const targetFund = fundsData.funds[0];
+    const initialRaised = targetFund.raised_amount;
+
+    const actRes = await exports.default.fetch("http://example.com/api/activities?featured=1");
+    expect(actRes.status).toBe(200);
+    const actData = (await actRes.json()) as { activities: Array<{ slug: string; quran_ref: string }> };
+    expect(actData.activities.length).toBeGreaterThanOrEqual(6);
+
+    // Record a new donation
+    const donRes = await exports.default.fetch("http://example.com/api/donations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fund_slug: targetFund.slug,
+        donor_name: "আবদুল্লাহ",
+        donor_contact: "01711000999",
+        amount: 2500,
+        frequency: "monthly",
+        payment_method: "bkash",
+        transaction_ref: "TRX998877",
+      }),
+    });
+    expect(donRes.status).toBe(201);
+    const createdDon = (await donRes.json()) as {
+      donation: { id: number; receipt_no: string; payment_status: string; amount: number };
+    };
+    expect(createdDon.donation.receipt_no).toMatch(/^AS-\d{4}-[A-F0-9]+$/);
+    expect(createdDon.donation.payment_status).toBe("pending");
+
+    // Donor lookup by contact returns safe receipt summary
+    const lookupRes = await exports.default.fetch(
+      "http://example.com/api/donations/lookup?contact=01711000999"
+    );
+    expect(lookupRes.status).toBe(200);
+    const lookupData = (await lookupRes.json()) as {
+      donations: Array<{ receipt_no: string; amount: number }>;
+    };
+    expect(lookupData.donations.some((d) => d.receipt_no === createdDon.donation.receipt_no)).toBe(true);
+
+    // Volunteer application
+    const volRes = await exports.default.fetch("http://example.com/api/volunteers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        full_name: "স্বেচ্ছাসেবক করিম",
+        email: "volunteer@amilussalihat.org",
+        phone: "01812345678",
+        district: "ঢাকা",
+        role_interest: "quran_teaching",
+      }),
+    });
+    expect(volRes.status).toBe(201);
+
+    // Admin login -> verify donation -> fund raised_amount increases atomically once
+    const loginRes = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    const adminCookie = extractSessionCookie(loginRes);
+
+    const verifyRes = await exports.default.fetch(
+      `http://example.com/api/admin/donations/${createdDon.donation.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ payment_status: "verified" }),
+      }
+    );
+    expect(verifyRes.status).toBe(200);
+
+    // Duplicate verify does not double-count
+    await exports.default.fetch(
+      `http://example.com/api/admin/donations/${createdDon.donation.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ payment_status: "verified" }),
+      }
+    );
+
+    const afterFunds = (await (
+      await exports.default.fetch("http://example.com/api/funds")
+    ).json()) as typeof fundsData;
+    const updatedTarget = afterFunds.funds.find((f) => f.id === targetFund.id);
+    expect(updatedTarget?.raised_amount).toBe(initialRaised + 2500);
+  });
 });

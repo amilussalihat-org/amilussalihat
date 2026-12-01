@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import {
   BookOpen,
+  Compass,
   FileText,
+  HeartHandshake,
+  Home,
   LogOut,
   Menu,
   Moon,
@@ -98,26 +101,34 @@ export function Header() {
           </Link>
 
           {/* Desktop Navigation */}
-          <nav className="hidden md:flex items-center gap-1" aria-label="Main navigation">
+          <nav className="hidden lg:flex items-center gap-0.5" aria-label="Main navigation">
             <NavLink to="/" end className={navLinkClass}>
-              <BookOpen className="h-4 w-4" />
+              <Home className="h-3.5 w-3.5" />
+              <span>হোম</span>
+            </NavLink>
+            <NavLink to="/quran" className={navLinkClass}>
+              <BookOpen className="h-3.5 w-3.5" />
               <span>কুরআন</span>
-              <span className="text-xs opacity-70">Quran</span>
+            </NavLink>
+            <NavLink to="/activities" className={navLinkClass}>
+              <Compass className="h-3.5 w-3.5" />
+              <span>কার্যক্রম</span>
+            </NavLink>
+            <NavLink to="/donate" className={navLinkClass}>
+              <HeartHandshake className="h-3.5 w-3.5" />
+              <span>তহবিল</span>
+            </NavLink>
+            <NavLink to="/get-involved" className={navLinkClass}>
+              <Users className="h-3.5 w-3.5" />
+              <span>যুক্ত হোন</span>
             </NavLink>
             <NavLink to="/articles" className={navLinkClass}>
-              <FileText className="h-4 w-4" />
+              <FileText className="h-3.5 w-3.5" />
               <span>প্রবন্ধ</span>
-              <span className="text-xs opacity-70">Articles</span>
-            </NavLink>
-            <NavLink to="/membership" className={navLinkClass}>
-              <Users className="h-4 w-4" />
-              <span>সদস্যপদ</span>
-              <span className="text-xs opacity-70">Membership</span>
             </NavLink>
             <NavLink to="/admin" className={navLinkClass}>
-              <ShieldCheck className="h-4 w-4" />
+              <ShieldCheck className="h-3.5 w-3.5" />
               <span>অ্যাডমিন</span>
-              <span className="text-xs opacity-70">Admin</span>
             </NavLink>
           </nav>
 
@@ -126,12 +137,12 @@ export function Header() {
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="btn-logo-outline inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-sm cursor-pointer"
+              className="btn-logo-outline inline-flex items-center gap-2 rounded-xl px-2.5 sm:px-3 py-1.5 text-sm cursor-pointer"
               aria-label="Search Quran and articles"
             >
               <Search className="h-4 w-4" />
-              <span className="hidden sm:inline font-bengali">খুঁজুন...</span>
-              <kbd className="hidden lg:inline-block rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-mono border border-[var(--border-soft)]">
+              <span className="hidden xl:inline font-bengali">খুঁজুন...</span>
+              <kbd className="hidden xl:inline-block rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-mono border border-[var(--border-soft)]">
                 Ctrl K
               </kbd>
             </button>
@@ -150,10 +161,18 @@ export function Header() {
               )}
             </button>
 
+            <Link
+              to="/donate"
+              className="btn-cta hidden sm:inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold"
+            >
+              <HeartHandshake className="h-3.5 w-3.5" />
+              <span>দান করুন</span>
+            </Link>
+
             {user && (
-              <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-emerald-600/25 bg-emerald-700/10 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
+              <div className="hidden xl:flex items-center gap-1.5 rounded-xl border border-emerald-600/25 bg-emerald-700/10 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
                 <UserCheck className="h-3.5 w-3.5" />
-                <span className="max-w-[110px] truncate">{user.full_name}</span>
+                <span className="max-w-[96px] truncate">{user.full_name}</span>
                 <button
                   type="button"
                   onClick={() => void logout()}
@@ -169,7 +188,7 @@ export function Header() {
             <button
               type="button"
               onClick={() => setMobileOpen((v) => !v)}
-              className="md:hidden inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-soft)] text-[var(--text-primary)] cursor-pointer"
+              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-soft)] text-[var(--text-primary)] cursor-pointer"
               aria-label="Toggle navigation menu"
             >
               {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -179,40 +198,45 @@ export function Header() {
 
         {/* Mobile Drawer */}
         {mobileOpen && (
-          <div className="md:hidden border-t border-[var(--border-soft)] bg-[var(--bg-surface)] px-4 py-3 space-y-1">
-            <NavLink
-              to="/"
-              end
-              onClick={() => setMobileOpen(false)}
-              className={navLinkClass}
-            >
+          <div className="lg:hidden border-t border-[var(--border-soft)] bg-[var(--bg-surface)] px-4 py-3 space-y-1">
+            <NavLink to="/" end onClick={() => setMobileOpen(false)} className={navLinkClass}>
+              <Home className="h-4 w-4" />
+              <span>হোম (Home)</span>
+            </NavLink>
+            <NavLink to="/quran" onClick={() => setMobileOpen(false)} className={navLinkClass}>
               <BookOpen className="h-4 w-4" />
-              <span>কুরআন (Quran)</span>
+              <span>কুরআন অধ্যয়ন (১১৪ সূরা)</span>
             </NavLink>
-            <NavLink
-              to="/articles"
-              onClick={() => setMobileOpen(false)}
-              className={navLinkClass}
-            >
-              <FileText className="h-4 w-4" />
-              <span>প্রবন্ধ (Articles)</span>
+            <NavLink to="/activities" onClick={() => setMobileOpen(false)} className={navLinkClass}>
+              <Compass className="h-4 w-4" />
+              <span>সামাজিক কার্যক্রম (Activities)</span>
             </NavLink>
-            <NavLink
-              to="/membership"
-              onClick={() => setMobileOpen(false)}
-              className={navLinkClass}
-            >
+            <NavLink to="/donate" onClick={() => setMobileOpen(false)} className={navLinkClass}>
+              <HeartHandshake className="h-4 w-4" />
+              <span>অনুদান ও তহবিল (Donate)</span>
+            </NavLink>
+            <NavLink to="/get-involved" onClick={() => setMobileOpen(false)} className={navLinkClass}>
               <Users className="h-4 w-4" />
-              <span>সদস্যপদ (Membership & Subscribe)</span>
+              <span>যুক্ত হোন ও সদস্যপদ (Get Involved)</span>
             </NavLink>
-            <NavLink
-              to="/admin"
-              onClick={() => setMobileOpen(false)}
-              className={navLinkClass}
-            >
+            <NavLink to="/articles" onClick={() => setMobileOpen(false)} className={navLinkClass}>
+              <FileText className="h-4 w-4" />
+              <span>প্রবন্ধ ও দাওয়াহ (Articles)</span>
+            </NavLink>
+            <NavLink to="/admin" onClick={() => setMobileOpen(false)} className={navLinkClass}>
               <ShieldCheck className="h-4 w-4" />
               <span>অ্যাডমিন প্যানেল (Admin)</span>
             </NavLink>
+            <div className="pt-2">
+              <Link
+                to="/donate"
+                onClick={() => setMobileOpen(false)}
+                className="btn-cta w-full inline-flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold"
+              >
+                <HeartHandshake className="h-4 w-4" />
+                <span>এখনই দান করুন</span>
+              </Link>
+            </div>
             {user && (
               <div className="flex items-center justify-between pt-2 border-t border-[var(--border-soft)] text-xs text-[var(--text-secondary)]">
                 <span>Signed in: {user.email}</span>

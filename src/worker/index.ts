@@ -4,6 +4,7 @@ import { adminRoutes } from "./routes/admin";
 import { articleRoutes } from "./routes/articles";
 import { communityRoutes } from "./routes/community";
 import { quranRoutes } from "./routes/quran";
+import { welfareRoutes } from "./routes/welfare";
 
 const app = new Hono<AppEnv>();
 
@@ -32,7 +33,9 @@ app.get("/api/health", async (c) => {
     `SELECT
        (SELECT COUNT(*) FROM surahs) AS surahs,
        (SELECT COUNT(*) FROM ayahs) AS ayahs,
-       (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles`
+       (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
+       (SELECT COUNT(*) FROM donation_funds WHERE is_active = 1) AS active_funds,
+       (SELECT COUNT(*) FROM social_activities) AS social_activities`
   ).first();
 
   return c.json({
@@ -47,6 +50,7 @@ app.get("/api/health", async (c) => {
 app.route("/api", quranRoutes);
 app.route("/api", articleRoutes);
 app.route("/api", communityRoutes);
+app.route("/api", welfareRoutes);
 app.route("/api/admin", adminRoutes);
 
 app.notFound((c) => {
