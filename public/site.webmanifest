@@ -4,7 +4,7 @@
   "description": "কুরআন তিলাওয়াত, শব্দে শব্দে অনুবাদ, বাংলা উচ্চারণ, বাংলা ও ইংরেজি অনুবাদ এবং ইসলামী প্রবন্ধ পাঠের ডিজিটাল প্ল্যাটফর্ম।",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#faf8f4",
+  "background_color": "#FFF3E3",
   "theme_color": "#065f46",
   "icons": [
     {
