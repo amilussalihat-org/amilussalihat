@@ -100,7 +100,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute("content", theme === "dark" ? "#061124" : "#FFF3E3");
+      meta.setAttribute("content", theme === "dark" ? "#26292E" : "#FFF3E3");
     }
   }, [theme]);
 

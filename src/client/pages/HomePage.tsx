@@ -123,7 +123,7 @@ export function HomePage() {
 
             {/* Hero Search Box */}
             <div className="mx-auto max-w-2xl">
-              <div className="relative flex items-center rounded-2xl border border-emerald-700/20 bg-white/95 p-1.5 shadow-xl dark:border-white/25 dark:bg-[#08152e]/90">
+              <div className="relative flex items-center rounded-2xl border border-emerald-700/20 bg-white/95 p-1.5 shadow-xl dark:border-[#E0CEBA]/30 dark:bg-[#1e2125]/92">
                 <Search className="ml-3 h-5 w-5 text-emerald-700 dark:text-[#E0CEBA] shrink-0" />
                 <input
                   type="text"
@@ -273,7 +273,7 @@ export function HomePage() {
                   className="group flex items-center justify-between gap-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-4 transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 hover:shadow-md dark:hover:border-white/40 dark:hover:shadow-lg"
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-subtle)] text-sm font-bold text-emerald-800 border border-transparent group-hover:bg-emerald-700 group-hover:text-white dark:border-white/15 dark:text-[#E0CEBA] dark:group-hover:bg-[#E0CEBA] dark:group-hover:text-[#061124] transition-all">
+                    <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-subtle)] text-sm font-bold text-emerald-800 border border-transparent group-hover:bg-emerald-700 group-hover:text-white dark:border-white/15 dark:text-[#E0CEBA] dark:group-hover:bg-[#E0CEBA] dark:group-hover:text-[#23262B] transition-all">
                       {toBengaliDigits(surah.surah_number)}
                     </div>
                     <div className="min-w-0">
@@ -370,7 +370,7 @@ export function HomePage() {
         </section>
 
         {/* Membership CTA */}
-        <section className="rounded-3xl border border-[var(--border-soft)] bg-gradient-to-r from-emerald-900 to-teal-900 p-8 sm:p-10 text-white dark:text-[#E0CEBA] shadow-lg dark:border-white/20 dark:from-[#0c1d3e]/90 dark:via-[#071329]/90 dark:to-[#0f234a]/90 dark:backdrop-blur-md">
+        <section className="rounded-3xl border border-[var(--border-soft)] bg-gradient-to-r from-emerald-900 to-teal-900 p-8 sm:p-10 text-white dark:text-[#E0CEBA] shadow-lg dark:border-[#E0CEBA]/25 dark:from-[#32363c]/92 dark:via-[#26292e]/92 dark:to-[#383c43]/92 dark:backdrop-blur-md">
           <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
             <div className="space-y-2 max-w-2xl">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-300 dark:text-[#E0CEBA]">
