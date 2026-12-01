@@ -2,6 +2,26 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@font-face {
+  font-family: "Bornomala";
+  src: url("/fonts/Bornomala-Regular.woff2") format("woff2");
+  font-weight: 100 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Bornomala";
+  src: url("/fonts/Bornomala-Bold.woff2") format("woff2");
+  font-weight: 600 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Bornomala", system-ui, -apple-system, sans-serif;
+}
+
 @layer base {
   :root {
     --bg-canvas: #FFF3E3;
@@ -29,7 +49,7 @@
 
   html {
     scroll-behavior: smooth;
-    font-family: "Plus Jakarta Sans", "Hind Siliguri", system-ui, -apple-system, sans-serif;
+    font-family: "Plus Jakarta Sans", "Bornomala", system-ui, -apple-system, sans-serif;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
   }
@@ -57,7 +77,7 @@
 }
 
 .font-bengali {
-  font-family: "Hind Siliguri", "Plus Jakarta Sans", system-ui, sans-serif;
+  font-family: "Bornomala", "Plus Jakarta Sans", system-ui, sans-serif;
 }
 
 /* Subtle Islamic geometric pattern overlay for Light mode base theme */
