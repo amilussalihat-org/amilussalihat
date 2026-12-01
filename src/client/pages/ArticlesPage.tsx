@@ -36,7 +36,7 @@ export function ArticlesPage() {
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-8">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 border-b border-[var(--border-soft)] pb-6">
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-zinc-300">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-[#E0CEBA]">
             <FileText className="h-4 w-4" />
             <span>আমিলুস সালিহাত ব্লগ ও প্রবন্ধ</span>
           </div>
@@ -113,7 +113,7 @@ export function ArticlesPage() {
             >
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-zinc-200">
+                  <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
                     {article.category}
                   </span>
                   <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
@@ -122,7 +122,7 @@ export function ArticlesPage() {
                   </span>
                 </div>
 
-                <h2 className="font-bengali text-xl font-bold text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-zinc-300 transition-colors">
+                <h2 className="font-bengali text-xl font-bold text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors">
                   {article.title_bn || article.title}
                 </h2>
                 <p className="text-xs font-medium text-[var(--text-secondary)]">

@@ -51,7 +51,7 @@ export function Footer() {
                 <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)]">
                   আমিলুস সালিহাত
                 </h3>
-                <p className="text-xs uppercase tracking-wider text-amber-700 dark:text-zinc-300">
+                <p className="text-xs uppercase tracking-wider text-amber-700 dark:text-[#E0CEBA]">
                   Amilus Salihat
                 </p>
               </div>
@@ -72,27 +72,27 @@ export function Footer() {
             </h4>
             <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
               <li>
-                <Link to="/surah/1" className="hover:text-emerald-700 dark:hover:text-white transition-colors">
+                <Link to="/surah/1" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   সূরা আল-ফাতিহা (১)
                 </Link>
               </li>
               <li>
-                <Link to="/surah/67" className="hover:text-emerald-700 dark:hover:text-white transition-colors">
+                <Link to="/surah/67" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   সূরা আল-মুলক (৬৭)
                 </Link>
               </li>
               <li>
-                <Link to="/surah/103" className="hover:text-emerald-700 dark:hover:text-white transition-colors">
+                <Link to="/surah/103" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   সূরা আল-আসর (১০৩)
                 </Link>
               </li>
               <li>
-                <Link to="/surah/112" className="hover:text-emerald-700 dark:hover:text-white transition-colors">
+                <Link to="/surah/112" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   সূরা আল-ইখলাস (১১২)
                 </Link>
               </li>
               <li>
-                <Link to="/" className="hover:text-emerald-700 dark:hover:text-white transition-colors">
+                <Link to="/" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   সকল ১১৪ সূরা
                 </Link>
               </li>
@@ -106,17 +106,17 @@ export function Footer() {
             </h4>
             <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
               <li>
-                <Link to="/articles" className="hover:text-emerald-700 dark:hover:text-white transition-colors">
+                <Link to="/articles" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   প্রবন্ধ ও তাফসীর চিন্তা
                 </Link>
               </li>
               <li>
-                <Link to="/membership" className="hover:text-emerald-700 dark:hover:text-white transition-colors">
+                <Link to="/membership" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   সদস্যপদ ও সাবস্ক্রিপশন
                 </Link>
               </li>
               <li>
-                <Link to="/admin" className="hover:text-emerald-700 dark:hover:text-white transition-colors">
+                <Link to="/admin" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   অ্যাডমিন ড্যাশবোর্ড
                 </Link>
               </li>
@@ -153,12 +153,12 @@ export function Footer() {
               </button>
             </form>
             {statusMessage && (
-              <p className="flex items-center gap-1.5 text-xs text-emerald-700 dark:text-zinc-200">
+              <p className="flex items-center gap-1.5 text-xs text-emerald-700 dark:text-[#E0CEBA]">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                 <span>{statusMessage}</span>
               </p>
             )}
-            {error && <p className="text-xs text-rose-600 dark:text-zinc-200">{error}</p>}
+            {error && <p className="text-xs text-rose-600 dark:text-[#E0CEBA]">{error}</p>}
           </div>
         </div>
 

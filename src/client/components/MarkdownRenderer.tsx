@@ -21,7 +21,7 @@ function renderInlineFormatting(text: string): React.ReactNode[] {
       return (
         <code
           key={idx}
-          className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-sm font-mono text-emerald-700 dark:text-zinc-200"
+          className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-sm font-mono text-emerald-700 dark:text-[#E0CEBA]"
         >
           {part.slice(1, -1)}
         </code>
@@ -67,7 +67,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
       elements.push(
         <h2
           key={i}
-          className="mt-8 mb-3 text-2xl font-bold text-emerald-800 dark:text-white font-bengali"
+          className="mt-8 mb-3 text-2xl font-bold text-emerald-800 dark:text-[#E0CEBA] font-bengali"
         >
           {renderInlineFormatting(line.slice(3))}
         </h2>
@@ -93,7 +93,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
       elements.push(
         <blockquote
           key={i}
-          className="my-4 border-l-4 border-amber-500 dark:border-zinc-400 bg-[var(--bg-subtle)]/70 px-4 py-3 italic text-[var(--text-secondary)] rounded-r-xl"
+          className="my-4 border-l-4 border-amber-500 dark:border-[#E0CEBA]/50 bg-[var(--bg-subtle)]/70 px-4 py-3 italic text-[var(--text-secondary)] rounded-r-xl"
         >
           {renderInlineFormatting(line.slice(2))}
         </blockquote>

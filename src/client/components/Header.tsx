@@ -66,7 +66,7 @@ export function Header() {
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
       isActive
-        ? "bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-white dark:border dark:border-white/25"
+        ? "bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA] dark:border dark:border-white/25"
         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/5"
     }`;
 
@@ -88,10 +88,10 @@ export function Header() {
               className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-white/30 transition-transform duration-200 group-hover:scale-105"
             />
             <div className="leading-tight">
-              <div className="font-bengali text-lg font-bold tracking-tight text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-zinc-300 transition-colors">
+              <div className="font-bengali text-lg font-bold tracking-tight text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors">
                 আমিলুস সালিহাত
               </div>
-              <div className="text-[11px] font-semibold uppercase tracking-widest text-amber-700 dark:text-zinc-300">
+              <div className="text-[11px] font-semibold uppercase tracking-widest text-amber-700 dark:text-[#E0CEBA]">
                 Amilus Salihat
               </div>
             </div>
@@ -144,14 +144,14 @@ export function Header() {
               title={theme === "dark" ? "Light Mode" : "Dark Mode"}
             >
               {theme === "dark" ? (
-                <Sun className="h-4 w-4 text-zinc-100" />
+                <Sun className="h-4 w-4 text-[#E0CEBA]" />
               ) : (
                 <Moon className="h-4 w-4 text-emerald-800" />
               )}
             </button>
 
             {user && (
-              <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-emerald-600/25 bg-emerald-700/10 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:border-white/25 dark:bg-white/10 dark:text-zinc-100">
+              <div className="hidden sm:flex items-center gap-1.5 rounded-xl border border-emerald-600/25 bg-emerald-700/10 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
                 <UserCheck className="h-3.5 w-3.5" />
                 <span className="max-w-[110px] truncate">{user.full_name}</span>
                 <button
@@ -222,7 +222,7 @@ export function Header() {
                     void logout();
                     setMobileOpen(false);
                   }}
-                  className="text-rose-600 dark:text-zinc-200 dark:underline font-medium"
+                  className="text-rose-600 dark:text-[#E0CEBA] dark:underline font-medium"
                 >
                   Sign Out
                 </button>
@@ -243,7 +243,7 @@ export function Header() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3 border-b border-[var(--border-soft)] px-4 py-3">
-              <Search className="h-5 w-5 text-emerald-700 dark:text-zinc-200" />
+              <Search className="h-5 w-5 text-emerald-700 dark:text-[#E0CEBA]" />
               <input
                 type="text"
                 autoFocus
@@ -313,7 +313,7 @@ export function Header() {
                                 {s.name_simple} • {s.name_english}
                               </div>
                             </div>
-                            <span className="font-arabic text-lg text-emerald-700 dark:text-zinc-100">
+                            <span className="font-arabic text-lg text-emerald-700 dark:text-[#E0CEBA]">
                               {s.name_arabic}
                             </span>
                           </button>
@@ -338,7 +338,7 @@ export function Header() {
                             }}
                             className="w-full rounded-xl border border-[var(--border-soft)] p-3 text-left hover:border-emerald-600/50 dark:hover:border-white/45 transition-colors cursor-pointer"
                           >
-                            <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-zinc-200 font-semibold mb-1">
+                            <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-[#E0CEBA] font-semibold mb-1">
                               <span>
                                 {a.surah_name_bengali} ({a.surah_name_simple}) — {a.verse_key}
                               </span>

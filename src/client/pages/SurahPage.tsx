@@ -217,7 +217,7 @@ export function SurahPage() {
                     onClick={() => navigate(`/surah/${s.surah_number}`)}
                     className={`flex w-full items-center justify-between px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
                       active
-                        ? "bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-white"
+                        ? "bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]"
                         : "hover:bg-[var(--bg-subtle)]/60"
                     }`}
                   >
@@ -273,7 +273,7 @@ export function SurahPage() {
                     }}
                     className={`flex w-full items-center justify-between px-4 py-3 text-left ${
                       s.surah_number === surahNum
-                        ? "bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-white"
+                        ? "bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]"
                         : ""
                     }`}
                   >
@@ -308,7 +308,7 @@ export function SurahPage() {
 
                 {surah && (
                   <div className="flex items-center gap-2">
-                    <span className="rounded-lg bg-emerald-700/10 px-2.5 py-1 text-xs font-bold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-zinc-100">
+                    <span className="rounded-lg bg-emerald-700/10 px-2.5 py-1 text-xs font-bold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
                       সূরা {toBengaliDigits(surah.surah_number)}
                     </span>
                     <span className="font-bengali text-sm font-bold text-[var(--text-primary)]">
@@ -523,7 +523,7 @@ export function SurahPage() {
           {surah && (
             <div className="rounded-3xl border border-[var(--border-soft)] bg-gradient-to-br from-[var(--bg-surface)] to-[var(--bg-subtle)] p-6 sm:p-8 text-center space-y-3 shadow-sm">
               <div
-                className="font-arabic text-4xl sm:text-5xl text-emerald-800 dark:text-zinc-100"
+                className="font-arabic text-4xl sm:text-5xl text-emerald-800 dark:text-[#E0CEBA]"
                 lang="ar"
                 dir="rtl"
               >
@@ -569,7 +569,7 @@ export function SurahPage() {
             </div>
           ) : error ? (
             <div className="rounded-2xl border border-rose-500/30 bg-rose-500/5 p-6 text-center space-y-3 dark:border-white/30 dark:bg-white/5">
-              <p className="text-sm text-rose-600 dark:text-zinc-200">{error}</p>
+              <p className="text-sm text-rose-600 dark:text-[#E0CEBA]">{error}</p>
               <button
                 type="button"
                 onClick={() => void fetchSurah()}
@@ -581,7 +581,7 @@ export function SurahPage() {
             </div>
           ) : ayahs.length === 0 ? (
             <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-10 text-center space-y-3">
-              <BookOpen className="mx-auto h-10 w-10 text-emerald-700/50 dark:text-zinc-400" />
+              <BookOpen className="mx-auto h-10 w-10 text-emerald-700/50 dark:text-[#E0CEBA]/65" />
               <h3 className="font-bengali text-lg font-bold">
                 এই সূরার আয়াতসমূহ এখনো ডাটাবেসে যুক্ত করা হয়নি
               </h3>
@@ -610,10 +610,10 @@ export function SurahPage() {
                   <span
                     key={ayah.verse_key}
                     id={`ayah-${ayah.ayah_number}`}
-                    className="inline hover:text-emerald-700 dark:hover:text-zinc-300 transition-colors"
+                    className="inline hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors"
                   >
                     {ayah.arabic_text}{" "}
-                    <span className="mx-1.5 inline-flex items-center justify-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-base text-amber-800 dark:border-white/30 dark:bg-white/10 dark:text-zinc-100">
+                    <span className="mx-1.5 inline-flex items-center justify-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-base text-amber-800 dark:border-white/30 dark:bg-white/10 dark:text-[#E0CEBA]">
                       ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
                     </span>{" "}
                   </span>
@@ -651,7 +651,7 @@ export function SurahPage() {
                     {/* Ayah Top Action Bar */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[var(--border-soft)]/70">
                       <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center rounded-lg bg-emerald-700/10 px-2.5 py-1 text-xs font-bold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-zinc-100">
+                        <span className="inline-flex items-center rounded-lg bg-emerald-700/10 px-2.5 py-1 text-xs font-bold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
                           {ayah.verse_key} • {toBengaliDigits(ayah.surah_number)}:
                           {toBengaliDigits(ayah.ayah_number)}
                         </span>
@@ -668,7 +668,7 @@ export function SurahPage() {
                           title={isBookmarked ? "Remove bookmark" : "Bookmark Ayah"}
                           className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs border transition-colors cursor-pointer ${
                             isBookmarked
-                              ? "border-amber-500/50 bg-amber-500/15 text-amber-800 dark:border-white/50 dark:bg-white/15 dark:text-white"
+                              ? "border-amber-500/50 bg-amber-500/15 text-amber-800 dark:border-white/50 dark:bg-white/15 dark:text-[#E0CEBA]"
                               : "border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
                         >
@@ -685,7 +685,7 @@ export function SurahPage() {
                           className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-soft)] px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                         >
                           {isCopied ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-white" />
+                            <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-[#E0CEBA]" />
                           ) : (
                             <Copy className="h-3.5 w-3.5" />
                           )}
@@ -715,7 +715,7 @@ export function SurahPage() {
                         dir="rtl"
                       >
                         {ayah.arabic_text}{" "}
-                        <span className="inline-block text-amber-700 dark:text-zinc-300 text-[0.75em]">
+                        <span className="inline-block text-amber-700 dark:text-[#E0CEBA] text-[0.75em]">
                           ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
                         </span>
                       </p>
@@ -747,14 +747,14 @@ export function SurahPage() {
                             >
                               <div className="flex items-center gap-1">
                                 <span
-                                  className="font-arabic text-xl sm:text-2xl text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-zinc-300"
+                                  className="font-arabic text-xl sm:text-2xl text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA]"
                                   lang="ar"
                                   dir="rtl"
                                 >
                                   {word.arabic_word}
                                 </span>
                                 {word.audio_url && (
-                                  <Volume2 className="h-3 w-3 opacity-0 group-hover:opacity-70 text-emerald-700 dark:text-zinc-200 transition-opacity" />
+                                  <Volume2 className="h-3 w-3 opacity-0 group-hover:opacity-70 text-emerald-700 dark:text-[#E0CEBA] transition-opacity" />
                                 )}
                               </div>
 
@@ -762,7 +762,7 @@ export function SurahPage() {
                                 readingPrefs.showTransliteration) && (
                                 <div className="mt-1 space-y-0.5">
                                   {readingPrefs.showTransliterationBn && word.transliteration_bn && (
-                                    <div className="font-bengali text-[11px] font-semibold text-amber-700 dark:text-zinc-200">
+                                    <div className="font-bengali text-[11px] font-semibold text-amber-700 dark:text-[#E0CEBA]">
                                       {word.transliteration_bn}
                                     </div>
                                   )}
@@ -796,7 +796,7 @@ export function SurahPage() {
                       {(readingPrefs.showTransliterationBn ||
                         readingPrefs.showTransliteration) && (
                         <div className="rounded-xl bg-[var(--bg-subtle)]/60 px-4 py-2.5 space-y-1">
-                          <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-800 dark:text-zinc-300">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-800 dark:text-[#E0CEBA]">
                             উচ্চারণ (Transliteration)
                           </div>
                           {readingPrefs.showTransliterationBn && ayah.transliteration_bn && (
@@ -814,7 +814,7 @@ export function SurahPage() {
 
                       {readingPrefs.showBengaliTranslation && ayah.translation_bn && (
                         <div className="space-y-1">
-                          <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-800 dark:text-zinc-200">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-800 dark:text-[#E0CEBA]">
                             বাংলা অনুবাদ (Taisirul Quran)
                           </div>
                           <p className="font-bengali text-base leading-relaxed text-[var(--text-primary)]">
@@ -835,8 +835,8 @@ export function SurahPage() {
                       )}
 
                       {(ayah.tafsir_note_bn || ayah.tafsir_note_en) && (
-                        <div className="rounded-xl border-l-4 border-emerald-600 bg-emerald-700/5 px-4 py-2.5 text-sm text-[var(--text-secondary)] dark:border-zinc-300 dark:bg-white/5">
-                          <div className="text-[11px] font-bold text-emerald-800 dark:text-zinc-100 mb-0.5">
+                        <div className="rounded-xl border-l-4 border-emerald-600 bg-emerald-700/5 px-4 py-2.5 text-sm text-[var(--text-secondary)] dark:border-[#E0CEBA]/60 dark:bg-white/5">
+                          <div className="text-[11px] font-bold text-emerald-800 dark:text-[#E0CEBA] mb-0.5">
                             সংক্ষিপ্ত তাফসীর ও নোট (Editorial Note)
                           </div>
                           {ayah.tafsir_note_bn && (

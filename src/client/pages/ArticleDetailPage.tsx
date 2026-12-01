@@ -52,7 +52,7 @@ export function ArticleDetailPage() {
       <div className="flex items-center justify-between gap-4">
         <Link
           to="/articles"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700 hover:underline dark:text-zinc-200"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700 hover:underline dark:text-[#E0CEBA]"
         >
           <ArrowLeft className="h-4 w-4" />
           <span>সকল প্রবন্ধে ফিরুন</span>
@@ -71,11 +71,11 @@ export function ArticleDetailPage() {
 
       <header className="space-y-4 border-b border-[var(--border-soft)] pb-6">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="rounded-full bg-amber-500/15 px-3 py-1 font-semibold text-amber-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-zinc-200">
+          <span className="rounded-full bg-amber-500/15 px-3 py-1 font-semibold text-amber-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
             {article.category}
           </span>
           {article.is_published === 0 && (
-            <span className="rounded-full bg-rose-500/15 px-3 py-1 font-semibold text-rose-700 dark:border dark:border-white/25 dark:bg-white/10 dark:text-zinc-200">
+            <span className="rounded-full bg-rose-500/15 px-3 py-1 font-semibold text-rose-700 dark:border dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
               Unpublished Draft
             </span>
           )}
