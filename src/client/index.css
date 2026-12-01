@@ -4,20 +4,21 @@
 
 @layer base {
   :root {
-    --bg-canvas: #faf8f4;
-    --bg-surface: #ffffff;
-    --bg-subtle: #f1ede4;
-    --border-soft: #e4ddd0;
+    --bg-canvas: #FFF3E3;
+    --bg-surface: rgba(255, 250, 243, 0.88);
+    --bg-subtle: rgba(244, 229, 206, 0.78);
+    --border-soft: rgba(145, 110, 68, 0.22);
     --text-primary: #17201c;
     --text-secondary: #4c5a54;
     --accent-primary: #0f5c4d;
     --accent-primary-hover: #0b473b;
     --accent-gold: #b58938;
+    --grid-major: rgba(138, 102, 58, 0.19);
   }
 
   .dark {
     --bg-canvas: #061124;
-    --bg-surface: rgba(10, 22, 46, 0.88);
+    --bg-surface: rgba(10, 22, 46, 0.84);
     --bg-subtle: rgba(18, 37, 74, 0.78);
     --border-soft: rgba(226, 232, 240, 0.2);
     --text-primary: #f4f5f7;
@@ -25,8 +26,7 @@
     --accent-primary: #e4e7ec;
     --accent-primary-hover: #ffffff;
     --accent-gold: #d4d8df;
-    --grid-major: rgba(180, 198, 226, 0.16);
-    --grid-minor: rgba(180, 198, 226, 0.055);
+    --grid-major: rgba(203, 213, 225, 0.22);
   }
 
   html {
@@ -40,18 +40,13 @@
     margin: 0;
     min-height: 100vh;
     background-color: var(--bg-canvas);
-    color: var(--text-primary);
-    -webkit-font-smoothing: antialiased;
-  }
-
-  .dark body {
     background-image:
       linear-gradient(to right, var(--grid-major) 1px, transparent 1px),
-      linear-gradient(to bottom, var(--grid-major) 1px, transparent 1px),
-      linear-gradient(to right, var(--grid-minor) 1px, transparent 1px),
-      linear-gradient(to bottom, var(--grid-minor) 1px, transparent 1px);
-    background-size: 96px 96px, 96px 96px, 24px 24px, 24px 24px;
+      linear-gradient(to bottom, var(--grid-major) 1px, transparent 1px);
+    background-size: 120px 120px;
     background-position: -1px -1px;
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
   }
 }
 
@@ -132,10 +127,10 @@
 }
 
 .btn-logo-outline {
-  background: #ffffff;
+  background: rgba(255, 251, 245, 0.92);
   color: #17201c;
-  border: 1px solid #e4ddd0;
-  box-shadow: 0 1px 2px rgba(23, 32, 28, 0.04);
+  border: 1px solid rgba(139, 108, 72, 0.26);
+  box-shadow: 0 1px 2px rgba(23, 32, 28, 0.05);
   transition:
     transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
     background 200ms ease,
@@ -145,9 +140,9 @@
 }
 
 .btn-logo-outline:hover:not(:disabled) {
-  background: #f1ede4;
+  background: #f3e4cd;
   color: #0b473b;
-  border-color: rgba(15, 92, 77, 0.5);
+  border-color: rgba(15, 92, 77, 0.55);
   transform: translateY(-1.5px);
   box-shadow: 0 4px 12px rgba(23, 32, 28, 0.08);
 }
@@ -249,39 +244,4 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.45),
     0 10px 24px rgba(226, 232, 240, 0.16),
     0 3px 10px rgba(2, 8, 23, 0.55);
-}
-
-/* Quick Surah pills in Hero: frosted glass in Light base mode, monochrome metallic in Dark mode */
-.btn-hero-chip {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
-  transition:
-    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    background 200ms ease,
-    border-color 200ms ease,
-    box-shadow 200ms ease;
-}
-
-.btn-hero-chip:hover {
-  background: rgba(255, 255, 255, 0.2);
-  transform: translateY(-1.5px);
-}
-
-.dark .btn-hero-chip {
-  background: linear-gradient(145deg, rgba(72, 78, 86, 0.28), rgba(35, 39, 45, 0.38));
-  color: #f3f5f8;
-  border: 1px solid rgba(226, 232, 240, 0.28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
-}
-
-.dark .btn-hero-chip:hover {
-  background: linear-gradient(145deg, #5a6068 0%, #3a3e44 100%);
-  color: #ffffff;
-  border-color: rgba(248, 250, 252, 0.65);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.32),
-    0 6px 18px rgba(2, 8, 23, 0.45);
 }

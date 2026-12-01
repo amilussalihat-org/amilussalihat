@@ -96,18 +96,17 @@ export function HomePage() {
   return (
     <div className="space-y-14">
       {/* Hero Banner */}
-      <section className="relative overflow-hidden border-b border-[var(--border-soft)] bg-gradient-to-b from-emerald-950 via-emerald-900 to-teal-950 text-white dark:from-[#0b1b3b]/65 dark:via-[#061124]/45 dark:to-transparent">
-        <div className="islamic-pattern-bg dark:hidden absolute inset-0 opacity-35" />
-        <div className="pointer-events-none hidden dark:block absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.08),transparent_65%)]" />
+      <section className="relative overflow-hidden border-b border-[var(--border-soft)] bg-gradient-to-b from-emerald-900/[0.06] via-transparent to-transparent text-[var(--text-primary)] dark:from-white/[0.04] dark:via-transparent dark:to-transparent">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(15,92,77,0.08),transparent_65%)] dark:bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.06),transparent_65%)]" />
         <div className="relative mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
           <div className="mx-auto max-w-3xl text-center space-y-6">
-            <div className="inline-flex items-center gap-2 rounded-full border border-amber-300/30 bg-white/10 px-4 py-1 text-xs font-medium text-amber-200 dark:border-white/25 dark:text-zinc-200 backdrop-blur-sm">
+            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-700/25 bg-emerald-700/10 px-4 py-1 text-xs font-medium text-emerald-800 dark:border-white/25 dark:bg-white/10 dark:text-zinc-200 backdrop-blur-sm">
               <Sparkles className="h-3.5 w-3.5" />
               <span>বিসমিল্লাহির রাহমানির রাহীম • আল-কুরআন ও তাফসীর</span>
             </div>
 
             <p
-              className="font-arabic text-3xl sm:text-4xl leading-relaxed text-amber-200 dark:text-zinc-100"
+              className="font-arabic text-3xl sm:text-4xl leading-relaxed text-emerald-800 dark:text-zinc-100"
               lang="ar"
               dir="rtl"
             >
@@ -117,14 +116,14 @@ export function HomePage() {
             <h1 className="font-bengali text-3xl sm:text-5xl font-bold tracking-tight">
               আমিলুস সালিহাত — কুরআন অধ্যয়নের প্রশান্ত ভুবন
             </h1>
-            <p className="font-bengali text-base sm:text-lg text-emerald-100/90 dark:text-zinc-300 leading-relaxed">
+            <p className="font-bengali text-base sm:text-lg text-[var(--text-secondary)] leading-relaxed">
               শব্দে শব্দে আরবি অর্থ (Word-by-Word), বাংলা উচ্চারণ, বিশুদ্ধ বাংলা অনুবাদ ও ইংরেজি
               অনুবাদসহ পবিত্র কুরআনুল কারীম পাঠ করুন।
             </p>
 
             {/* Hero Search Box */}
             <div className="mx-auto max-w-2xl">
-              <div className="relative flex items-center rounded-2xl border border-white/20 bg-white/95 p-1.5 shadow-xl dark:border-white/25 dark:bg-[#08152e]/90">
+              <div className="relative flex items-center rounded-2xl border border-emerald-700/20 bg-white/95 p-1.5 shadow-xl dark:border-white/25 dark:bg-[#08152e]/90">
                 <Search className="ml-3 h-5 w-5 text-emerald-700 dark:text-zinc-200 shrink-0" />
                 <input
                   type="text"
@@ -178,9 +177,9 @@ export function HomePage() {
                 <Link
                   key={item.number}
                   to={`/surah/${item.number}`}
-                  className="btn-hero-chip inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium"
+                  className="btn-logo-outline inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium"
                 >
-                  <span className="text-amber-200 dark:text-zinc-300">{toBengaliDigits(item.number)}.</span>
+                  <span className="text-emerald-800 dark:text-zinc-300 font-bold">{toBengaliDigits(item.number)}.</span>
                   <span className="font-bengali">{item.labelBn}</span>
                   <span className="opacity-70 hidden sm:inline">({item.labelEn})</span>
                 </Link>
