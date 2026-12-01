@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import {
   BookOpen,
@@ -25,6 +25,8 @@ export function Header() {
   const { theme, toggleTheme, user, logout } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResult, setSearchResult] = useState<QuranSearchResult | null>(null);
   const [searching, setSearching] = useState(false);
@@ -37,11 +39,27 @@ export function Header() {
         setSearchOpen((v) => !v);
       } else if (e.key === "Escape") {
         setSearchOpen(false);
+        setUserMenuOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [userMenuOpen]);
+
+  useEffect(() => {
+    if (!user) setUserMenuOpen(false);
+  }, [user]);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -67,20 +85,20 @@ export function Header() {
   }, [searchQuery, searchOpen]);
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+    `inline-flex items-center gap-1 xl:gap-1.5 px-2 xl:px-3 py-1.5 xl:py-2 rounded-lg text-[13px] xl:text-sm font-medium whitespace-nowrap shrink-0 border transition-colors ${
       isActive
-        ? "bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA] dark:border dark:border-white/25"
-        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/5"
+        ? "bg-emerald-700/10 text-emerald-800 border-transparent dark:bg-white/10 dark:text-[#E0CEBA] dark:border-white/25"
+        : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/5"
     }`;
 
   return (
     <>
       <header className="sticky top-0 z-40 border-b border-[var(--border-soft)] bg-[var(--bg-surface)]/90 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 xl:gap-3 px-4 sm:px-6 lg:px-8">
           {/* Brand */}
           <Link
             to="/"
-            className="flex items-center gap-3 group"
+            className="flex items-center gap-2.5 sm:gap-3 shrink-0 group"
             onClick={() => setMobileOpen(false)}
           >
             <img
@@ -90,18 +108,18 @@ export function Header() {
               height={44}
               className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-white/30 transition-transform duration-200 group-hover:scale-105"
             />
-            <div className="leading-tight">
-              <div className="font-bengali text-lg font-bold tracking-tight text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors">
+            <div className="leading-tight whitespace-nowrap shrink-0">
+              <div className="font-bengali text-base xl:text-lg font-bold tracking-tight text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors whitespace-nowrap">
                 আমিলুস সালিহাত
               </div>
-              <div className="text-[11px] font-semibold uppercase tracking-widest text-amber-700 dark:text-[#E0CEBA]">
+              <div className="text-[10px] xl:text-[11px] font-semibold uppercase tracking-widest text-amber-700 dark:text-[#E0CEBA] whitespace-nowrap">
                 Amilus Salihat
               </div>
             </div>
           </Link>
 
           {/* Desktop Navigation */}
-          <nav className="hidden lg:flex items-center gap-0.5" aria-label="Main navigation">
+          <nav className="hidden lg:flex items-center gap-0.5 shrink-0" aria-label="Main navigation">
             <NavLink to="/" end className={navLinkClass}>
               <Home className="h-3.5 w-3.5" />
               <span>হোম</span>
@@ -133,24 +151,22 @@ export function Header() {
           </nav>
 
           {/* Right Controls */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="btn-logo-outline inline-flex items-center gap-2 rounded-xl px-2.5 sm:px-3 py-1.5 text-sm cursor-pointer"
+              className="btn-logo-outline inline-flex h-9 w-9 xl:w-auto xl:px-3 items-center justify-center gap-2 rounded-xl text-sm whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Search Quran and articles"
+              title="অনুসন্ধান (Ctrl+K)"
             >
-              <Search className="h-4 w-4" />
+              <Search className="h-4 w-4 shrink-0" />
               <span className="hidden xl:inline font-bengali">খুঁজুন...</span>
-              <kbd className="hidden xl:inline-block rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-mono border border-[var(--border-soft)]">
-                Ctrl K
-              </kbd>
             </button>
 
             <button
               type="button"
               onClick={toggleTheme}
-              className="btn-logo-outline inline-flex h-9 w-9 items-center justify-center rounded-xl cursor-pointer"
+              className="btn-logo-outline inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl cursor-pointer"
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
               title={theme === "dark" ? "Light Mode" : "Dark Mode"}
             >
@@ -163,32 +179,90 @@ export function Header() {
 
             <Link
               to="/donate"
-              className="btn-cta hidden sm:inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold"
+              className="btn-cta hidden sm:inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold whitespace-nowrap shrink-0"
             >
-              <HeartHandshake className="h-3.5 w-3.5" />
+              <HeartHandshake className="h-3.5 w-3.5 shrink-0" />
               <span>দান করুন</span>
             </Link>
 
             {user && (
-              <div className="hidden xl:flex items-center gap-1.5 rounded-xl border border-emerald-600/25 bg-emerald-700/10 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
-                <UserCheck className="h-3.5 w-3.5" />
-                <span className="max-w-[96px] truncate">{user.full_name}</span>
+              <div ref={userMenuRef} className="relative hidden sm:block shrink-0">
                 <button
                   type="button"
-                  onClick={() => void logout()}
-                  className="ml-1 rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
-                  title="Sign out"
-                  aria-label="Sign out"
+                  onClick={() => setUserMenuOpen((v) => !v)}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-600/30 bg-emerald-700/10 text-emerald-800 hover:bg-emerald-700/20 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA] dark:hover:bg-white/20 transition-colors cursor-pointer"
+                  aria-label="Account menu"
+                  aria-expanded={userMenuOpen}
+                  aria-haspopup="menu"
+                  title={`${user.full_name} (${user.role})`}
                 >
-                  <LogOut className="h-3 w-3" />
+                  <UserCheck className="h-4 w-4 shrink-0" />
                 </button>
+
+                {userMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-2 w-64 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-2 shadow-xl z-50"
+                  >
+                    <div className="px-3 py-2 border-b border-[var(--border-soft)]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                          {user.full_name}
+                        </span>
+                        <span className="shrink-0 rounded-full bg-emerald-700/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
+                          {user.role}
+                        </span>
+                      </div>
+                      <div className="truncate text-xs text-[var(--text-secondary)]">
+                        {user.email}
+                      </div>
+                    </div>
+
+                    <div className="mt-1 space-y-1">
+                      <Link
+                        to="/get-involved"
+                        role="menuitem"
+                        onClick={() => setUserMenuOpen(false)}
+                        className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10 transition-colors"
+                      >
+                        <Users className="h-3.5 w-3.5 shrink-0" />
+                        <span className="font-bengali">যুক্ত হোন ও প্রোফাইল</span>
+                      </Link>
+
+                      {user.role === "admin" && (
+                        <Link
+                          to="/admin"
+                          role="menuitem"
+                          onClick={() => setUserMenuOpen(false)}
+                          className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-emerald-800 hover:bg-emerald-700/10 dark:text-[#E0CEBA] dark:hover:bg-white/10 transition-colors"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                          <span className="font-bengali">অ্যাডমিন প্যানেল</span>
+                        </Link>
+                      )}
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          void logout();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                      >
+                        <LogOut className="h-3.5 w-3.5 shrink-0" />
+                        <span>Sign Out</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
             <button
               type="button"
               onClick={() => setMobileOpen((v) => !v)}
-              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-soft)] text-[var(--text-primary)] cursor-pointer"
+              className="lg:hidden inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-soft)] text-[var(--text-primary)] cursor-pointer"
               aria-label="Toggle navigation menu"
             >
               {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
