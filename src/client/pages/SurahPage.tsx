@@ -128,7 +128,7 @@ export function SurahPage() {
       const el = document.getElementById(`ayah-${targetAyahParam}`);
       if (el) {
         window.setTimeout(() => {
-          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
         }, 120);
       }
     } else {
@@ -466,7 +466,7 @@ export function SurahPage() {
                       const val = e.target.value;
                       if (!val) return;
                       const el = document.getElementById(`ayah-${val}`);
-                      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                      el?.scrollIntoView({ behavior: "smooth", block: "start" });
                     }}
                     className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
                   >
@@ -924,7 +924,7 @@ export function SurahPage() {
                   <article
                     key={ayah.verse_key}
                     id={`ayah-${ayah.ayah_number}`}
-                    className={`scroll-mt-44 lg:scroll-mt-36 rounded-2xl border bg-[var(--bg-surface)] p-5 sm:p-6 transition-all ${
+                    className={`scroll-mt-56 lg:scroll-mt-44 rounded-2xl border bg-[var(--bg-surface)] p-5 sm:p-6 transition-all ${
                       isHighlighted
                         ? "border-emerald-600 ring-2 ring-emerald-500/20 dark:border-white/60 dark:ring-white/20"
                         : "border-[var(--border-soft)]"
