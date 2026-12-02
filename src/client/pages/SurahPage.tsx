@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   BookOpen,
@@ -50,6 +50,7 @@ export function SurahPage() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<Set<string>>(new Set());
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const lastNavScrollKeyRef = useRef<string>("");
 
   // Load Surah index once
   useEffect(() => {
@@ -109,17 +110,31 @@ export function SurahPage() {
     void fetchSurah();
   }, [fetchSurah]);
 
-  // Smooth scroll to target Ayah when ?ayah=N is passed
+  // Immediately start at top of the Surah unless jumping to a specific ?ayah=N
+  useLayoutEffect(() => {
+    if (targetAyahParam <= 0) {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    }
+  }, [surahNum, targetAyahParam]);
+
+  // Once the target Surah's ayahs are rendered, ensure scroll sits cleanly at top or target ?ayah=N
   useEffect(() => {
-    if (!loading && targetAyahParam > 0) {
+    if (loading || surah?.surah_number !== surahNum) return;
+    const navKey = `${surahNum}:${targetAyahParam}`;
+    if (lastNavScrollKeyRef.current === navKey) return;
+    lastNavScrollKeyRef.current = navKey;
+
+    if (targetAyahParam > 0) {
       const el = document.getElementById(`ayah-${targetAyahParam}`);
       if (el) {
-        setTimeout(() => {
+        window.setTimeout(() => {
           el.scrollIntoView({ behavior: "smooth", block: "center" });
         }, 120);
       }
+    } else {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     }
-  }, [loading, targetAyahParam, ayahs.length]);
+  }, [loading, surah?.surah_number, surahNum, targetAyahParam]);
 
   const playWordAudio = (audioUrl: string) => {
     if (!audioUrl) return;
@@ -909,7 +924,7 @@ export function SurahPage() {
                   <article
                     key={ayah.verse_key}
                     id={`ayah-${ayah.ayah_number}`}
-                    className={`rounded-2xl border bg-[var(--bg-surface)] p-5 sm:p-6 transition-all ${
+                    className={`scroll-mt-44 lg:scroll-mt-36 rounded-2xl border bg-[var(--bg-surface)] p-5 sm:p-6 transition-all ${
                       isHighlighted
                         ? "border-emerald-600 ring-2 ring-emerald-500/20 dark:border-white/60 dark:ring-white/20"
                         : "border-[var(--border-soft)]"

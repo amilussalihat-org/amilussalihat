@@ -1,4 +1,5 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { useLayoutEffect } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { ScrollToTopButton } from "./components/ScrollToTopButton";
@@ -13,10 +14,23 @@ import { MembershipPage } from "./pages/MembershipPage";
 import { QuranDirectoryPage } from "./pages/QuranDirectoryPage";
 import { SurahPage } from "./pages/SurahPage";
 
+function ScrollToTopOnNavigate() {
+  const { pathname, search } = useLocation();
+
+  useLayoutEffect(() => {
+    const params = new URLSearchParams(search);
+    if (params.has("ayah")) return;
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [pathname, search]);
+
+  return null;
+}
+
 export function App() {
   return (
     <AppProvider>
       <BrowserRouter>
+        <ScrollToTopOnNavigate />
         <div className="flex min-h-screen flex-col pb-16 lg:pb-0 text-[var(--text-primary)]">
           <Header />
           <main className="flex-1">
