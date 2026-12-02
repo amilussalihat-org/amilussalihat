@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, NavLink, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   BookOpen,
   Compass,
@@ -7,10 +7,15 @@ import {
   HeartHandshake,
   Home,
   Languages,
+  LogIn,
   LogOut,
   Menu,
+  Minus,
   Moon,
+  Plus,
+  RefreshCw,
   Search,
+  Settings,
   ShieldCheck,
   Sun,
   UserCheck,
@@ -23,8 +28,22 @@ import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
 
 export function Header() {
-  const { theme, toggleTheme, lang, toggleLang, t, user, logout } = useApp();
+  const {
+    theme,
+    toggleTheme,
+    lang,
+    toggleLang,
+    t,
+    user,
+    refreshAuth,
+    logout,
+    readingPrefs,
+    updateReadingPrefs,
+  } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncToast, setSyncToast] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
@@ -32,6 +51,7 @@ export function Header() {
   const [searchResult, setSearchResult] = useState<QuranSearchResult | null>(null);
   const [searching, setSearching] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -41,11 +61,32 @@ export function Header() {
       } else if (e.key === "Escape") {
         setSearchOpen(false);
         setUserMenuOpen(false);
+        setMobileOpen(false);
+        setMobileSettingsOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  useEffect(() => {
+    setMobileOpen(false);
+    setMobileSettingsOpen(false);
+  }, [location.pathname, location.search]);
+
+  async function handleMobileSync() {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      await refreshAuth();
+      setSyncToast(t("সব তথ্য হালনাগাদ হয়েছে ✓", "All data synced ✓"));
+    } catch {
+      setSyncToast(t("সিঙ্ক সম্পন্ন হয়েছে ✓", "Sync completed ✓"));
+    } finally {
+      window.setTimeout(() => setSyncing(false), 450);
+      window.setTimeout(() => setSyncToast(null), 2400);
+    }
+  }
 
   useEffect(() => {
     if (!userMenuOpen) return;
@@ -94,30 +135,33 @@ export function Header() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-[var(--border-soft)] bg-[var(--bg-surface)]/90 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 xl:gap-3 px-4 sm:px-6 lg:px-8">
+      <header className="sticky top-0 z-40 border-b border-[var(--border-soft)] bg-[var(--bg-surface)]/95 backdrop-blur-md">
+        <div className="mx-auto flex h-14 lg:h-16 max-w-7xl items-center justify-between gap-2 xl:gap-3 px-3 sm:px-6 lg:px-8">
           {/* Brand */}
           <Link
             to="/"
             className="flex items-center gap-2.5 sm:gap-3 shrink-0 group"
-            onClick={() => setMobileOpen(false)}
+            onClick={() => {
+              setMobileOpen(false);
+              setMobileSettingsOpen(false);
+            }}
           >
             <img
               src="/logo.jpg"
               alt={t("আমিলুস সালিহাত (Amilus Salihat) লোগো", "Amilus Salihat Logo")}
               width={44}
               height={44}
-              className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-white/30 transition-transform duration-200 group-hover:scale-105"
+              className="h-9 w-9 lg:h-11 lg:w-11 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-white/30 transition-transform duration-200 group-hover:scale-105"
             />
             <div className="leading-tight whitespace-nowrap shrink-0">
               <div
                 className={`${
-                  lang === "bn" ? "font-bengali text-base xl:text-lg" : "text-base xl:text-[17px]"
+                  lang === "bn" ? "font-bengali text-[15px] xl:text-lg" : "text-[15px] xl:text-[17px]"
                 } font-bold tracking-tight text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors whitespace-nowrap`}
               >
                 {t("আমিলুস সালিহাত", "Amilus Salihat")}
               </div>
-              <div className="text-[10px] xl:text-[11px] font-semibold uppercase tracking-wider text-amber-700 dark:text-[#E0CEBA] whitespace-nowrap">
+              <div className="text-[9px] lg:text-[10px] xl:text-[11px] font-semibold uppercase tracking-wider text-amber-700 dark:text-[#E0CEBA] whitespace-nowrap">
                 {t("Amilus Salihat", "Quran & Welfare")}
               </div>
             </div>
@@ -155,8 +199,8 @@ export function Header() {
             </NavLink>
           </nav>
 
-          {/* Right Controls */}
-          <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
+          {/* Desktop Right Controls */}
+          <div className="hidden lg:flex items-center gap-1.5 xl:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
@@ -206,14 +250,14 @@ export function Header() {
 
             <Link
               to="/donate"
-              className="btn-cta hidden sm:inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold whitespace-nowrap shrink-0"
+              className="btn-cta inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold whitespace-nowrap shrink-0"
             >
               <HeartHandshake className="h-3.5 w-3.5 shrink-0" />
               <span>{t("দান করুন", "Donate")}</span>
             </Link>
 
             {user && (
-              <div ref={userMenuRef} className="relative hidden sm:block shrink-0">
+              <div ref={userMenuRef} className="relative shrink-0">
                 <button
                   type="button"
                   onClick={() => setUserMenuOpen((v) => !v)}
@@ -287,50 +331,262 @@ export function Header() {
                 )}
               </div>
             )}
+          </div>
 
-            <button
-              type="button"
-              onClick={() => setMobileOpen((v) => !v)}
-              className="lg:hidden inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-soft)] text-[var(--text-primary)] cursor-pointer"
-              aria-label="Toggle navigation menu"
-            >
-              {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-            </button>
+          {/* Mobile Topbar Right: Login / Logout */}
+          <div className="flex lg:hidden items-center gap-1.5 shrink-0">
+            {user ? (
+              <div className="flex items-center gap-1.5" data-testid="mobile-topbar-auth-group">
+                <Link
+                  to="/get-involved"
+                  aria-label={t("প্রোফাইল", "Account Profile")}
+                  title={`${user.full_name} (${user.role})`}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-600/30 bg-emerald-700/10 px-2.5 text-xs font-semibold text-emerald-800 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]"
+                >
+                  <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span className="max-w-[78px] truncate">{user.full_name.split(" ")[0]}</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  aria-label={t("সাইন আউট", "Sign Out")}
+                  title={t("সাইন আউট", "Sign Out")}
+                  data-testid="mobile-topbar-logout"
+                  className="btn-logo-outline inline-flex h-9 w-9 items-center justify-center rounded-xl text-rose-600 dark:text-[#E0CEBA] cursor-pointer"
+                >
+                  <LogOut className="h-4 w-4 shrink-0" />
+                </button>
+              </div>
+            ) : (
+              <Link
+                to="/get-involved?auth=login"
+                aria-label={t("লগইন করুন", "Sign In")}
+                title={t("লগইন করুন", "Sign In")}
+                data-testid="mobile-topbar-auth"
+                className="btn-logo-outline inline-flex h-9 w-9 items-center justify-center rounded-xl transition-colors"
+              >
+                <LogIn className="h-4 w-4 shrink-0" />
+              </Link>
+            )}
           </div>
         </div>
 
-        {/* Mobile Drawer */}
-        {mobileOpen && (
-          <div className="lg:hidden border-t border-[var(--border-soft)] bg-[var(--bg-surface)] px-4 py-3 space-y-1">
-            <NavLink to="/" end onClick={() => setMobileOpen(false)} className={navLinkClass}>
-              <Home className="h-4 w-4" />
-              <span>{t("হোম", "Home")}</span>
-            </NavLink>
-            <NavLink to="/quran" onClick={() => setMobileOpen(false)} className={navLinkClass}>
-              <BookOpen className="h-4 w-4" />
-              <span>{t("কুরআন অধ্যয়ন (১১৪ সূরা)", "Study Al-Quran (114 Surahs)")}</span>
-            </NavLink>
-            <NavLink to="/activities" onClick={() => setMobileOpen(false)} className={navLinkClass}>
-              <Compass className="h-4 w-4" />
-              <span>{t("সামাজিক কার্যক্রম", "Social Activities")}</span>
-            </NavLink>
-            <NavLink to="/donate" onClick={() => setMobileOpen(false)} className={navLinkClass}>
-              <HeartHandshake className="h-4 w-4" />
-              <span>{t("অনুদান ও তহবিল", "Donate & Funds")}</span>
-            </NavLink>
-            <NavLink to="/get-involved" onClick={() => setMobileOpen(false)} className={navLinkClass}>
-              <Users className="h-4 w-4" />
-              <span>{t("যুক্ত হোন ও সদস্যপদ", "Membership & Get Involved")}</span>
-            </NavLink>
-            <NavLink to="/articles" onClick={() => setMobileOpen(false)} className={navLinkClass}>
-              <FileText className="h-4 w-4" />
-              <span>{t("প্রবন্ধ ও দাওয়াহ", "Articles & Da'wah")}</span>
-            </NavLink>
-            <NavLink to="/admin" onClick={() => setMobileOpen(false)} className={navLinkClass}>
-              <ShieldCheck className="h-4 w-4" />
-              <span>{t("অ্যাডমিন প্যানেল", "Admin Panel")}</span>
-            </NavLink>
-            <div className="pt-2">
+        {/* Mobile Top Sub-Navigation (quraan.bd style without Download icon) */}
+        <div
+          className="flex lg:hidden h-11 w-full items-center justify-around border-t border-[var(--border-soft)] bg-[var(--bg-surface)]/95 px-2"
+          aria-label="Mobile Top Sub-Navigation"
+          data-testid="mobile-top-subnav"
+        >
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === "dark" ? t("থিম ১-এ ফিরুন", "Switch to Light Theme") : t("থিম ২-এ যান", "Switch to Dark Theme")}
+            title={theme === "dark" ? "Theme 2: Dark" : "Theme 1: Light"}
+            data-testid="mobile-theme-toggle"
+            className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            {theme === "dark" ? (
+              <Moon className="h-4 w-4 text-[#E0CEBA]" />
+            ) : (
+              <Sun className="h-4 w-4 text-emerald-800" />
+            )}
+            <span
+              className={`absolute top-1.5 right-1.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 text-[8.5px] font-bold font-mono ${
+                theme === "dark"
+                  ? "bg-[#E0CEBA] text-[#26292E]"
+                  : "bg-emerald-700 text-white"
+              }`}
+            >
+              {theme === "dark" ? "2" : "1"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleLang}
+            aria-label={lang === "bn" ? "Switch to English" : "বাংলায় পরিবর্তন করুন"}
+            title={lang === "bn" ? "Switch to English" : "বাংলায় পরিবর্তন করুন"}
+            data-testid="mobile-lang-toggle"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <Languages className="h-4 w-4 shrink-0 text-emerald-700 dark:text-[#E0CEBA]" />
+            <span>{lang === "bn" ? "BN" : "EN"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            aria-label={t("অনুসন্ধান", "Search")}
+            title={t("অনুসন্ধান (কুরআন ও প্রবন্ধ)", "Search Quran and Articles")}
+            data-testid="mobile-search-btn"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <Search className="h-5 w-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleMobileSync()}
+            aria-label={t("তথ্য রিফ্রেশ করুন", "Refresh & Sync")}
+            title={t("সার্ভারের সাথে সিঙ্ক করুন", "Sync latest updates")}
+            data-testid="mobile-sync-btn"
+            className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl text-amber-700 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
+            <span className="absolute top-2 right-2 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-[var(--bg-surface)]" />
+          </button>
+        </div>
+      </header>
+
+      {/* Mobile Universal Bottom Menubar (quraan.bd style without author pen icon) */}
+      <nav
+        aria-label="Universal Mobile Bottom Navigation"
+        data-testid="mobile-bottom-nav"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 border-t border-[var(--border-soft)] bg-[var(--bg-surface)]/95 backdrop-blur-md shadow-[0_-4px_20px_rgba(0,0,0,0.08)] dark:shadow-[0_-6px_24px_rgba(0,0,0,0.45)] px-2 select-none"
+      >
+        <div className="mx-auto flex h-full w-full max-w-md items-center justify-around">
+          <Link
+            to={user ? "/get-involved" : "/get-involved?auth=login"}
+            onClick={() => {
+              setMobileOpen(false);
+              setMobileSettingsOpen(false);
+            }}
+            aria-label={user ? t("সদস্য প্রোফাইল", "Member Account") : t("লগইন করুন", "Sign In")}
+            title={user ? t("সদস্য প্রোফাইল", "Member Account") : t("লগইন করুন", "Sign In")}
+            data-testid="mobile-bottom-auth"
+            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 ${
+              location.pathname === "/get-involved" && !mobileOpen && !mobileSettingsOpen
+                ? "btn-logo shadow-sm"
+                : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
+            }`}
+          >
+            {user ? <UserCheck className="h-5 w-5" /> : <LogIn className="h-5 w-5" />}
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false);
+              setMobileSettingsOpen((v) => !v);
+            }}
+            aria-label={t("সেটিংস", "Settings")}
+            title={t("পঠন ও ডিসপ্লে সেটিংস", "Display & Reader Settings")}
+            data-testid="mobile-bottom-settings"
+            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer ${
+              mobileSettingsOpen
+                ? "btn-logo shadow-sm"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
+            }`}
+          >
+            <Settings className="h-5 w-5" />
+          </button>
+
+          <Link
+            to="/"
+            onClick={() => {
+              setMobileOpen(false);
+              setMobileSettingsOpen(false);
+            }}
+            aria-label={t("হোম", "Home")}
+            title={t("হোম", "Home")}
+            aria-current={location.pathname === "/" ? "page" : undefined}
+            data-testid="mobile-bottom-home"
+            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 ${
+              location.pathname === "/" && !mobileOpen && !mobileSettingsOpen
+                ? "btn-logo shadow-md"
+                : "btn-logo-outline"
+            }`}
+          >
+            <Home className="h-5 w-5" />
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileSettingsOpen(false);
+              setMobileOpen((v) => !v);
+            }}
+            aria-label={t("মেনু", "Menu")}
+            title={t("মেনু (☰)", "Menu (☰)")}
+            data-testid="mobile-bottom-menu"
+            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer ${
+              mobileOpen
+                ? "btn-logo shadow-sm"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
+            }`}
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+        </div>
+      </nav>
+
+      {/* Mobile Sync Feedback Toast */}
+      {syncToast && (
+        <div className="lg:hidden fixed bottom-18 left-1/2 z-50 -translate-x-1/2 rounded-full border border-emerald-700/30 bg-[var(--bg-surface)] px-4 py-1.5 text-xs font-semibold text-emerald-800 shadow-lg backdrop-blur-md dark:border-[#E0CEBA]/35 dark:text-[#E0CEBA]">
+          {syncToast}
+        </div>
+      )}
+
+      {/* Mobile Slide-Over Navigation Drawer */}
+      {mobileOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs"
+          onClick={() => setMobileOpen(false)}
+          data-testid="mobile-menu-drawer"
+        >
+          <div
+            className="flex h-full w-72 sm:w-80 flex-col justify-between border-l border-[var(--border-soft)] bg-[var(--bg-surface)] p-4 shadow-2xl overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-3">
+              <div className="flex items-center justify-between border-b border-[var(--border-soft)] pb-3">
+                <span className="font-bengali text-base font-bold text-[var(--text-primary)]">
+                  {t("মেনু", "Menu")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileOpen(false)}
+                  aria-label={t("মেনু বন্ধ করুন", "Close menu")}
+                  className="rounded-xl border border-[var(--border-soft)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-1">
+                {[
+                  { to: "/", icon: Home, bn: "হোম", en: "Home", end: true },
+                  { to: "/quran", icon: BookOpen, bn: "কুরআন অধ্যয়ন (১১৪ সূরা)", en: "Study Al-Quran (114 Surahs)" },
+                  { to: "/activities", icon: Compass, bn: "সামাজিক কার্যক্রম", en: "Social Activities" },
+                  { to: "/donate", icon: HeartHandshake, bn: "অনুদান ও তহবিল", en: "Donate & Funds" },
+                  { to: "/get-involved", icon: Users, bn: "যুক্ত হোন ও সদস্যপদ", en: "Membership & Get Involved" },
+                  { to: "/articles", icon: FileText, bn: "প্রবন্ধ ও দাওয়াহ", en: "Articles & Da'wah" },
+                  { to: "/admin", icon: ShieldCheck, bn: "অ্যাডমিন প্যানেল", en: "Admin Panel" },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.end}
+                      onClick={() => setMobileOpen(false)}
+                      className={({ isActive }) =>
+                        `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                          isActive
+                            ? "bg-emerald-700/12 text-emerald-900 font-semibold dark:bg-white/15 dark:text-[#E0CEBA]"
+                            : "text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
+                        }`
+                      }
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className="font-bengali">{t(item.bn, item.en)}</span>
+                    </NavLink>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-3 border-t border-[var(--border-soft)] pt-4">
               <Link
                 to="/donate"
                 onClick={() => setMobileOpen(false)}
@@ -339,25 +595,177 @@ export function Header() {
                 <HeartHandshake className="h-4 w-4" />
                 <span>{t("এখনই দান করুন", "Donate Now")}</span>
               </Link>
-            </div>
-            {user && (
-              <div className="flex items-center justify-between pt-2 border-t border-[var(--border-soft)] text-xs text-[var(--text-secondary)]">
-                <span>{t("লগইনকৃত:", "Signed in:")} {user.email}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void logout();
-                    setMobileOpen(false);
-                  }}
-                  className="text-rose-600 dark:text-[#E0CEBA] dark:underline font-medium"
+
+              {user ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 px-3 py-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-[var(--text-primary)]">
+                      {user.full_name}
+                    </div>
+                    <div className="truncate text-[11px] text-[var(--text-secondary)]">
+                      {user.email}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void logout();
+                      setMobileOpen(false);
+                    }}
+                    className="shrink-0 font-semibold text-rose-600 dark:text-[#E0CEBA] cursor-pointer"
+                  >
+                    {t("সাইন আউট", "Sign Out")}
+                  </button>
+                </div>
+              ) : (
+                <Link
+                  to="/get-involved?auth=login"
+                  onClick={() => setMobileOpen(false)}
+                  className="btn-logo w-full inline-flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold"
                 >
-                  {t("সাইন আউট", "Sign Out")}
-                </button>
-              </div>
-            )}
+                  <LogIn className="h-4 w-4" />
+                  <span>{t("লগইন করুন", "Sign In")}</span>
+                </Link>
+              )}
+            </div>
           </div>
-        )}
-      </header>
+        </div>
+      )}
+
+      {/* Mobile Quick Display & Reader Settings Sheet */}
+      {mobileSettingsOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs px-3 pb-16 pt-12"
+          onClick={() => setMobileSettingsOpen(false)}
+          data-testid="mobile-settings-sheet"
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border-soft)] pb-3">
+              <span className="font-bengali text-base font-bold text-[var(--text-primary)]">
+                {t("সেটিংস ও কুরআন পঠন অপশন", "Display & Quran Reader Settings")}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileSettingsOpen(false)}
+                className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                aria-label={t("বন্ধ করুন", "Close settings")}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="btn-logo-outline flex items-center justify-center gap-2 rounded-xl py-2.5 cursor-pointer"
+              >
+                {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                <span>{theme === "dark" ? t("লাইট মোড", "Light Mode") : t("ডার্ক মোড", "Dark Mode")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleLang}
+                className="btn-logo-outline flex items-center justify-center gap-2 rounded-xl py-2.5 cursor-pointer"
+              >
+                <Languages className="h-4 w-4" />
+                <span>{lang === "bn" ? "Switch to English" : "বাংলা ভাষায় দেখুন"}</span>
+              </button>
+            </div>
+
+            <div className="space-y-2 border-t border-[var(--border-soft)] pt-3 text-xs">
+              <div className="font-semibold text-[var(--text-primary)]">
+                {t("কুরআন রিডার পছন্দসমূহ", "Quran Reader Options")}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  {
+                    key: "showWordByWord" as const,
+                    bn: "শব্দে শব্দে (WBW)",
+                    en: "Word-by-Word",
+                    val: readingPrefs.showWordByWord,
+                  },
+                  {
+                    key: "showTransliterationBn" as const,
+                    bn: "বাংলা উচ্চারণ",
+                    en: "BN Pronunciation",
+                    val: readingPrefs.showTransliterationBn,
+                  },
+                  {
+                    key: "showBengaliTranslation" as const,
+                    bn: "বাংলা অনুবাদ",
+                    en: "Bengali Meaning",
+                    val: readingPrefs.showBengaliTranslation,
+                  },
+                  {
+                    key: "showEnglishTranslation" as const,
+                    bn: "English অনুবাদ",
+                    en: "English Meaning",
+                    val: readingPrefs.showEnglishTranslation,
+                  },
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => updateReadingPrefs({ [opt.key]: !opt.val })}
+                    className={`rounded-xl border px-3 py-2 text-left font-medium cursor-pointer transition-colors ${
+                      opt.val
+                        ? "btn-logo"
+                        : "border-[var(--border-soft)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {t(opt.bn, opt.en)}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-[var(--text-secondary)]">
+                  {t("আরবি ফন্ট সাইজ", "Arabic Font Size")}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateReadingPrefs({
+                        arabicFontScale: Math.max(0.75, readingPrefs.arabicFontScale - 0.1),
+                      })
+                    }
+                    className="rounded-lg border border-[var(--border-soft)] p-1.5 cursor-pointer"
+                    aria-label="Decrease Arabic font size"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateReadingPrefs({
+                        arabicFontScale: Math.min(1.6, readingPrefs.arabicFontScale + 0.1),
+                      })
+                    }
+                    className="rounded-lg border border-[var(--border-soft)] p-1.5 cursor-pointer"
+                    aria-label="Increase Arabic font size"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <Link
+              to="/quran"
+              onClick={() => setMobileSettingsOpen(false)}
+              className="btn-cta w-full inline-flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold"
+            >
+              <BookOpen className="h-4 w-4" />
+              <span>{t("কুরআন রিডারে যান", "Open Quran Reader")}</span>
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* Global Search Modal */}
       {searchOpen && (

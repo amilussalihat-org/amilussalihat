@@ -418,7 +418,7 @@ export function SurahPage() {
         {/* Main Reader Column */}
         <div className="min-w-0 flex-1 space-y-6">
           {/* Reader Toolbar */}
-          <div className="sticky top-16 z-30 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 p-3 shadow-sm backdrop-blur-md space-y-3">
+          <div className="sticky top-[101px] lg:top-16 z-30 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 p-3 shadow-sm backdrop-blur-md space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <button

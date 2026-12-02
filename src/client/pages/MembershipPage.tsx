@@ -112,7 +112,15 @@ export function MembershipPage() {
   const [volError, setVolError] = useState<string | null>(null);
 
   // Auth form state
-  const [authTab, setAuthTab] = useState<"login" | "register">("register");
+  const authParam = searchParams.get("auth");
+  const [authTab, setAuthTab] = useState<"login" | "register">(
+    authParam === "login" ? "login" : "register"
+  );
+
+  useEffect(() => {
+    if (authParam === "login") setAuthTab("login");
+    else if (authParam === "register") setAuthTab("register");
+  }, [authParam]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");

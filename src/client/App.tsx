@@ -17,7 +17,7 @@ export function App() {
   return (
     <AppProvider>
       <BrowserRouter>
-        <div className="flex min-h-screen flex-col text-[var(--text-primary)]">
+        <div className="flex min-h-screen flex-col pb-16 lg:pb-0 text-[var(--text-primary)]">
           <Header />
           <main className="flex-1">
             <Routes>
