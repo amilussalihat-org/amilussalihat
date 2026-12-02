@@ -19,54 +19,74 @@ import type {
   MembershipTier,
   VolunteerRole,
 } from "../../shared/types";
-import { toBengaliDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
+import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
 
 const TIERS: Array<{
   id: MembershipTier;
   titleBn: string;
   titleEn: string;
-  priceLabel: string;
-  features: string[];
+  priceLabelBn: string;
+  priceLabelEn: string;
+  featuresBn: string[];
+  featuresEn: string[];
 }> = [
   {
     id: "free",
     titleBn: "ফ্রি পাঠক (Free Reader)",
-    titleEn: "Community Member",
-    priceLabel: "চিরতরে ফ্রি / Free",
-    features: [
+    titleEn: "Free Reader",
+    priceLabelBn: "চিরতরে ফ্রি",
+    priceLabelEn: "Always Free",
+    featuresBn: [
       "সম্পূর্ণ কুরআন ও শব্দে শব্দে অনুবাদ পাঠ",
       "ক্লাউড সিঙ্কড আয়াত বুকমার্ক",
       "সাপ্তাহিক বাংলা ও ইংরেজি রিফ্লেকশন নিউজলেটার",
+    ],
+    featuresEn: [
+      "Full Quran reader with word-by-word meanings",
+      "Cloud-synced verse bookmarks across devices",
+      "Weekly English & Bengali reflection newsletter",
     ],
   },
   {
     id: "supporter",
     titleBn: "সহযোগী সদস্য (Supporter)",
     titleEn: "Dawah Supporter",
-    priceLabel: "Extensible Tier",
-    features: [
+    priceLabelBn: "ঐচ্ছিক সহযোগী স্তর",
+    priceLabelEn: "Extensible Tier",
+    featuresBn: [
       "ফ্রি মেম্বারের সকল সুবিধা",
       "গবেষণা ও বাংলা শব্দার্থ মানোন্নয়ন প্রকল্পে সহায়তা",
       "আগামী পেমেন্ট গেটওয়ে / রিকারিং সাপোর্টের জন্য প্রস্তুত",
+    ],
+    featuresEn: [
+      "All Free Reader benefits included",
+      "Supports Quran research and dictionary improvements",
+      "Ready for upcoming recurring payment integration",
     ],
   },
   {
     id: "patron",
     titleBn: "পৃষ্ঠপোষক (Patron)",
     titleEn: "Benefactor Patron",
-    priceLabel: "Extensible Tier",
-    features: [
+    priceLabelBn: "ঐচ্ছিক পৃষ্ঠপোষক স্তর",
+    priceLabelEn: "Extensible Tier",
+    featuresBn: [
       "সকল প্রিমিয়াম কুরআন স্টাডি টুলস ও অগ্রাধিকার অ্যাক্সেস",
       "নতুন তাফসীর ও প্রবন্ধ প্রকাশে প্রত্যক্ষ অবদান",
       "SSLCommerz / bKash / Stripe ইন্টিগ্রেশন-রেডি মেটাডাটা",
+    ],
+    featuresEn: [
+      "Priority access to advanced study tools",
+      "Direct sponsorship of new Tafsir notes and essays",
+      "Payment gateway metadata ready for recurring support",
     ],
   },
 ];
 
 export function MembershipPage() {
-  const { user, refreshAuth, logout } = useApp();
+  const { user, lang, t, refreshAuth, logout } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeSection = searchParams.get("tab") === "volunteer" ? "volunteer" : "member";
 
@@ -224,7 +244,13 @@ export function MembershipPage() {
       setVolSkills("");
       setVolMotivation("");
     } catch (err) {
-      setVolError(err instanceof Error ? err.message : "আবেদন জমা দেওয়া যায়নি।");
+      setVolError(
+        err instanceof Error
+          ? lang === "en"
+            ? instantTranslateBnToEn(err.message)
+            : err.message
+          : t("আবেদন জমা দেওয়া যায়নি।", "Could not submit volunteer application.")
+      );
     } finally {
       setVolSubmitting(false);
     }
@@ -236,14 +262,24 @@ export function MembershipPage() {
         <div className="space-y-2 max-w-2xl">
           <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-[#E0CEBA]">
             <Sparkles className="h-4 w-4" />
-            <span>আমাদের সাথে যুক্ত হোন • সদস্যপদ ও স্বেচ্ছাসেবা</span>
+            <span>
+              {t(
+                "আমাদের সাথে যুক্ত হোন • সদস্যপদ ও স্বেচ্ছাসেবা",
+                "Join Us • Membership & Volunteering"
+              )}
+            </span>
           </div>
           <h1 className="font-bengali text-3xl sm:text-4xl font-bold text-[var(--text-primary)]">
-            আমিলুস সালিহাত কমিউনিটি ও স্বেচ্ছাসেবক পোর্টাল
+            {t(
+              "আমিলুস সালিহাত কমিউনিটি ও স্বেচ্ছাসেবক পোর্টাল",
+              "Amilus Salihat Community & Volunteer Portal"
+            )}
           </h1>
           <p className="font-bengali text-sm text-[var(--text-secondary)]">
-            সদস্য অ্যাকাউন্ট তৈরি করে কুরআনের আয়াত বুকমার্ক সংরক্ষণ করুন, স্বেচ্ছাসেবক হিসেবে
-            মাঠপর্যায়ে যুক্ত হোন অথবা নিয়মিত দাতা হিসেবে অংশ নিন।
+            {t(
+              "সদস্য অ্যাকাউন্ট তৈরি করে কুরআনের আয়াত বুকমার্ক সংরক্ষণ করুন, স্বেচ্ছাসেবক হিসেবে মাঠপর্যায়ে যুক্ত হোন অথবা নিয়মিত দাতা হিসেবে অংশ নিন।",
+              "Create a member account to save Quran verse bookmarks across devices, volunteer in grassroots welfare efforts, or become a recurring giver."
+            )}
           </p>
         </div>
 
@@ -256,7 +292,7 @@ export function MembershipPage() {
             }`}
           >
             <Users className="h-3.5 w-3.5" />
-            <span>সদস্য ও বুকমার্ক</span>
+            <span>{t("সদস্য ও বুকমার্ক", "Member & Bookmarks")}</span>
           </button>
           <button
             type="button"
@@ -266,14 +302,14 @@ export function MembershipPage() {
             }`}
           >
             <UserPlus className="h-3.5 w-3.5" />
-            <span>স্বেচ্ছাসেবক আবেদন</span>
+            <span>{t("স্বেচ্ছাসেবক আবেদন", "Volunteer Application")}</span>
           </button>
           <Link
             to="/donate?frequency=monthly"
             className="btn-cta inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"
           >
             <HeartHandshake className="h-3.5 w-3.5" />
-            <span>নিয়মিত দাতা হোন</span>
+            <span>{t("নিয়মিত দাতা হোন", "Become Regular Donor")}</span>
           </Link>
         </div>
       </div>
@@ -285,10 +321,16 @@ export function MembershipPage() {
             <div className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-6 sm:p-8 space-y-5">
               <div className="space-y-1 border-b border-[var(--border-soft)] pb-4">
                 <h2 className="font-bengali text-2xl font-bold text-[var(--text-primary)]">
-                  স্বেচ্ছাসেবক নিবন্ধন (Volunteer Registration)
+                  {t(
+                    "স্বেচ্ছাসেবক নিবন্ধন (Volunteer Registration)",
+                    "Volunteer Registration"
+                  )}
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  কুরআনের আলোকে মানবকল্যাণমূলক কাজে অংশ নিতে আপনার তথ্য Cloudflare D1-এ জমা দিন।
+                  {t(
+                    "কুরআনের আলোকে মানবকল্যাণমূলক কাজে অংশ নিতে আপনার তথ্য Cloudflare D1-এ জমা দিন।",
+                    "Submit your details to serve alongside our relief, education, and outreach teams."
+                  )}
                 </p>
               </div>
 
@@ -296,20 +338,20 @@ export function MembershipPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                      পূর্ণ নাম *
+                      {t("পূর্ণ নাম *", "Full Name *")}
                     </label>
                     <input
                       type="text"
                       required
                       value={volName}
                       onChange={(e) => setVolName(e.target.value)}
-                      placeholder="আপনার নাম"
+                      placeholder={t("আপনার নাম", "Your full name")}
                       className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                      মোবাইল নম্বর *
+                      {t("মোবাইল নম্বর *", "Mobile Number *")}
                     </label>
                     <input
                       type="text"
@@ -325,7 +367,7 @@ export function MembershipPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                      ইমেইল *
+                      {t("ইমেইল *", "Email *")}
                     </label>
                     <input
                       type="email"
@@ -338,13 +380,13 @@ export function MembershipPage() {
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                      জেলা / এলাকা
+                      {t("জেলা / এলাকা", "District / Area")}
                     </label>
                     <input
                       type="text"
                       value={volDistrict}
                       onChange={(e) => setVolDistrict(e.target.value)}
-                      placeholder="যেমন: ঢাকা / সিলেট"
+                      placeholder={t("যেমন: ঢাকা / সিলেট", "e.g., Dhaka / Sylhet")}
                       className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                     />
                   </div>
@@ -353,29 +395,39 @@ export function MembershipPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                      কাজের আগ্রহ (Role)
+                      {t("কাজের আগ্রহ (Role)", "Preferred Role")}
                     </label>
                     <select
                       value={volRole}
                       onChange={(e) => setVolRole(e.target.value as VolunteerRole)}
                       className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                     >
-                      <option value="field_relief">দুর্যোগ ত্রাণ ও মাঠপর্যায়ের সেবা</option>
-                      <option value="quran_teaching">কুরআন মক্তব ও তিলাওয়াত পাঠদান</option>
-                      <option value="dawah_media">দাওয়াহ, লেখালেখি ও অনুবাদ</option>
-                      <option value="medical">মেডিকেল ও স্বাস্থ্যসেবা ক্যাম্প</option>
-                      <option value="tech_admin">আইটি, ডিজাইন ও সমন্বয়</option>
+                      <option value="field_relief">
+                        {t("দুর্যোগ ত্রাণ ও মাঠপর্যায়ের সেবা", "Disaster Relief & Field Service")}
+                      </option>
+                      <option value="quran_teaching">
+                        {t("কুরআন মক্তব ও তিলাওয়াত পাঠদান", "Quran Maktab & Recitation Teaching")}
+                      </option>
+                      <option value="dawah_media">
+                        {t("দাওয়াহ, লেখালেখি ও অনুবাদ", "Da'wah, Writing & Translation")}
+                      </option>
+                      <option value="medical">
+                        {t("মেডিকেল ও স্বাস্থ্যসেবা ক্যাম্প", "Medical & Health Camp")}
+                      </option>
+                      <option value="tech_admin">
+                        {t("আইটি, ডিজাইন ও সমন্বয়", "IT, Design & Coordination")}
+                      </option>
                     </select>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                      সময় দেওয়ার সুবিধা (Availability)
+                      {t("সময় দেওয়ার সুবিধা (Availability)", "Availability")}
                     </label>
                     <input
                       type="text"
                       value={volAvailability}
                       onChange={(e) => setVolAvailability(e.target.value)}
-                      placeholder="সপ্তাহান্তে / প্রতিদিন ২ ঘণ্টা"
+                      placeholder={t("সপ্তাহান্তে / প্রতিদিন ২ ঘণ্টা", "Weekends / 2 hours daily")}
                       className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                     />
                   </div>
@@ -383,26 +435,29 @@ export function MembershipPage() {
 
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                    দক্ষতা বা পূর্ব অভিজ্ঞতা (Skills)
+                    {t("দক্ষতা বা পূর্ব অভিজ্ঞতা (Skills)", "Skills or Experience")}
                   </label>
                   <input
                     type="text"
                     value={volSkills}
                     onChange={(e) => setVolSkills(e.target.value)}
-                    placeholder="যেমন: কুরআন পাঠদান, প্রাথমিক চিকিৎসা, গ্রাফিক্স, ব্যবস্থাপনা"
+                    placeholder={t(
+                      "যেমন: কুরআন পাঠদান, প্রাথমিক চিকিৎসা, গ্রাফিক্স, ব্যবস্থাপনা",
+                      "e.g., Quran teaching, First Aid, Design, Operations"
+                    )}
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                    কেন স্বেচ্ছাসেবক হতে চান? (ঐচ্ছিক)
+                    {t("কেন স্বেচ্ছাসেবক হতে চান? (ঐচ্ছিক)", "Why do you want to volunteer? (Optional)")}
                   </label>
                   <textarea
                     rows={3}
                     value={volMotivation}
                     onChange={(e) => setVolMotivation(e.target.value)}
-                    placeholder="সংক্ষেপে লিখুন..."
+                    placeholder={t("সংক্ষেপে লিখুন...", "Write briefly...")}
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm"
                   />
                 </div>
@@ -410,7 +465,7 @@ export function MembershipPage() {
                 {volResult && (
                   <p className="flex items-center gap-2 rounded-xl bg-emerald-700/10 px-3 py-2.5 text-xs font-medium text-emerald-800 dark:border dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
                     <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>{volResult}</span>
+                    <span>{lang === "en" ? instantTranslateBnToEn(volResult) : volResult}</span>
                   </p>
                 )}
 
@@ -425,7 +480,9 @@ export function MembershipPage() {
                   disabled={volSubmitting}
                   className="btn-logo w-full rounded-xl py-3 text-sm disabled:opacity-60 cursor-pointer"
                 >
-                  {volSubmitting ? "সংরক্ষণ হচ্ছে..." : "স্বেচ্ছাসেবক আবেদন জমা দিন"}
+                  {volSubmitting
+                    ? t("সংরক্ষণ হচ্ছে...", "Submitting...")
+                    : t("স্বেচ্ছাসেবক আবেদন জমা দিন", "Submit Volunteer Application")}
                 </button>
               </form>
             </div>
@@ -435,7 +492,7 @@ export function MembershipPage() {
                 <div>
                   <div className="flex items-center gap-2">
                     <h2 className="font-bengali text-2xl font-bold text-[var(--text-primary)]">
-                      স্বাগতম, {user.full_name}
+                      {t("স্বাগতম,", "Welcome,")} {user.full_name}
                     </h2>
                     <span className="rounded-full bg-emerald-700/10 px-2.5 py-0.5 text-xs font-bold uppercase text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
                       {user.membership_tier} ({user.membership_status})
@@ -451,7 +508,7 @@ export function MembershipPage() {
                       className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-800 dark:border dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]"
                     >
                       <Shield className="h-3.5 w-3.5" />
-                      <span>Admin Panel</span>
+                      <span>{t("অ্যাডমিন প্যানেল", "Admin Panel")}</span>
                     </Link>
                   )}
                   <button
@@ -459,7 +516,7 @@ export function MembershipPage() {
                     onClick={() => void logout()}
                     className="rounded-xl border border-[var(--border-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-rose-600 dark:hover:text-[#E0CEBA] cursor-pointer"
                   >
-                    Sign Out
+                    {t("সাইন আউট", "Sign Out")}
                   </button>
                 </div>
               </div>
@@ -469,7 +526,7 @@ export function MembershipPage() {
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                        পূর্ণ নাম (Full Name)
+                        {t("পূর্ণ নাম (Full Name)", "Full Name")}
                       </label>
                       <input
                         type="text"
@@ -481,7 +538,7 @@ export function MembershipPage() {
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                        সদস্য স্তর (Membership Tier)
+                        {t("সদস্য স্তর (Membership Tier)", "Membership Tier")}
                       </label>
                       <select
                         value={profileTier}
@@ -496,7 +553,7 @@ export function MembershipPage() {
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                      সংক্ষিপ্ত পরিচিতি / লক্ষ্য (Study Note / Bio)
+                      {t("সংক্ষিপ্ত পরিচিতি / লক্ষ্য (Study Note / Bio)", "Study Note / Bio")}
                     </label>
                     <textarea
                       rows={2}
@@ -510,11 +567,11 @@ export function MembershipPage() {
                       type="submit"
                       className="btn-logo rounded-xl px-4 py-2 text-xs cursor-pointer"
                     >
-                      প্রোফাইল সংরক্ষণ করুন
+                      {t("প্রোফাইল সংরক্ষণ করুন", "Save Profile")}
                     </button>
                     {profileSaved && (
                       <span className="text-xs font-medium text-emerald-700 dark:text-[#E0CEBA]">
-                        ✓ প্রোফাইল D1-এ আপডেট হয়েছে
+                        ✓ {t("প্রোফাইল D1-এ আপডেট হয়েছে", "Profile updated successfully")}
                       </span>
                     )}
                   </div>
@@ -525,12 +582,17 @@ export function MembershipPage() {
               <div className="space-y-3 pt-4 border-t border-[var(--border-soft)]">
                 <h3 className="font-bengali text-base font-bold flex items-center gap-2">
                   <Bookmark className="h-4 w-4 text-amber-600 dark:text-[#E0CEBA]" />
-                  <span>আপনার সংরক্ষিত আয়াতসমূহ ({toBengaliDigits(bookmarks.length)})</span>
+                  <span>
+                    {t("আপনার সংরক্ষিত আয়াতসমূহ", "Your Saved Bookmarks")} (
+                    {localizeDigits(bookmarks.length, lang)})
+                  </span>
                 </h3>
                 {bookmarks.length === 0 ? (
                   <p className="text-xs text-[var(--text-secondary)]">
-                    এখনো কোনো আয়াত বুকমার্ক করেননি। কুরআন পাঠের সময় যেকোনো আয়াতে বুকমার্ক বাটনে ক্লিক
-                    করুন।
+                    {t(
+                      "এখনো কোনো আয়াত বুকমার্ক করেননি। কুরআন পাঠের সময় যেকোনো আয়াতে বুকমার্ক বাটনে ক্লিক করুন।",
+                      "You haven't bookmarked any verses yet. Click Bookmark while reading any Surah."
+                    )}
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -575,7 +637,7 @@ export function MembershipPage() {
                   }`}
                 >
                   <UserPlus className="h-4 w-4" />
-                  <span>নতুন সদস্য নিবন্ধন (Register)</span>
+                  <span>{t("নতুন সদস্য নিবন্ধন (Register)", "Register New Account")}</span>
                 </button>
                 <button
                   type="button"
@@ -590,7 +652,7 @@ export function MembershipPage() {
                   }`}
                 >
                   <LogIn className="h-4 w-4" />
-                  <span>সাইন ইন (Sign In)</span>
+                  <span>{t("সাইন ইন (Sign In)", "Sign In")}</span>
                 </button>
               </div>
 
@@ -598,14 +660,14 @@ export function MembershipPage() {
                 {authTab === "register" && (
                   <div>
                     <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                      পূর্ণ নাম (Full Name)
+                      {t("পূর্ণ নাম (Full Name)", "Full Name")}
                     </label>
                     <input
                       type="text"
                       required
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder="আপনার নাম লিখুন"
+                      placeholder={t("আপনার নাম লিখুন", "Enter your full name")}
                       className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                     />
                   </div>
@@ -613,7 +675,7 @@ export function MembershipPage() {
 
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                    ইমেইল (Email Address)
+                    {t("ইমেইল (Email Address)", "Email Address")}
                   </label>
                   <input
                     type="email"
@@ -627,7 +689,7 @@ export function MembershipPage() {
 
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                    পাসওয়ার্ড (Password)
+                    {t("পাসওয়ার্ড (Password)", "Password")}
                   </label>
                   <input
                     type="password"
@@ -635,7 +697,7 @@ export function MembershipPage() {
                     minLength={authTab === "register" ? 8 : 1}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড"
+                    placeholder={t("কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড", "Minimum 8 characters")}
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                   />
                 </div>
@@ -644,7 +706,7 @@ export function MembershipPage() {
                   <>
                     <div>
                       <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                        সদস্যপদ স্তর নির্বাচন (Membership Tier)
+                        {t("সদস্যপদ স্তর নির্বাচন (Membership Tier)", "Select Membership Tier")}
                       </label>
                       <select
                         value={selectedTier}
@@ -662,7 +724,9 @@ export function MembershipPage() {
                         checked={subscribeToo}
                         onChange={(e) => setSubscribeToo(e.target.checked)}
                       />
-                      <span>সাপ্তাহিক নিউজলেটারেও যুক্ত হতে চাই</span>
+                      <span>
+                        {t("সাপ্তাহিক নিউজলেটারেও যুক্ত হতে চাই", "Also subscribe to weekly newsletter")}
+                      </span>
                     </label>
                   </>
                 )}
@@ -679,10 +743,10 @@ export function MembershipPage() {
                   className="btn-logo w-full rounded-xl py-3 text-sm disabled:opacity-60 cursor-pointer"
                 >
                   {authSubmitting
-                    ? "প্রক্রিয়াধীন..."
+                    ? t("প্রক্রিয়াধীন...", "Processing...")
                     : authTab === "register"
-                    ? "সদস্য অ্যাকাউন্ট তৈরি করুন"
-                    : "সাইন ইন করুন"}
+                    ? t("সদস্য অ্যাকাউন্ট তৈরি করুন", "Create Member Account")
+                    : t("সাইন ইন করুন", "Sign In")}
                 </button>
               </form>
             </div>
@@ -697,7 +761,9 @@ export function MembershipPage() {
                 <Mail className="h-5 w-5" />
               </div>
               <div>
-                <h2 className="font-bengali text-xl font-bold">নিউজলেটার সাবস্ক্রিপশন</h2>
+                <h2 className="font-bengali text-xl font-bold">
+                  {t("নিউজলেটার সাবস্ক্রিপশন", "Newsletter Subscription")}
+                </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
                   Direct D1 Email Subscription
                 </p>
@@ -705,27 +771,29 @@ export function MembershipPage() {
             </div>
 
             <p className="font-bengali text-sm text-[var(--text-secondary)] leading-relaxed">
-              প্রতি সপ্তাহে নির্বাচিত কুরআনের আয়াতের শব্দার্থ, তাফসীর ও নতুন প্রবন্ধের নোটিফিকেশন
-              পেতে সাবস্ক্রাইব করুন।
+              {t(
+                "প্রতি সপ্তাহে নির্বাচিত কুরআনের আয়াতের শব্দার্থ, তাফসীর ও নতুন প্রবন্ধের নোটিফিকেশন পেতে সাবস্ক্রাইব করুন।",
+                "Subscribe for weekly word-by-word Quran insights, brief Tafsir reflections, and new essays."
+              )}
             </p>
 
             <form onSubmit={handleNewsletterSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                  নাম (ঐচ্ছিক / Name)
+                  {t("নাম (ঐচ্ছিক / Name)", "Name (Optional)")}
                 </label>
                 <input
                   type="text"
                   value={subName}
                   onChange={(e) => setSubName(e.target.value)}
-                  placeholder="আপনার নাম"
+                  placeholder={t("আপনার নাম", "Your name")}
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                  ইমেইল (Email)
+                  {t("ইমেইল (Email)", "Email")}
                 </label>
                 <input
                   type="email"
@@ -739,7 +807,7 @@ export function MembershipPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                  পছন্দের ভাষা (Preferred Language)
+                  {t("পছন্দের ভাষা (Preferred Language)", "Preferred Language")}
                 </label>
                 <select
                   value={subLang}
@@ -748,14 +816,14 @@ export function MembershipPage() {
                 >
                   <option value="bn">বাংলা (Bengali)</option>
                   <option value="en">English</option>
-                  <option value="both">বাংলা ও ইংরেজি উভয়ই (Both)</option>
+                  <option value="both">{t("বাংলা ও ইংরেজি উভয়ই (Both)", "Both Bengali & English")}</option>
                 </select>
               </div>
 
               {subResult && (
                 <p className="flex items-center gap-2 rounded-xl bg-emerald-700/10 px-3 py-2.5 text-xs font-medium text-emerald-800 dark:border dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>{subResult}</span>
+                  <span>{lang === "en" ? instantTranslateBnToEn(subResult) : subResult}</span>
                 </p>
               )}
 
@@ -770,7 +838,9 @@ export function MembershipPage() {
                 disabled={subLoading}
                 className="btn-cta w-full rounded-xl py-3 text-sm disabled:opacity-60 cursor-pointer"
               >
-                {subLoading ? "সংরক্ষণ হচ্ছে..." : "নিউজলেটারে সাবস্ক্রাইব করুন"}
+                {subLoading
+                  ? t("সংরক্ষণ হচ্ছে...", "Subscribing...")
+                  : t("নিউজলেটারে সাবস্ক্রাইব করুন", "Subscribe to Newsletter")}
               </button>
             </form>
           </div>
@@ -782,11 +852,18 @@ export function MembershipPage() {
         <div className="space-y-1">
           <h2 className="font-bengali text-2xl font-bold flex items-center gap-2">
             <Crown className="h-6 w-6 text-amber-600 dark:text-[#E0CEBA]" />
-            <span>মেম্বারশিপ স্তরসমূহ (Extensible Tiers Architecture)</span>
+            <span>
+              {t(
+                "মেম্বারশিপ স্তরসমূহ (Extensible Tiers Architecture)",
+                "Membership Tiers"
+              )}
+            </span>
           </h2>
           <p className="text-sm text-[var(--text-secondary)]">
-            ভবিষ্যতে SSLCommerz, bKash বা Stripe পেমেন্ট গেটওয়ে সহজে যুক্ত করার জন্য D1 স্কিমা
-            প্রস্তুত রয়েছে।
+            {t(
+              "ভবিষ্যতে SSLCommerz, bKash বা Stripe পেমেন্ট গেটওয়ে সহজে যুক্ত করার জন্য D1 স্কিমা প্রস্তুত রয়েছে।",
+              "Membership schema is ready for future recurring payment integrations like SSLCommerz, bKash, or Stripe."
+            )}
           </p>
         </div>
 
@@ -797,14 +874,18 @@ export function MembershipPage() {
               className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4"
             >
               <div className="flex items-center justify-between">
-                <h3 className="font-bengali text-lg font-bold">{tier.titleBn}</h3>
+                <h3 className="font-bengali text-lg font-bold">
+                  {t(tier.titleBn, tier.titleEn)}
+                </h3>
                 <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border dark:border-white/20 dark:text-[#E0CEBA]">
-                  {tier.priceLabel}
+                  {t(tier.priceLabelBn, tier.priceLabelEn)}
                 </span>
               </div>
-              <p className="text-xs text-[var(--text-secondary)]">{tier.titleEn}</p>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {lang === "en" ? tier.titleBn : tier.titleEn}
+              </p>
               <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
-                {tier.features.map((f) => (
+                {(lang === "en" ? tier.featuresEn : tier.featuresBn).map((f) => (
                   <li key={f} className="flex items-start gap-2">
                     <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-[#E0CEBA] shrink-0 mt-0.5" />
                     <span className="font-bengali text-xs">{f}</span>

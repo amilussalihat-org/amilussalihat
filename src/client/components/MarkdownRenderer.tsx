@@ -1,5 +1,7 @@
 import React from "react";
 import { looksLikeHtml, sanitizePostHtml } from "../../shared/post-html";
+import { useApp } from "../context/AppContext";
+import { instantTranslateBnToEn, instantTranslateHtmlToEn } from "../lib/auto-translate";
 
 function renderInlineFormatting(text: string): React.ReactNode[] {
   const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
@@ -33,17 +35,21 @@ function renderInlineFormatting(text: string): React.ReactNode[] {
 }
 
 export function MarkdownRenderer({ content }: { content: string }) {
+  const { lang } = useApp();
+
   if (looksLikeHtml(content)) {
     const cleanHtml = sanitizePostHtml(content);
+    const renderedHtml = lang === "en" ? instantTranslateHtmlToEn(cleanHtml) : cleanHtml;
     return (
       <div
         className="article-prose font-bengali text-base text-[var(--text-secondary)]"
-        dangerouslySetInnerHTML={{ __html: cleanHtml }}
+        dangerouslySetInnerHTML={{ __html: renderedHtml }}
       />
     );
   }
 
-  const lines = content.split(/\r?\n/);
+  const effectiveContent = lang === "en" ? instantTranslateBnToEn(content) : content;
+  const lines = effectiveContent.split(/\r?\n/);
   const elements: React.ReactNode[] = [];
   let i = 0;
 

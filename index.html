@@ -47,6 +47,10 @@
           if (saved === "dark") {
             document.documentElement.classList.add("dark");
           }
+          var savedLang = localStorage.getItem("amilus_lang");
+          if (savedLang === "en" || savedLang === "bn") {
+            document.documentElement.lang = savedLang;
+          }
         } catch (e) {
           // Default to light theme
         }

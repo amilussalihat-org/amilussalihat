@@ -19,6 +19,7 @@ import {
   markdownToHtml,
   sanitizePostHtml,
 } from "../../shared/post-html";
+import { useApp } from "../context/AppContext";
 
 interface RichTextEditorProps {
   value: string;
@@ -53,8 +54,11 @@ export function RichTextEditor({
   value,
   onChange,
   editorKey,
-  placeholder = "এখানে আপনার পোস্ট বা প্রবন্ধ লিখুন...",
+  placeholder,
 }: RichTextEditorProps) {
+  const { t } = useApp();
+  const effectivePlaceholder =
+    placeholder ?? t("এখানে আপনার পোস্ট বা প্রবন্ধ লিখুন...", "Write your post or article here...");
   const editorRef = useRef<HTMLDivElement | null>(null);
   const lastEmittedRef = useRef<string>("");
   const debounceTimerRef = useRef<number | null>(null);
@@ -211,7 +215,7 @@ export function RichTextEditor({
       lastEmittedRef.current = next;
       onChange(next);
       pushSnapshot(next);
-      showTempNote("কার্ড বক্স যুক্ত হয়েছে");
+      showTempNote(t("কার্ড বক্স যুক্ত হয়েছে", "Card box inserted"));
       return;
     }
 
@@ -229,7 +233,7 @@ export function RichTextEditor({
     document.execCommand("insertHTML", false, cardHtml);
     emitFromDom(true);
     refreshActiveFormats();
-    showTempNote("কার্ড বক্স যুক্ত হয়েছে");
+    showTempNote(t("কার্ড বক্স যুক্ত হয়েছে", "Card box inserted"));
   };
 
   const handleAutoFormatClean = () => {
@@ -242,7 +246,7 @@ export function RichTextEditor({
     setIsEmpty(!cleaned.replace(/<[^>]+>/g, "").trim());
     onChange(cleaned);
     pushSnapshot(cleaned);
-    showTempNote("অটো ফরম্যাট ক্লিন সম্পন্ন");
+    showTempNote(t("অটো ফরম্যাট ক্লিন সম্পন্ন", "Auto-format clean applied"));
   };
 
   const applyHistoryAt = (targetIndex: number) => {
@@ -396,7 +400,7 @@ export function RichTextEditor({
           type="button"
           onClick={() => runCommand("insertUnorderedList")}
           disabled={htmlMode}
-          title="বুলেট তালিকা (Bullet List)"
+          title={t("বুলেট তালিকা (Bullet List)", "Bullet List")}
           aria-label="Bullet list"
           className={iconBtnClass(formats.ul, htmlMode)}
         >
@@ -407,7 +411,7 @@ export function RichTextEditor({
           type="button"
           onClick={() => runCommand("insertOrderedList")}
           disabled={htmlMode}
-          title="ক্রমবদ্ধ তালিকা (Numbered List)"
+          title={t("ক্রমবদ্ধ তালিকা (Numbered List)", "Numbered List")}
           aria-label="Numbered list"
           className={iconBtnClass(formats.ol, htmlMode)}
         >
@@ -418,7 +422,7 @@ export function RichTextEditor({
           type="button"
           onClick={toggleBlockquote}
           disabled={htmlMode}
-          title="উদ্ধৃতি (Blockquote)"
+          title={t("উদ্ধৃতি (Blockquote)", "Blockquote")}
           aria-label="Blockquote"
           className={iconBtnClass(formats.blockquote, htmlMode)}
         >
@@ -428,21 +432,21 @@ export function RichTextEditor({
         <button
           type="button"
           onClick={insertCardBox}
-          title="কার্ড বক্স যুক্ত করুন"
+          title={t("কার্ড বক্স যুক্ত করুন", "Insert Card Box")}
           className="font-bengali inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:border-emerald-700/40 dark:hover:border-white/40 cursor-pointer transition-colors"
         >
           <LayoutGrid className="h-3.5 w-3.5 text-emerald-700 dark:text-[#E0CEBA]" />
-          <span>কার্ড বক্স</span>
+          <span>{t("কার্ড বক্স", "Card Box")}</span>
         </button>
 
         <button
           type="button"
           onClick={handleAutoFormatClean}
-          title="অপ্রয়োজনীয় ফরম্যাট ও পেস্ট ক্লিন করুন"
+          title={t("অপ্রয়োজনীয় ফরম্যাট ও পেস্ট ক্লিন করুন", "Clean Pasted & Messy Formatting")}
           className="font-bengali inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:border-amber-500/60 dark:hover:border-white/40 cursor-pointer transition-colors"
         >
           <Sparkles className="h-3.5 w-3.5 text-amber-500 dark:text-[#E0CEBA]" />
-          <span>অটো ফরম্যাট ক্লিন</span>
+          <span>{t("অটো ফরম্যাট ক্লিন", "Auto Format Clean")}</span>
         </button>
 
         <span className="mx-0.5 h-5 w-px bg-[var(--border-soft)]" />
@@ -481,12 +485,12 @@ export function RichTextEditor({
           {htmlMode ? (
             <>
               <Eye className="h-3.5 w-3.5" />
-              <span>ভিজ্যুয়াল এডিটর</span>
+              <span>{t("ভিজ্যুয়াল এডিটর", "Visual Editor")}</span>
             </>
           ) : (
             <>
               <Code2 className="h-3.5 w-3.5" />
-              <span>HTML কোড এডিটর</span>
+              <span>{t("HTML কোড এডিটর", "HTML Code Editor")}</span>
             </>
           )}
         </button>
@@ -501,14 +505,14 @@ export function RichTextEditor({
             lastEmittedRef.current = e.target.value;
             onChange(e.target.value);
           }}
-          placeholder="<p>এখানে HTML লিখুন...</p>"
+          placeholder={t("<p>এখানে HTML লিখুন...</p>", "<p>Write HTML here...</p>")}
           className="w-full min-h-[340px] bg-[var(--bg-canvas)] p-4 text-xs sm:text-sm font-mono text-[var(--text-primary)] focus:outline-none resize-y"
         />
       ) : (
         <div className="relative bg-[var(--bg-canvas)]">
           {isEmpty && (
             <div className="font-bengali pointer-events-none absolute left-5 top-4 text-sm text-[var(--text-secondary)]/65">
-              {placeholder}
+              {effectivePlaceholder}
             </div>
           )}
           <div
@@ -531,8 +535,14 @@ export function RichTextEditor({
       <div className="flex items-center justify-between border-t border-[var(--border-soft)]/70 bg-[var(--bg-subtle)]/40 px-3.5 py-1.5 text-[11px] text-[var(--text-secondary)]">
         <span className="font-bengali">
           {htmlMode
-            ? "HTML সোর্স মোড • সেভ করার আগে অটো ফরম্যাট ক্লিন বা ভিজ্যুয়াল এডিটর দেখে নিতে পারেন"
-            : "ভিজ্যুয়াল এডিটর • কপি-পেস্ট করা লেখায় 'অটো ফরম্যাট ক্লিন' ব্যবহার করুন"}
+            ? t(
+                "HTML সোর্স মোড • সেভ করার আগে অটো ফরম্যাট ক্লিন বা ভিজ্যুয়াল এডিটর দেখে নিতে পারেন",
+                "HTML Source Mode • Switch to Visual Editor or run Auto Format Clean before saving"
+              )
+            : t(
+                "ভিজ্যুয়াল এডিটর • কপি-পেস্ট করা লেখায় 'অটো ফরম্যাট ক্লিন' ব্যবহার করুন",
+                "Visual Editor • Use 'Auto Format Clean' on pasted text for crisp layout"
+              )}
         </span>
         {statusNote && (
           <span className="font-bengali font-semibold text-emerald-700 dark:text-[#E0CEBA]">

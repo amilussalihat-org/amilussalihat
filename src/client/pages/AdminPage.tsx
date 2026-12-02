@@ -38,12 +38,13 @@ import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { RichTextEditor } from "../components/RichTextEditor";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
+import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
 import {
   formatBdt,
-  PAYMENT_METHOD_LABELS,
-  PAYMENT_STATUS_LABELS,
-  PILLAR_LABELS,
-  toBengaliDigits,
+  formatNumber,
+  getPaymentMethodLabel,
+  getPaymentStatusLabel,
+  getPillarLabel,
 } from "../lib/format";
 
 interface AdminStats {
@@ -79,7 +80,7 @@ function triggerCsvDownload(filename: string, header: string, matrix: unknown[][
 }
 
 export function AdminPage() {
-  const { user, authLoading, refreshAuth, logout } = useApp();
+  const { user, lang, t, authLoading, refreshAuth, logout } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const initialTab = (searchParams.get("tab") as AdminTab) || "overview";
@@ -465,7 +466,12 @@ export function AdminPage() {
   async function handleSaveArticle(e: FormEvent) {
     e.preventDefault();
     if (stripHtmlToText(articleForm.content).length < 10) {
-      setArticleStatus("প্রবন্ধের মূল লেখা অন্তত ১০ অক্ষরের হতে হবে।");
+      setArticleStatus(
+        t(
+          "প্রবন্ধের মূল লেখা অন্তত ১০ অক্ষরের হতে হবে।",
+          "Article body must be at least 10 characters."
+        )
+      );
       return;
     }
     setArticleSaving(true);
@@ -553,7 +559,7 @@ export function AdminPage() {
       method: "PATCH",
       body: JSON.stringify({ payment_status: paymentStatus }),
     });
-    setWelfareStatus("অনুদান স্ট্যাটাস D1-এ আপডেট হয়েছে।");
+    setWelfareStatus(t("অনুদান স্ট্যাটাস D1-এ আপডেট হয়েছে।", "Donation status updated."));
     await Promise.all([loadWelfare(), loadOverviewAndSurahs()]);
   }
 
@@ -562,7 +568,7 @@ export function AdminPage() {
       method: "PATCH",
       body: JSON.stringify({ status }),
     });
-    setWelfareStatus("স্বেচ্ছাসেবক স্ট্যাটাস আপডেট হয়েছে।");
+    setWelfareStatus(t("স্বেচ্ছাসেবক স্ট্যাটাস আপডেট হয়েছে।", "Volunteer status updated."));
     await Promise.all([loadWelfare(), loadOverviewAndSurahs()]);
   }
 
@@ -587,7 +593,7 @@ export function AdminPage() {
       category: "welfare",
       target_amount: "1000000",
     });
-    setWelfareStatus("নতুন তহবিল D1-এ যুক্ত হয়েছে।");
+    setWelfareStatus(t("নতুন তহবিল D1-এ যুক্ত হয়েছে।", "New fund created in D1."));
     await Promise.all([loadWelfare(), loadOverviewAndSurahs()]);
   }
 
@@ -616,12 +622,12 @@ export function AdminPage() {
       fund_slug: "general",
       beneficiary_count: "100",
     });
-    setWelfareStatus("নতুন সামাজিক কার্যক্রম D1-এ যুক্ত হয়েছে।");
+    setWelfareStatus(t("নতুন সামাজিক কার্যক্রম D1-এ যুক্ত হয়েছে।", "New social activity created in D1."));
     await Promise.all([loadWelfare(), loadOverviewAndSurahs()]);
   }
 
   async function handleDeleteActivity(id: number) {
-    if (!window.confirm("এই কার্যক্রমটি মুছে ফেলতে চান?")) return;
+    if (!window.confirm(t("এই কার্যক্রমটি মুছে ফেলতে চান?", "Delete this activity?"))) return;
     await apiFetch(`/api/admin/activities/${id}`, { method: "DELETE" });
     await Promise.all([loadWelfare(), loadOverviewAndSurahs()]);
   }
@@ -629,7 +635,7 @@ export function AdminPage() {
   if (authLoading) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-16 text-center text-sm text-[var(--text-secondary)]">
-        Checking session...
+        {t("সেশন যাচাই হচ্ছে...", "Checking session...")}
       </div>
     );
   }
@@ -642,21 +648,29 @@ export function AdminPage() {
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-700/10 text-emerald-700 dark:border dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
               <Lock className="h-6 w-6" />
             </div>
-            <h1 className="font-bengali text-2xl font-bold">অ্যাডমিন প্যানেল লগইন</h1>
+            <h1 className="font-bengali text-2xl font-bold">
+              {t("অ্যাডমিন প্যানেল লগইন", "Admin Panel Login")}
+            </h1>
             <p className="text-xs text-[var(--text-secondary)]">
-              Protected Cloudflare D1 Live Editor for আমিলুস সালিহাত
+              {t(
+                "আমিলুস সালিহাত — সুরক্ষিত Cloudflare D1 লাইভ এডিটর",
+                "Protected Cloudflare D1 Live Editor for Amilus Salihat"
+              )}
             </p>
           </div>
 
           {user && user.role !== "admin" && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:border-white/30 dark:bg-white/10 dark:text-[#E0CEBA] flex items-center justify-between gap-2">
-              <span>Signed in as member ({user.email}). Admin role required.</span>
+              <span>
+                {t("মেম্বার হিসেবে লগইনকৃত", "Signed in as member")} ({user.email}).{" "}
+                {t("অ্যাডমিন অনুমোদন প্রয়োজন।", "Admin role required.")}
+              </span>
               <button
                 type="button"
                 onClick={() => void logout()}
                 className="font-bold underline cursor-pointer"
               >
-                Sign out
+                {t("সাইন আউট", "Sign out")}
               </button>
             </div>
           )}
@@ -701,7 +715,9 @@ export function AdminPage() {
               disabled={loggingIn}
               className="btn-logo w-full rounded-xl py-3 text-sm disabled:opacity-60 cursor-pointer"
             >
-              {loggingIn ? "যাচাই হচ্ছে..." : "অ্যাডমিন ড্যাশবোর্ডে প্রবেশ করুন"}
+              {loggingIn
+                ? t("যাচাই হচ্ছে...", "Verifying...")
+                : t("অ্যাডমিন ড্যাশবোর্ডে প্রবেশ করুন", "Enter Admin Dashboard")}
             </button>
           </form>
         </div>
@@ -715,21 +731,21 @@ export function AdminPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--border-soft)] pb-5">
         <div>
           <h1 className="font-bengali text-2xl sm:text-3xl font-bold">
-            অ্যাডমিন কন্ট্রোল ও লাইভ D1 এডিটর
+            {t("অ্যাডমিন কন্ট্রোল ও লাইভ D1 এডিটর", "Admin Control & Live D1 Editor")}
           </h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            Signed in as <span className="font-semibold">{user.email}</span> • Changes save
-            directly to Cloudflare D1
+            {t("সাইন-ইন:", "Signed in as")} <span className="font-semibold">{user.email}</span> •{" "}
+            {t("সকল পরিবর্তন সরাসরি Cloudflare D1-এ সংরক্ষিত হয়", "Changes save directly to Cloudflare D1")}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           {[
-            { id: "overview", label: "Overview & Sync", icon: LayoutDashboard },
-            { id: "welfare", label: "Donations & Welfare", icon: HeartHandshake },
-            { id: "quran", label: "Quran & WBW Editor", icon: BookOpen },
-            { id: "articles", label: "Articles / Blog", icon: FileText },
-            { id: "community", label: "Subscribers & Members", icon: Users },
+            { id: "overview", labelBn: "সারসংক্ষেপ ও সিঙ্ক", labelEn: "Overview & Sync", icon: LayoutDashboard },
+            { id: "welfare", labelBn: "অনুদান ও কার্যক্রম", labelEn: "Donations & Welfare", icon: HeartHandshake },
+            { id: "quran", labelBn: "কুরআন ও শব্দার্থ", labelEn: "Quran & WBW Editor", icon: BookOpen },
+            { id: "articles", labelBn: "প্রবন্ধ / ব্লগ", labelEn: "Articles / Blog", icon: FileText },
+            { id: "community", labelBn: "সাবস্ক্রাইবার ও সদস্য", labelEn: "Subscribers & Members", icon: Users },
           ].map((item) => {
             const Icon = item.icon;
             return (
@@ -744,7 +760,7 @@ export function AdminPage() {
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
-                <span>{item.label}</span>
+                <span>{t(item.labelBn, item.labelEn)}</span>
               </button>
             );
           })}
@@ -756,16 +772,16 @@ export function AdminPage() {
         <div className="space-y-8">
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             {[
-              { label: "Total Surahs", value: stats?.total_surahs ?? 0 },
-              { label: "Loaded Surahs (D1)", value: stats?.loaded_surahs ?? 0 },
-              { label: "Ayahs in D1", value: stats?.total_ayahs ?? 0 },
-              { label: "Published Articles", value: stats?.published_articles ?? 0 },
-              { label: "Active Funds", value: stats?.active_funds ?? 0 },
-              { label: "Total Funds Raised", value: formatBdt(stats?.total_funds_raised ?? 0) },
-              { label: "Pending Donations", value: stats?.pending_donations ?? 0 },
-              { label: "Volunteer Applications", value: stats?.total_volunteers ?? 0 },
-              { label: "Active Subscribers", value: stats?.active_subscribers ?? 0 },
-              { label: "Registered Members", value: stats?.total_members ?? 0 },
+              { label: t("মোট সূরা", "Total Surahs"), value: formatNumber(stats?.total_surahs ?? 0, lang) },
+              { label: t("D1-এ সূরা", "Loaded Surahs (D1)"), value: formatNumber(stats?.loaded_surahs ?? 0, lang) },
+              { label: t("D1-এ আয়াত", "Ayahs in D1"), value: formatNumber(stats?.total_ayahs ?? 0, lang) },
+              { label: t("প্রকাশিত প্রবন্ধ", "Published Articles"), value: formatNumber(stats?.published_articles ?? 0, lang) },
+              { label: t("সক্রিয় তহবিল", "Active Funds"), value: formatNumber(stats?.active_funds ?? 0, lang) },
+              { label: t("মোট সংগৃহীত", "Total Funds Raised"), value: formatBdt(stats?.total_funds_raised ?? 0, lang) },
+              { label: t("অপেক্ষমাণ অনুদান", "Pending Donations"), value: formatNumber(stats?.pending_donations ?? 0, lang) },
+              { label: t("স্বেচ্ছাসেবক আবেদন", "Volunteer Applications"), value: formatNumber(stats?.total_volunteers ?? 0, lang) },
+              { label: t("সক্রিয় সাবস্ক্রাইবার", "Active Subscribers"), value: formatNumber(stats?.active_subscribers ?? 0, lang) },
+              { label: t("নিবন্ধিত সদস্য", "Registered Members"), value: formatNumber(stats?.total_members ?? 0, lang) },
             ].map((card) => (
               <div
                 key={card.label}
@@ -781,11 +797,13 @@ export function AdminPage() {
 
           <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
             <h2 className="font-bengali text-lg font-bold">
-              যেকোনো সূরা D1-এ সিঙ্ক / ইম্পোর্ট করুন (Surah Importer)
+              {t("যেকোনো সূরা D1-এ সিঙ্ক / ইম্পোর্ট করুন (Surah Importer)", "Sync / Import Surah into D1")}
             </h2>
             <p className="text-xs text-[var(--text-secondary)]">
-              Fetch verified Uthmani Arabic, Word-by-Word Bengali &amp; English meanings,
-              transliteration, and Ayah translations into Cloudflare D1 for live editing.
+              {t(
+                "উসমানী আরবি, শব্দে শব্দে বাংলা ও ইংরেজি অর্থ, উচ্চারণ এবং আয়াত অনুবাদ Cloudflare D1-এ সংরক্ষণ করুন।",
+                "Fetch verified Uthmani Arabic, Word-by-Word Bengali & English meanings, transliteration, and Ayah translations into Cloudflare D1 for live editing."
+              )}
             </p>
             <form onSubmit={handleSyncSurah} className="flex flex-wrap items-center gap-3">
               <select
@@ -795,7 +813,7 @@ export function AdminPage() {
               >
                 {surahs.map((s) => (
                   <option key={s.surah_number} value={s.surah_number}>
-                    {s.surah_number}. {s.name_bengali} ({s.name_simple})
+                    {localizeDigits(s.surah_number, lang)}. {lang === "en" ? s.name_simple : s.name_bengali} ({lang === "en" ? s.name_bengali : s.name_simple})
                   </option>
                 ))}
               </select>
@@ -806,7 +824,7 @@ export function AdminPage() {
                   checked={syncOverwrite}
                   onChange={(e) => setSyncOverwrite(e.target.checked)}
                 />
-                <span>Overwrite existing D1 edits</span>
+                <span>{t("পূর্বের D1 এডিট ওভাররাইট করুন", "Overwrite existing D1 edits")}</span>
               </label>
 
               <button
@@ -815,7 +833,7 @@ export function AdminPage() {
                 className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs disabled:opacity-60 cursor-pointer"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-                <span>{syncing ? "Syncing..." : "Sync Surah to D1"}</span>
+                <span>{syncing ? t("সিঙ্ক হচ্ছে...", "Syncing...") : t("সূরা D1-এ সিঙ্ক করুন", "Sync Surah to D1")}</span>
               </button>
             </form>
 
@@ -951,7 +969,7 @@ export function AdminPage() {
                     }`}
                   >
                     <div className="text-xs font-bold">
-                      {a.verse_key} ({toBengaliDigits(a.ayah_number)})
+                      {a.verse_key} ({localizeDigits(a.ayah_number, lang)})
                     </div>
                     <div className="font-arabic text-sm truncate text-right">{a.arabic_text}</div>
                   </button>
@@ -1338,7 +1356,7 @@ export function AdminPage() {
               className="btn-logo w-full inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs cursor-pointer"
             >
               <Plus className="h-4 w-4" />
-              <span>নতুন প্রবন্ধ লিখুন (New Article)</span>
+              <span>{t("নতুন প্রবন্ধ লিখুন (New Article)", "Write New Article")}</span>
             </button>
 
             <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] divide-y divide-[var(--border-soft)] overflow-hidden">
@@ -1408,7 +1426,9 @@ export function AdminPage() {
             >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-3">
                 <h2 className="font-bengali text-lg font-bold">
-                  {editingArticleId === "new" ? "নতুন প্রবন্ধ তৈরি" : "প্রবন্ধ সম্পাদনা"}
+                  {editingArticleId === "new"
+                    ? t("নতুন প্রবন্ধ তৈরি", "Create New Article")
+                    : t("প্রবন্ধ সম্পাদনা", "Edit Article")}
                 </h2>
                 <div className="flex items-center gap-2">
                   <button
@@ -1417,7 +1437,11 @@ export function AdminPage() {
                     className="btn-logo-outline inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs cursor-pointer"
                   >
                     <Eye className="h-3.5 w-3.5" />
-                    <span>{previewMarkdown ? "এডিটরে ফিরুন" : "প্রিভিউ দেখুন"}</span>
+                    <span>
+                      {previewMarkdown
+                        ? t("এডিটরে ফিরুন", "Back to Editor")
+                        : t("প্রিভিউ দেখুন", "Preview")}
+                    </span>
                   </button>
                   {articleStatus && (
                     <span className="text-xs font-semibold text-emerald-700 dark:text-[#E0CEBA]">
@@ -1442,7 +1466,7 @@ export function AdminPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">
-                    বাংলা শিরোনাম (Bengali Title)
+                    {t("বাংলা শিরোনাম (Bengali Title)", "Bengali Title")}
                   </label>
                   <input
                     type="text"
@@ -1452,7 +1476,9 @@ export function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold mb-1">Category</label>
+                  <label className="block text-xs font-semibold mb-1">
+                    {t("বিভাগ (Category)", "Category")}
+                  </label>
                   <input
                     type="text"
                     required
@@ -1474,7 +1500,9 @@ export function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold mb-1">Author Name</label>
+                  <label className="block text-xs font-semibold mb-1">
+                    {t("লেখকের নাম (Author)", "Author Name")}
+                  </label>
                   <input
                     type="text"
                     value={articleForm.author_name}
@@ -1493,13 +1521,15 @@ export function AdminPage() {
                         setArticleForm({ ...articleForm, is_published: e.target.checked })
                       }
                     />
-                    <span>Publish immediately (প্রকাশ করুন)</span>
+                    <span>{t("তাৎক্ষণিক প্রকাশ করুন", "Publish immediately")}</span>
                   </label>
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold mb-1">Short Excerpt</label>
+                <label className="block text-xs font-semibold mb-1">
+                  {t("সংক্ষিপ্ত সারসংক্ষেপ (Excerpt)", "Short Excerpt")}
+                </label>
                 <textarea
                   rows={2}
                   value={articleForm.excerpt}
@@ -1510,7 +1540,10 @@ export function AdminPage() {
 
               <div>
                 <label className="font-bengali block text-xs font-semibold mb-1.5">
-                  পোস্ট / প্রবন্ধের মূল লেখা (Rich Text ও HTML কোড এডিটর) *
+                  {t(
+                    "পোস্ট / প্রবন্ধের মূল লেখা (Rich Text ও HTML কোড এডিটর) *",
+                    "Post / Article Body (Rich Text & HTML Code Editor) *"
+                  )}
                 </label>
                 {previewMarkdown ? (
                   <div className="min-h-[340px] rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-6">
@@ -1523,7 +1556,10 @@ export function AdminPage() {
                       setArticleForm((prev) => ({ ...prev, content: nextContent }))
                     }
                     editorKey={editingArticleId}
-                    placeholder="এখানে প্রবন্ধ লিখুন — হেডিং (H1-H3), তালিকা, উদ্ধৃতি, কার্ড বক্স ও অটো ফরম্যাট ক্লিন ব্যবহার করতে পারেন..."
+                    placeholder={t(
+                      "এখানে প্রবন্ধ লিখুন — হেডিং (H1-H3), তালিকা, উদ্ধৃতি, কার্ড বক্স ও অটো ফরম্যাট ক্লিন ব্যবহার করতে পারেন...",
+                      "Write your article here — use Headings (H1-H3), lists, quotes, Card Box, and Auto Format Clean..."
+                    )}
                   />
                 )}
               </div>
@@ -1549,7 +1585,7 @@ export function AdminPage() {
           <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-bengali text-lg font-bold">
-                নিউজলেটার সাবস্ক্রাইবার ({subscribers.length})
+                {t("নিউজলেটার সাবস্ক্রাইবার", "Newsletter Subscribers")} ({localizeDigits(subscribers.length, lang)})
               </h2>
               <button
                 type="button"
@@ -1557,7 +1593,7 @@ export function AdminPage() {
                 className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Export CSV</span>
+                <span>{t("CSV ডাউনলোড", "Export CSV")}</span>
               </button>
             </div>
             <div className="overflow-x-auto">
@@ -1584,7 +1620,7 @@ export function AdminPage() {
                   {subscribers.length === 0 && (
                     <tr>
                       <td colSpan={5} className="py-6 text-center text-[var(--text-secondary)]">
-                        No subscribers yet.
+                        {t("এখনো কোনো সাবস্ক্রাইবার নেই।", "No subscribers yet.")}
                       </td>
                     </tr>
                   )}
@@ -1595,7 +1631,7 @@ export function AdminPage() {
 
           <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
             <h2 className="font-bengali text-lg font-bold">
-              নিবন্ধিত সদস্যবৃন্দ ({members.length})
+              {t("নিবন্ধিত সদস্যবৃন্দ", "Registered Members")} ({localizeDigits(members.length, lang)})
             </h2>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -1692,11 +1728,13 @@ export function AdminPage() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-bengali text-lg font-bold">
-                  অনুদানের তালিকা ও যাচাই ({donations.length})
+                  {t("অনুদানের তালিকা ও যাচাই", "Donations Ledger & Verification")} ({localizeDigits(donations.length, lang)})
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Verify করলে অনুদানের পরিমাণ স্বয়ংক্রিয়ভাবে সংশ্লিষ্ট তহবিলের সংগৃহীত অঙ্কে যুক্ত
-                  হবে।
+                  {t(
+                    "Verify করলে অনুদানের পরিমাণ স্বয়ংক্রিয়ভাবে সংশ্লিষ্ট তহবিলের সংগৃহীত অঙ্কে যুক্ত হবে।",
+                    "Setting status to verified automatically adds the donation amount to the corresponding fund."
+                  )}
                 </p>
               </div>
               <button
@@ -1725,16 +1763,20 @@ export function AdminPage() {
                   {donations.map((d) => (
                     <tr key={d.id}>
                       <td className="py-2.5 pr-4 font-mono font-bold">{d.receipt_no}</td>
-                      <td className="py-2.5 pr-4">{d.fund_title}</td>
                       <td className="py-2.5 pr-4">
-                        <div className="font-medium">{d.donor_name}</div>
+                        {lang === "en" ? instantTranslateBnToEn(d.fund_title) : d.fund_title}
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <div className="font-medium">
+                          {lang === "en" ? instantTranslateBnToEn(d.donor_name) : d.donor_name}
+                        </div>
                         <div className="text-[11px] text-[var(--text-secondary)]">
                           {d.donor_contact}
                         </div>
                       </td>
-                      <td className="py-2.5 pr-4 font-bold">{formatBdt(d.amount)}</td>
+                      <td className="py-2.5 pr-4 font-bold">{formatBdt(d.amount, lang)}</td>
                       <td className="py-2.5 pr-4">
-                        <div>{PAYMENT_METHOD_LABELS[d.payment_method]}</div>
+                        <div>{getPaymentMethodLabel(d.payment_method, lang)}</div>
                         {d.transaction_ref && (
                           <div className="font-mono text-[11px] text-[var(--text-secondary)]">
                             {d.transaction_ref}
@@ -1751,7 +1793,7 @@ export function AdminPage() {
                         >
                           {(["pending", "verified", "rejected"] as PaymentStatus[]).map((st) => (
                             <option key={st} value={st}>
-                              {PAYMENT_STATUS_LABELS[st]}
+                              {getPaymentStatusLabel(st, lang)}
                             </option>
                           ))}
                         </select>
@@ -1761,7 +1803,7 @@ export function AdminPage() {
                   {donations.length === 0 && (
                     <tr>
                       <td colSpan={6} className="py-6 text-center text-[var(--text-secondary)]">
-                        এখনো কোনো অনুদান রেকর্ড আসেনি।
+                        {t("এখনো কোনো অনুদান রেকর্ড আসেনি।", "No donation records yet.")}
                       </td>
                     </tr>
                   )}
@@ -1774,7 +1816,7 @@ export function AdminPage() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
               <h3 className="font-bengali text-lg font-bold">
-                অনুদান তহবিলসমূহ ({funds.length})
+                {t("অনুদান তহবিলসমূহ", "Donation Funds")} ({localizeDigits(funds.length, lang)})
               </h3>
               <div className="space-y-2 max-h-60 overflow-y-auto">
                 {funds.map((f) => (
@@ -1783,21 +1825,26 @@ export function AdminPage() {
                     className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-xs"
                   >
                     <div className="min-w-0">
-                      <div className="font-bold truncate">{f.title_bn}</div>
+                      <div className="font-bold truncate">
+                        {lang === "en" ? f.title_en : f.title_bn}
+                      </div>
                       <div className="text-[11px] text-[var(--text-secondary)]">
-                        সূরা {toBengaliDigits(f.quran_ref)} • সংগৃহীত {formatBdt(f.raised_amount)}
+                        {t("সূরা", "Surah")} {localizeDigits(f.quran_ref, lang)} •{" "}
+                        {t("সংগৃহীত", "Raised")} {formatBdt(f.raised_amount, lang)}
                       </div>
                     </div>
                   </div>
                 ))}
               </div>
               <details className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-3">
-                <summary className="cursor-pointer text-xs font-bold">+ নতুন তহবিল যুক্ত করুন</summary>
+                <summary className="cursor-pointer text-xs font-bold">
+                  {t("+ নতুন তহবিল যুক্ত করুন", "+ Add New Fund")}
+                </summary>
                 <form onSubmit={handleCreateFund} className="mt-3 space-y-2.5 text-xs">
                   <input
                     type="text"
                     required
-                    placeholder="বাংলা শিরোনাম *"
+                    placeholder={t("বাংলা শিরোনাম *", "Bengali Title *")}
                     value={newFund.title_bn}
                     onChange={(e) => setNewFund({ ...newFund, title_bn: e.target.value })}
                     className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
@@ -1814,14 +1861,14 @@ export function AdminPage() {
                     <input
                       type="text"
                       required
-                      placeholder="কুরআন আয়াত (যেমন 2:261)"
+                      placeholder={t("কুরআন আয়াত (যেমন 2:261)", "Quran Ref (e.g. 2:261)")}
                       value={newFund.quran_ref}
                       onChange={(e) => setNewFund({ ...newFund, quran_ref: e.target.value })}
                       className="rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
                     />
                     <input
                       type="number"
-                      placeholder="লক্ষ্যমাত্রা (৳)"
+                      placeholder={t("লক্ষ্যমাত্রা (৳)", "Target Amount (BDT)")}
                       value={newFund.target_amount}
                       onChange={(e) => setNewFund({ ...newFund, target_amount: e.target.value })}
                       className="rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
@@ -1830,13 +1877,13 @@ export function AdminPage() {
                   <textarea
                     rows={2}
                     required
-                    placeholder="বিবরণ *"
+                    placeholder={t("বিবরণ *", "Description *")}
                     value={newFund.description_bn}
                     onChange={(e) => setNewFund({ ...newFund, description_bn: e.target.value })}
                     className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
                   />
                   <button type="submit" className="btn-logo rounded-lg px-4 py-2 text-xs cursor-pointer">
-                    সংরক্ষণ করুন
+                    {t("সংরক্ষণ করুন", "Save Fund")}
                   </button>
                 </form>
               </details>
@@ -1844,7 +1891,7 @@ export function AdminPage() {
 
             <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
               <h3 className="font-bengali text-lg font-bold">
-                সামাজিক কার্যক্রমসমূহ ({activities.length})
+                {t("সামাজিক কার্যক্রমসমূহ", "Social Activities")} ({localizeDigits(activities.length, lang)})
               </h3>
               <div className="space-y-2 max-h-60 overflow-y-auto">
                 {activities.map((a) => (
@@ -1853,9 +1900,12 @@ export function AdminPage() {
                     className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-xs"
                   >
                     <div className="min-w-0">
-                      <div className="font-bold truncate">{a.title_bn}</div>
+                      <div className="font-bold truncate">
+                        {lang === "en" ? a.title_en : a.title_bn}
+                      </div>
                       <div className="text-[11px] text-[var(--text-secondary)]">
-                        {PILLAR_LABELS[a.pillar]} • আয়াত {a.quran_ref}
+                        {getPillarLabel(a.pillar, lang)} • {t("আয়াত", "Ayah")}{" "}
+                        {localizeDigits(a.quran_ref, lang)}
                       </div>
                     </div>
                     <button
@@ -1863,18 +1913,20 @@ export function AdminPage() {
                       onClick={() => void handleDeleteActivity(a.id)}
                       className="text-rose-600 dark:text-[#E0CEBA] hover:underline shrink-0 cursor-pointer"
                     >
-                      Delete
+                      {t("মুছুন", "Delete")}
                     </button>
                   </div>
                 ))}
               </div>
               <details className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-3">
-                <summary className="cursor-pointer text-xs font-bold">+ নতুন কার্যক্রম যুক্ত করুন</summary>
+                <summary className="cursor-pointer text-xs font-bold">
+                  {t("+ নতুন কার্যক্রম যুক্ত করুন", "+ Add New Activity")}
+                </summary>
                 <form onSubmit={handleCreateActivity} className="mt-3 space-y-2.5 text-xs">
                   <input
                     type="text"
                     required
-                    placeholder="কার্যক্রমের বাংলা নাম *"
+                    placeholder={t("কার্যক্রমের বাংলা নাম *", "Activity Bengali Title *")}
                     value={newActivity.title_bn}
                     onChange={(e) => setNewActivity({ ...newActivity, title_bn: e.target.value })}
                     className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
@@ -1895,14 +1947,14 @@ export function AdminPage() {
                       }
                       className="rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2 py-1.5"
                     >
-                      <option value="education">কুরআন শিক্ষা</option>
-                      <option value="service">মানবকল্যাণ</option>
-                      <option value="dawah">দাওয়াহ ও সমাজ</option>
+                      <option value="education">{t("কুরআন শিক্ষা", "Quran Education")}</option>
+                      <option value="service">{t("মানবকল্যাণ", "Humanitarian Service")}</option>
+                      <option value="dawah">{t("দাওয়াহ ও সমাজ", "Da'wah & Society")}</option>
                     </select>
                     <input
                       type="text"
                       required
-                      placeholder="আয়াত রেফ (যেমন 2:177)"
+                      placeholder={t("আয়াত রেফ (যেমন 2:177)", "Quran Ref (e.g. 2:177)")}
                       value={newActivity.quran_ref}
                       onChange={(e) => setNewActivity({ ...newActivity, quran_ref: e.target.value })}
                       className="rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
@@ -1911,13 +1963,13 @@ export function AdminPage() {
                   <textarea
                     rows={2}
                     required
-                    placeholder="সংক্ষিপ্ত বিবরণ *"
+                    placeholder={t("সংক্ষিপ্ত বিবরণ *", "Summary *")}
                     value={newActivity.summary_bn}
                     onChange={(e) => setNewActivity({ ...newActivity, summary_bn: e.target.value })}
                     className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
                   />
                   <button type="submit" className="btn-logo rounded-lg px-4 py-2 text-xs cursor-pointer">
-                    সংরক্ষণ করুন
+                    {t("সংরক্ষণ করুন", "Save Activity")}
                   </button>
                 </form>
               </details>
@@ -1927,7 +1979,7 @@ export function AdminPage() {
           {/* Volunteers */}
           <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
             <h2 className="font-bengali text-lg font-bold">
-              স্বেচ্ছাসেবক আবেদনসমূহ ({volunteers.length})
+              {t("স্বেচ্ছাসেবক আবেদনসমূহ", "Volunteer Applications")} ({localizeDigits(volunteers.length, lang)})
             </h2>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -1968,7 +2020,7 @@ export function AdminPage() {
                   {volunteers.length === 0 && (
                     <tr>
                       <td colSpan={5} className="py-6 text-center text-[var(--text-secondary)]">
-                        এখনো কোনো স্বেচ্ছাসেবক আবেদন নেই।
+                        {t("এখনো কোনো স্বেচ্ছাসেবক আবেদন নেই।", "No volunteer applications yet.")}
                       </td>
                     </tr>
                   )}

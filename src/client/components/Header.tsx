@@ -6,6 +6,7 @@ import {
   FileText,
   HeartHandshake,
   Home,
+  Languages,
   LogOut,
   Menu,
   Moon,
@@ -22,7 +23,7 @@ import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
 
 export function Header() {
-  const { theme, toggleTheme, user, logout } = useApp();
+  const { theme, toggleTheme, lang, toggleLang, t, user, logout } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -103,17 +104,21 @@ export function Header() {
           >
             <img
               src="/logo.jpg"
-              alt="আমিলুস সালিহাত (Amilus Salihat) লোগো"
+              alt={t("আমিলুস সালিহাত (Amilus Salihat) লোগো", "Amilus Salihat Logo")}
               width={44}
               height={44}
               className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-white/30 transition-transform duration-200 group-hover:scale-105"
             />
             <div className="leading-tight whitespace-nowrap shrink-0">
-              <div className="font-bengali text-base xl:text-lg font-bold tracking-tight text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors whitespace-nowrap">
-                আমিলুস সালিহাত
+              <div
+                className={`${
+                  lang === "bn" ? "font-bengali text-base xl:text-lg" : "text-base xl:text-[17px]"
+                } font-bold tracking-tight text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors whitespace-nowrap`}
+              >
+                {t("আমিলুস সালিহাত", "Amilus Salihat")}
               </div>
               <div className="text-[10px] xl:text-[11px] font-semibold uppercase tracking-widest text-amber-700 dark:text-[#E0CEBA] whitespace-nowrap">
-                Amilus Salihat
+                {t("Amilus Salihat", "Faith & Righteous Action")}
               </div>
             </div>
           </Link>
@@ -122,31 +127,31 @@ export function Header() {
           <nav className="hidden lg:flex items-center gap-0.5 shrink-0" aria-label="Main navigation">
             <NavLink to="/" end className={navLinkClass}>
               <Home className="h-3.5 w-3.5" />
-              <span>হোম</span>
+              <span>{t("হোম", "Home")}</span>
             </NavLink>
             <NavLink to="/quran" className={navLinkClass}>
               <BookOpen className="h-3.5 w-3.5" />
-              <span>কুরআন</span>
+              <span>{t("কুরআন", "Quran")}</span>
             </NavLink>
             <NavLink to="/activities" className={navLinkClass}>
               <Compass className="h-3.5 w-3.5" />
-              <span>কার্যক্রম</span>
+              <span>{t("কার্যক্রম", "Activities")}</span>
             </NavLink>
             <NavLink to="/donate" className={navLinkClass}>
               <HeartHandshake className="h-3.5 w-3.5" />
-              <span>তহবিল</span>
+              <span>{t("তহবিল", "Funds")}</span>
             </NavLink>
             <NavLink to="/get-involved" className={navLinkClass}>
               <Users className="h-3.5 w-3.5" />
-              <span>যুক্ত হোন</span>
+              <span>{t("যুক্ত হোন", "Join Us")}</span>
             </NavLink>
             <NavLink to="/articles" className={navLinkClass}>
               <FileText className="h-3.5 w-3.5" />
-              <span>প্রবন্ধ</span>
+              <span>{t("প্রবন্ধ", "Articles")}</span>
             </NavLink>
             <NavLink to="/admin" className={navLinkClass}>
               <ShieldCheck className="h-3.5 w-3.5" />
-              <span>অ্যাডমিন</span>
+              <span>{t("অ্যাডমিন", "Admin")}</span>
             </NavLink>
           </nav>
 
@@ -155,12 +160,34 @@ export function Header() {
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="btn-logo-outline inline-flex h-9 w-9 xl:w-auto xl:px-3 items-center justify-center gap-2 rounded-xl text-sm whitespace-nowrap shrink-0 cursor-pointer"
-              aria-label="Search Quran and articles"
-              title="অনুসন্ধান (Ctrl+K)"
+              className="btn-logo-outline inline-flex h-9 w-9 xl:w-auto xl:px-2.5 items-center justify-center gap-1.5 rounded-xl text-sm whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label={t("কুরআন ও প্রবন্ধ খুঁজুন", "Search Quran and articles")}
+              title={t("অনুসন্ধান (Ctrl+K)", "Search (Ctrl+K)")}
             >
               <Search className="h-4 w-4 shrink-0" />
-              <span className="hidden xl:inline font-bengali">খুঁজুন...</span>
+              <span className={`hidden xl:inline ${lang === "bn" ? "font-bengali" : ""}`}>
+                {t("খুঁজুন...", "Search...")}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleLang}
+              className="btn-logo-outline inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label={
+                lang === "bn"
+                  ? "Switch website language to English"
+                  : "ওয়েবসাইটের ভাষা বাংলায় পরিবর্তন করুন"
+              }
+              title={
+                lang === "bn"
+                  ? "Switch to English (Instant Auto-Translate)"
+                  : "বাংলা ভাষায় দেখুন"
+              }
+              data-testid="lang-toggle"
+            >
+              <Languages className="h-4 w-4 shrink-0 text-emerald-700 dark:text-[#E0CEBA]" />
+              <span>{lang === "bn" ? "বাংলা" : "EN"}</span>
             </button>
 
             <button
@@ -182,7 +209,7 @@ export function Header() {
               className="btn-cta hidden sm:inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold whitespace-nowrap shrink-0"
             >
               <HeartHandshake className="h-3.5 w-3.5 shrink-0" />
-              <span>দান করুন</span>
+              <span>{t("দান করুন", "Donate")}</span>
             </Link>
 
             {user && (
@@ -226,7 +253,9 @@ export function Header() {
                         className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10 transition-colors"
                       >
                         <Users className="h-3.5 w-3.5 shrink-0" />
-                        <span className="font-bengali">যুক্ত হোন ও প্রোফাইল</span>
+                        <span className="font-bengali">
+                          {t("যুক্ত হোন ও প্রোফাইল", "Join & Profile")}
+                        </span>
                       </Link>
 
                       {user.role === "admin" && (
@@ -237,7 +266,7 @@ export function Header() {
                           className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-emerald-800 hover:bg-emerald-700/10 dark:text-[#E0CEBA] dark:hover:bg-white/10 transition-colors"
                         >
                           <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                          <span className="font-bengali">অ্যাডমিন প্যানেল</span>
+                          <span className="font-bengali">{t("অ্যাডমিন প্যানেল", "Admin Panel")}</span>
                         </Link>
                       )}
 
@@ -251,7 +280,7 @@ export function Header() {
                         className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
                       >
                         <LogOut className="h-3.5 w-3.5 shrink-0" />
-                        <span>Sign Out</span>
+                        <span>{t("সাইন আউট", "Sign Out")}</span>
                       </button>
                     </div>
                   </div>
@@ -275,31 +304,31 @@ export function Header() {
           <div className="lg:hidden border-t border-[var(--border-soft)] bg-[var(--bg-surface)] px-4 py-3 space-y-1">
             <NavLink to="/" end onClick={() => setMobileOpen(false)} className={navLinkClass}>
               <Home className="h-4 w-4" />
-              <span>হোম (Home)</span>
+              <span>{t("হোম", "Home")}</span>
             </NavLink>
             <NavLink to="/quran" onClick={() => setMobileOpen(false)} className={navLinkClass}>
               <BookOpen className="h-4 w-4" />
-              <span>কুরআন অধ্যয়ন (১১৪ সূরা)</span>
+              <span>{t("কুরআন অধ্যয়ন (১১৪ সূরা)", "Study Al-Quran (114 Surahs)")}</span>
             </NavLink>
             <NavLink to="/activities" onClick={() => setMobileOpen(false)} className={navLinkClass}>
               <Compass className="h-4 w-4" />
-              <span>সামাজিক কার্যক্রম (Activities)</span>
+              <span>{t("সামাজিক কার্যক্রম", "Social Activities")}</span>
             </NavLink>
             <NavLink to="/donate" onClick={() => setMobileOpen(false)} className={navLinkClass}>
               <HeartHandshake className="h-4 w-4" />
-              <span>অনুদান ও তহবিল (Donate)</span>
+              <span>{t("অনুদান ও তহবিল", "Donate & Funds")}</span>
             </NavLink>
             <NavLink to="/get-involved" onClick={() => setMobileOpen(false)} className={navLinkClass}>
               <Users className="h-4 w-4" />
-              <span>যুক্ত হোন ও সদস্যপদ (Get Involved)</span>
+              <span>{t("যুক্ত হোন ও সদস্যপদ", "Membership & Get Involved")}</span>
             </NavLink>
             <NavLink to="/articles" onClick={() => setMobileOpen(false)} className={navLinkClass}>
               <FileText className="h-4 w-4" />
-              <span>প্রবন্ধ ও দাওয়াহ (Articles)</span>
+              <span>{t("প্রবন্ধ ও দাওয়াহ", "Articles & Da'wah")}</span>
             </NavLink>
             <NavLink to="/admin" onClick={() => setMobileOpen(false)} className={navLinkClass}>
               <ShieldCheck className="h-4 w-4" />
-              <span>অ্যাডমিন প্যানেল (Admin)</span>
+              <span>{t("অ্যাডমিন প্যানেল", "Admin Panel")}</span>
             </NavLink>
             <div className="pt-2">
               <Link
@@ -308,12 +337,12 @@ export function Header() {
                 className="btn-cta w-full inline-flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold"
               >
                 <HeartHandshake className="h-4 w-4" />
-                <span>এখনই দান করুন</span>
+                <span>{t("এখনই দান করুন", "Donate Now")}</span>
               </Link>
             </div>
             {user && (
               <div className="flex items-center justify-between pt-2 border-t border-[var(--border-soft)] text-xs text-[var(--text-secondary)]">
-                <span>Signed in: {user.email}</span>
+                <span>{t("লগইনকৃত:", "Signed in:")} {user.email}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -322,7 +351,7 @@ export function Header() {
                   }}
                   className="text-rose-600 dark:text-[#E0CEBA] dark:underline font-medium"
                 >
-                  Sign Out
+                  {t("সাইন আউট", "Sign Out")}
                 </button>
               </div>
             )}
@@ -347,7 +376,10 @@ export function Header() {
                 autoFocus
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="সূরা, আয়াত (যেমন 2:255 বা 1:1), বাংলা/ইংরেজি অর্থ বা প্রবন্ধ খুঁজুন..."
+                placeholder={t(
+                  "সূরা, আয়াত (যেমন 2:255 বা 1:1), বাংলা/ইংরেজি অর্থ বা প্রবন্ধ খুঁজুন...",
+                  "Search Surahs, verses (e.g. 2:255 or 1:1), translations, or articles..."
+                )}
                 className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
               />
               <button
@@ -364,7 +396,7 @@ export function Header() {
               {!searchQuery.trim() && (
                 <div className="text-xs text-[var(--text-secondary)] space-y-2">
                   <p className="font-medium text-[var(--text-primary)]">
-                    দ্রুত অনুসন্ধান টিপস / Quick Search Tips:
+                    {t("দ্রুত অনুসন্ধান টিপস:", "Quick Search Tips:")}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {["1:1", "2:255", "Al-Mulk", "আলো", "mercy", "সালিহাত"].map((chip) => (
@@ -382,7 +414,9 @@ export function Header() {
               )}
 
               {searching && (
-                <p className="text-sm text-[var(--text-secondary)]">অনুসন্ধান চলছে...</p>
+                <p className="text-sm text-[var(--text-secondary)]">
+                  {t("অনুসন্ধান চলছে...", "Searching...")}
+                </p>
               )}
 
               {searchResult && !searching && (
@@ -390,7 +424,7 @@ export function Header() {
                   {searchResult.surahs.length > 0 && (
                     <div>
                       <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                        সূরা সমূহ (Surahs)
+                        {t("সূরা সমূহ (Surahs)", "Surahs")}
                       </h4>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {searchResult.surahs.map((s) => (
@@ -405,10 +439,14 @@ export function Header() {
                           >
                             <div>
                               <div className="text-sm font-semibold text-[var(--text-primary)]">
-                                {toBengaliDigits(s.surah_number)}. {s.name_bengali}
+                                {lang === "en"
+                                  ? `${s.surah_number}. ${s.name_simple}`
+                                  : `${toBengaliDigits(s.surah_number)}. ${s.name_bengali}`}
                               </div>
                               <div className="text-xs text-[var(--text-secondary)]">
-                                {s.name_simple} • {s.name_english}
+                                {lang === "en"
+                                  ? `${s.name_english} • ${s.name_bengali}`
+                                  : `${s.name_simple} • ${s.name_english}`}
                               </div>
                             </div>
                             <span className="font-arabic text-lg text-emerald-700 dark:text-[#E0CEBA]">
@@ -423,7 +461,7 @@ export function Header() {
                   {searchResult.ayahs.length > 0 && (
                     <div>
                       <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                        আয়াত সমূহ (Ayahs)
+                        {t("আয়াত সমূহ (Ayahs)", "Ayahs")}
                       </h4>
                       <div className="space-y-2">
                         {searchResult.ayahs.map((a) => (
@@ -438,14 +476,16 @@ export function Header() {
                           >
                             <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-[#E0CEBA] font-semibold mb-1">
                               <span>
-                                {a.surah_name_bengali} ({a.surah_name_simple}) — {a.verse_key}
+                                {lang === "en"
+                                  ? `${a.surah_name_simple} (${a.surah_name_bengali}) — ${a.verse_key}`
+                                  : `${a.surah_name_bengali} (${a.surah_name_simple}) — ${a.verse_key}`}
                               </span>
                             </div>
                             <div className="font-arabic text-lg leading-loose text-right text-[var(--text-primary)]">
                               {a.arabic_text}
                             </div>
                             <p className="font-bengali text-xs text-[var(--text-secondary)] mt-1 line-clamp-2">
-                              {a.translation_bn}
+                              {lang === "en" ? a.translation_en || a.translation_bn : a.translation_bn}
                             </p>
                           </button>
                         ))}
@@ -456,7 +496,7 @@ export function Header() {
                   {searchResult.articles.length > 0 && (
                     <div>
                       <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                        প্রবন্ধ (Articles)
+                        {t("প্রবন্ধ (Articles)", "Articles")}
                       </h4>
                       <div className="space-y-2">
                         {searchResult.articles.map((art) => (
@@ -470,10 +510,10 @@ export function Header() {
                             className="w-full rounded-xl border border-[var(--border-soft)] p-3 text-left hover:border-emerald-600/50 dark:hover:border-white/45 transition-colors cursor-pointer"
                           >
                             <div className="text-sm font-semibold text-[var(--text-primary)]">
-                              {art.title_bn || art.title}
+                              {lang === "en" ? art.title : art.title_bn || art.title}
                             </div>
                             <div className="text-xs text-[var(--text-secondary)]">
-                              {art.category} — {art.title}
+                              {art.category} — {lang === "en" ? art.title_bn || art.excerpt : art.title}
                             </div>
                           </button>
                         ))}
@@ -485,7 +525,10 @@ export function Header() {
                     searchResult.ayahs.length === 0 &&
                     searchResult.articles.length === 0 && (
                       <p className="text-sm text-[var(--text-secondary)] text-center py-6">
-                        কোনো ফলাফল পাওয়া যায়নি। অন্য শব্দ বা আয়াত নম্বর (যেমন 1:1) দিয়ে চেষ্টা করুন।
+                        {t(
+                          "কোনো ফলাফল পাওয়া যায়নি। অন্য শব্দ বা আয়াত নম্বর (যেমন 1:1) দিয়ে চেষ্টা করুন।",
+                          "No results found. Try another keyword or verse key (e.g. 1:1)."
+                        )}
                       </p>
                     )}
                 </>

@@ -25,21 +25,66 @@ import type {
 } from "../../shared/types";
 import { ActivityCard } from "../components/ActivityCard";
 import { FundCard } from "../components/FundCard";
+import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
-import { formatBdt, toBengaliDigits, toQuranVersePath } from "../lib/format";
+import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
+import { formatBdt, formatNumber, toQuranVersePath } from "../lib/format";
 
 const DAILY_PRESETS = [10, 20, 30, 50, 100];
 
 const FEATURED_SURAHS = [
-  { number: 1, nameBn: "আল-ফাতিহা", nameAr: "الفاتحة", topic: "সালাত ও হিদায়াতের প্রার্থনা" },
-  { number: 2, nameBn: "আল-বাকারাহ", nameAr: "البقرة", topic: "সৎকর্ম ও ইনফাকের মূলনীতি (২:১৭৭, ২৬১)" },
-  { number: 16, nameBn: "আন-নাহল", nameAr: "النحل", topic: "ন্যায়বিচার, ইহসান ও প্রজ্ঞাপূর্ণ দাওয়াহ" },
-  { number: 67, nameBn: "আল-মুলক", nameAr: "الملك", topic: "সৃষ্টিতত্ত্ব ও আমলের পরীক্ষা" },
-  { number: 76, nameBn: "আল-ইনসান", nameAr: "الإنسان", topic: "নিঃস্বার্থ অন্নদান ও মানবসেবা" },
-  { number: 103, nameBn: "আল-আসর", nameAr: "العصر", topic: "ঈমান, আমলে সালেহ ও সত্যের দাওয়াত" },
+  {
+    number: 1,
+    nameBn: "আল-ফাতিহা",
+    nameEn: "Al-Fatihah",
+    nameAr: "الفاتحة",
+    topicBn: "সালাত ও হিদায়াতের প্রার্থনা",
+    topicEn: "Prayer and Seeking Guidance",
+  },
+  {
+    number: 2,
+    nameBn: "আল-বাকারাহ",
+    nameEn: "Al-Baqarah",
+    nameAr: "البقرة",
+    topicBn: "সৎকর্ম ও ইনফাকের মূলনীতি (২:১৭৭, ২৬১)",
+    topicEn: "Principles of Righteousness & Infaq (2:177, 261)",
+  },
+  {
+    number: 16,
+    nameBn: "আন-নাহল",
+    nameEn: "An-Nahl",
+    nameAr: "النحل",
+    topicBn: "ন্যায়বিচার, ইহসান ও প্রজ্ঞাপূর্ণ দাওয়াহ",
+    topicEn: "Justice, Excellence & Wise Da'wah",
+  },
+  {
+    number: 67,
+    nameBn: "আল-মুলক",
+    nameEn: "Al-Mulk",
+    nameAr: "الملك",
+    topicBn: "সৃষ্টিতত্ত্ব ও আমলের পরীক্ষা",
+    topicEn: "Sovereignty of Creation & Moral Test",
+  },
+  {
+    number: 76,
+    nameBn: "আল-ইনসান",
+    nameEn: "Al-Insan",
+    nameAr: "الإنسان",
+    topicBn: "নিঃস্বার্থ অন্নদান ও মানবসেবা",
+    topicEn: "Selfless Feeding & Humanitarian Service",
+  },
+  {
+    number: 103,
+    nameBn: "আল-আসর",
+    nameEn: "Al-Asr",
+    nameAr: "العصر",
+    topicBn: "ঈমান, আমলে সালেহ ও সত্যের দাওয়াত",
+    topicEn: "Faith, Righteous Deeds & Counsel in Truth",
+  },
 ];
 
 export function HomePage() {
+  const { lang, t } = useApp();
   const [funds, setFunds] = useState<DonationFund[]>([]);
   const [totalRaised, setTotalRaised] = useState(0);
   const [activities, setActivities] = useState<SocialActivity[]>([]);
@@ -93,7 +138,9 @@ export function HomePage() {
 
     const parsedAmount = Number.parseInt(quickAmount, 10);
     if (!Number.isInteger(parsedAmount) || parsedAmount < 10) {
-      setQuickError("সর্বনিম্ন অনুদান ৳১০ বা তার বেশি দিন।");
+      setQuickError(
+        t("সর্বনিম্ন অনুদান ৳১০ বা তার বেশি দিন।", "Minimum donation amount is BDT 10.")
+      );
       return;
     }
 
@@ -112,7 +159,13 @@ export function HomePage() {
       setQuickReceipt(res.donation);
       setQuickContact("");
     } catch (err) {
-      setQuickError(err instanceof Error ? err.message : "অনুদান নথিভুক্ত করা যায়নি।");
+      setQuickError(
+        err instanceof Error
+          ? lang === "en"
+            ? instantTranslateBnToEn(err.message)
+            : err.message
+          : t("অনুদান নথিভুক্ত করা যায়নি।", "Could not record donation.")
+      );
     } finally {
       setQuickSubmitting(false);
     }
@@ -130,7 +183,12 @@ export function HomePage() {
               className="inline-flex items-center gap-2 rounded-full border border-emerald-700/25 bg-emerald-700/10 px-4 py-1 text-xs font-medium text-emerald-800 hover:underline dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA] backdrop-blur-sm"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              <span>সূরা আন-নাহল ১৬:৯০ • ন্যায়বিচার, অনুগ্রহ ও কুরআনিক সমাজ বিনির্মাণ</span>
+              <span>
+                {t(
+                  "সূরা আন-নাহল ১৬:৯০ • ন্যায়বিচার, অনুগ্রহ ও কুরআনিক সমাজ বিনির্মাণ",
+                  "Surah An-Nahl 16:90 • Justice, Excellence & Quranic Society Building"
+                )}
+              </span>
             </Link>
 
             <p
@@ -142,13 +200,17 @@ export function HomePage() {
             </p>
 
             <h1 className="font-bengali text-3xl sm:text-5xl font-bold tracking-tight leading-tight">
-              আমিলুস সালিহাত — কুরআনের আলোকে সমাজ গঠন ও মানবসেবা
+              {t(
+                "আমিলুস সালিহাত — কুরআনের আলোকে সমাজ গঠন ও মানবসেবা",
+                "Amilus Salihat — Building a Society Guided by the Quran & Compassion"
+              )}
             </h1>
 
             <p className="mx-auto max-w-3xl font-bengali text-base sm:text-lg text-[var(--text-secondary)] leading-relaxed">
-              কুরআনুল কারীমের শব্দে শব্দে শিক্ষা ও তাদাব্বুরের মাধ্যমে কুরআন-ভিত্তিক নৈতিক সমাজ
-              গঠনের তাগিদ এবং এতিম, অভাবগ্রস্ত, শিক্ষা ও দুর্যোগ মোকাবিলায় কুরআনের নির্দেশিত
-              খাতে সামাজিক কার্যক্রম পরিচালনার অলাভজনক ডিজিটাল প্ল্যাটফর্ম।
+              {t(
+                "কুরআনুল কারীমের শব্দে শব্দে শিক্ষা ও তাদাব্বুরের মাধ্যমে কুরআন-ভিত্তিক নৈতিক সমাজ গঠনের তাগিদ এবং এতিম, অভাবগ্রস্ত, শিক্ষা ও দুর্যোগ মোকাবিলায় কুরআনের নির্দেশিত খাতে সামাজিক কার্যক্রম পরিচালনার অলাভজনক ডিজিটাল প্ল্যাটফর্ম।",
+                "A non-profit digital platform advancing word-by-word Quran study, Tadabbur, and humanitarian welfare for orphans, education, and disaster relief in strict alignment with Quranic guidance."
+              )}
             </p>
 
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -157,20 +219,20 @@ export function HomePage() {
                 className="btn-cta inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-bold"
               >
                 <HeartHandshake className="h-4 w-4" />
-                <span>এখনই দান করুন</span>
+                <span>{t("এখনই দান করুন", "Donate Now")}</span>
               </Link>
               <Link
                 to="/quran"
                 className="btn-logo inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-semibold"
               >
                 <BookOpen className="h-4 w-4" />
-                <span>কুরআন অধ্যয়ন (১১৪ সূরা)</span>
+                <span>{t("কুরআন অধ্যয়ন (১১৪ সূরা)", "Study Al-Quran (114 Surahs)")}</span>
               </Link>
               <Link
                 to="/activities"
                 className="btn-logo-outline inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm"
               >
-                <span>সামাজিক কার্যক্রমসমূহ</span>
+                <span>{t("সামাজিক কার্যক্রমসমূহ", "Social Activities")}</span>
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
@@ -179,7 +241,7 @@ export function HomePage() {
       </section>
 
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-16 -mt-8">
-        {/* 2. Quick Donation Bar (Following assunnahfoundation.org horizontal widget) */}
+        {/* 2. Quick Donation Bar */}
         <section
           id="quick-donate"
           className="rounded-3xl border border-amber-500/35 bg-[var(--bg-surface)] backdrop-blur-md p-5 sm:p-7 shadow-xl dark:border-[#E0CEBA]/30"
@@ -188,18 +250,21 @@ export function HomePage() {
             <div className="flex items-center gap-2">
               <HandHeart className="h-5 w-5 text-emerald-700 dark:text-[#E0CEBA]" />
               <h2 className="font-bengali text-lg sm:text-xl font-bold text-[var(--text-primary)]">
-                আপনার অনুদান প্রদান করুন (দ্রুত অনুদান ফর্ম)
+                {t(
+                  "আপনার অনুদান প্রদান করুন (দ্রুত অনুদান ফর্ম)",
+                  "Make Your Contribution (Quick Donation)"
+                )}
               </h2>
             </div>
             <div className="text-xs font-semibold text-emerald-800 dark:text-[#E0CEBA]">
-              মোট সংগৃহীত তহবিল: {formatBdt(totalRaised)}
+              {t("মোট সংগৃহীত তহবিল:", "Total Funds Raised:")} {formatBdt(totalRaised, lang)}
             </div>
           </div>
 
           <form onSubmit={handleQuickDonate} className="grid grid-cols-1 gap-3 md:grid-cols-12 items-end">
             <div className="md:col-span-4">
               <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                তহবিল নির্বাচন করুন *
+                {t("তহবিল নির্বাচন করুন *", "Select Fund *")}
               </label>
               <select
                 value={quickFundSlug}
@@ -208,7 +273,7 @@ export function HomePage() {
               >
                 {funds.map((f) => (
                   <option key={f.id} value={f.slug}>
-                    {f.title_bn} ({toBengaliDigits(f.quran_ref)})
+                    {lang === "en" ? f.title_en : f.title_bn} ({localizeDigits(f.quran_ref, lang)})
                   </option>
                 ))}
               </select>
@@ -216,7 +281,7 @@ export function HomePage() {
 
             <div className="md:col-span-3">
               <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                মোবাইল বা ইমেইল *
+                {t("মোবাইল বা ইমেইল *", "Mobile or Email *")}
               </label>
               <input
                 type="text"
@@ -230,7 +295,7 @@ export function HomePage() {
 
             <div className="md:col-span-2">
               <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                পরিমাণ (৳) *
+                {t("পরিমাণ (৳) *", "Amount (BDT) *")}
               </label>
               <input
                 type="number"
@@ -244,7 +309,7 @@ export function HomePage() {
 
             <div className="md:col-span-1">
               <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                মাধ্যম
+                {t("মাধ্যম", "Method")}
               </label>
               <select
                 value={quickMethod}
@@ -256,7 +321,7 @@ export function HomePage() {
                 <option value="nagad">Nagad</option>
                 <option value="rocket">Rocket</option>
                 <option value="bank">Bank</option>
-                <option value="pledge">অঙ্গীকার</option>
+                <option value="pledge">{t("অঙ্গীকার", "Pledge")}</option>
               </select>
             </div>
 
@@ -266,14 +331,14 @@ export function HomePage() {
                 disabled={quickSubmitting || funds.length === 0}
                 className="btn-cta w-full rounded-xl py-2.5 text-sm font-bold cursor-pointer disabled:opacity-60"
               >
-                {quickSubmitting ? "সংরক্ষণ..." : "দান করুন"}
+                {quickSubmitting ? t("সংরক্ষণ...", "Saving...") : t("দান করুন", "Donate")}
               </button>
             </div>
           </form>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span>দ্রুত পরিমাণ:</span>
+              <span>{t("দ্রুত পরিমাণ:", "Quick amounts:")}</span>
               {[500, 1000, 3000, 5000].map((val) => (
                 <button
                   key={val}
@@ -281,7 +346,7 @@ export function HomePage() {
                   onClick={() => setQuickAmount(String(val))}
                   className="btn-logo-outline rounded-full px-2.5 py-0.5 text-[11px] cursor-pointer"
                 >
-                  {formatBdt(val)}
+                  {formatBdt(val, lang)}
                 </button>
               ))}
             </div>
@@ -289,7 +354,10 @@ export function HomePage() {
               to="/donate"
               className="font-semibold text-emerald-700 hover:underline dark:text-[#E0CEBA]"
             >
-              রশিদ খুঁজুন বা বিস্তারিত ফর্ম দেখুন →
+              {t(
+                "রশিদ খুঁজুন বা বিস্তারিত ফর্ম দেখুন →",
+                "Lookup receipt or open full donation form →"
+              )}
             </Link>
           </div>
 
@@ -304,28 +372,33 @@ export function HomePage() {
               <div className="flex items-center gap-2 text-emerald-900 dark:text-[#E0CEBA]">
                 <CheckCircle2 className="h-5 w-5 shrink-0" />
                 <span>
-                  জাযাকাল্লাহু খাইরান! রশিদ <strong>{quickReceipt.receipt_no}</strong> (
-                  {formatBdt(quickReceipt.amount)} — {quickReceipt.fund_title}) D1-এ নথিভুক্ত হয়েছে।
+                  {t("জাযাকাল্লাহু খাইরান! রশিদ", "JazakAllahu Khayran! Receipt")}{" "}
+                  <strong>{quickReceipt.receipt_no}</strong> ({formatBdt(quickReceipt.amount, lang)}{" "}
+                  — {lang === "en" ? instantTranslateBnToEn(quickReceipt.fund_title) : quickReceipt.fund_title}){" "}
+                  {t("D1-এ নথিভুক্ত হয়েছে।", "has been recorded.")}
                 </span>
               </div>
               <Link
                 to="/donate"
                 className="btn-logo rounded-lg px-3 py-1.5 text-xs shrink-0 self-start"
               >
-                রশিদ ও ইতিহাস দেখুন
+                {t("রশিদ ও ইতিহাস দেখুন", "View Receipt & History")}
               </Link>
             </div>
           )}
         </section>
 
-        {/* 3. Three Core Pillars: "কুরআনের আলোকে, উম্মাহর কল্যাণে" */}
+        {/* 3. Three Core Pillars */}
         <section className="space-y-6">
           <div className="text-center max-w-2xl mx-auto space-y-2">
             <h2 className="font-bengali text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
-              কুরআনের আলোকে, উম্মাহর কল্যাণে
+              {t("কুরআনের আলোকে, উম্মাহর কল্যাণে", "Guided by the Quran, Serving Humanity")}
             </h2>
             <p className="font-bengali text-sm text-[var(--text-secondary)]">
-              ঈমান ও আমলে সালেহের সমন্বয়ে কুরআন-ভিত্তিক আদর্শ সমাজ গঠনে আমাদের তিনটি মৌলিক কর্মক্ষেত্র
+              {t(
+                "ঈমান ও আমলে সালেহের সমন্বয়ে কুরআন-ভিত্তিক আদর্শ সমাজ গঠনে আমাদের তিনটি মৌলিক কর্মক্ষেত্র",
+                "Three core pillars combining Faith and Righteous Action to build an ethical Quran-centered community"
+              )}
             </p>
           </div>
 
@@ -333,33 +406,48 @@ export function HomePage() {
             {[
               {
                 icon: GraduationCap,
-                title: "কুরআন শিক্ষা ও গবেষণা",
+                titleBn: "কুরআন শিক্ষা ও গবেষণা",
+                titleEn: "Quran Literacy & Research",
                 ref: "96:1",
-                desc: "শব্দে শব্দে কুরআন ও তাদাব্বুরের উন্মুক্ত রিডার, শিশু-কিশোর মক্তব ও বিনামূল্যে কুরআন বিতরণ।",
+                descBn:
+                  "শব্দে শব্দে কুরআন ও তাদাব্বুরের উন্মুক্ত রিডার, শিশু-কিশোর মক্তব ও বিনামূল্যে কুরআন বিতরণ।",
+                descEn:
+                  "Open word-by-word Quran study reader with Tadabbur, youth maktabs, and free printed Mushaf distribution.",
                 to: "/quran",
-                cta: "কুরআন পড়ুন",
+                ctaBn: "কুরআন পড়ুন",
+                ctaEn: "Read Quran",
               },
               {
                 icon: HeartHandshake,
-                title: "মানবকল্যাণ ও সমাজসেবা",
+                titleBn: "মানবকল্যাণ ও সমাজসেবা",
+                titleEn: "Humanitarian & Social Welfare",
                 ref: "2:177",
-                desc: "এতিম, বিধবা, অভাবগ্রস্ত ও দুর্যোগপীড়িত মানুষের মাঝে খাদ্য, চিকিৎসা, বিশুদ্ধ পানি ও স্বাবলম্বীকরণ সেবা।",
+                descBn:
+                  "এতিম, বিধবা, অভাবগ্রস্ত ও দুর্যোগপীড়িত মানুষের মাঝে খাদ্য, চিকিৎসা, বিশুদ্ধ পানি ও স্বাবলম্বীকরণ সেবা।",
+                descEn:
+                  "Providing food, medical care, clean water, and livelihood empowerment for orphans, widows, and disaster-hit families.",
                 to: "/activities",
-                cta: "কার্যক্রম দেখুন",
+                ctaBn: "কার্যক্রম দেখুন",
+                ctaEn: "Explore Activities",
               },
               {
                 icon: Megaphone,
-                title: "নৈতিক দাওয়াহ ও সমাজ গঠন",
+                titleBn: "নৈতিক দাওয়াহ ও সমাজ গঠন",
+                titleEn: "Ethical Da'wah & Society",
                 ref: "16:125",
-                desc: "ন্যায়বিচার, আমানতদারিতা ও ভ্রাতৃত্বপূর্ণ আদর্শ সমাজ গঠনে কুরআনিক প্রবন্ধ, হালাকা ও পরামর্শ।",
+                descBn:
+                  "ন্যায়বিচার, আমানতদারিতা ও ভ্রাতৃত্বপূর্ণ আদর্শ সমাজ গঠনে কুরআনিক প্রবন্ধ, হালাকা ও পরামর্শ।",
+                descEn:
+                  "Spreading justice, trustworthiness, and brotherhood through Quranic articles, study circles, and mutual counsel.",
                 to: "/articles",
-                cta: "প্রবন্ধ পড়ুন",
+                ctaBn: "প্রবন্ধ পড়ুন",
+                ctaEn: "Read Articles",
               },
             ].map((item) => {
               const Icon = item.icon;
               return (
                 <div
-                  key={item.title}
+                  key={item.ref}
                   className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-6 sm:p-7 space-y-4 shadow-sm hover:-translate-y-0.5 transition-all"
                 >
                   <div className="flex items-center justify-between">
@@ -370,20 +458,20 @@ export function HomePage() {
                       to={toQuranVersePath(item.ref)}
                       className="rounded-full bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-800 hover:underline dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]"
                     >
-                      সূরা {toBengaliDigits(item.ref)}
+                      {t("সূরা", "Surah")} {localizeDigits(item.ref, lang)}
                     </Link>
                   </div>
                   <h3 className="font-bengali text-xl font-bold text-[var(--text-primary)]">
-                    {item.title}
+                    {t(item.titleBn, item.titleEn)}
                   </h3>
                   <p className="font-bengali text-sm text-[var(--text-secondary)] leading-relaxed">
-                    {item.desc}
+                    {t(item.descBn, item.descEn)}
                   </p>
                   <Link
                     to={item.to}
                     className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 hover:underline dark:text-[#E0CEBA]"
                   >
-                    <span>{item.cta}</span>
+                    <span>{t(item.ctaBn, item.ctaEn)}</span>
                     <ArrowRight className="h-4 w-4" />
                   </Link>
                 </div>
@@ -398,17 +486,20 @@ export function HomePage() {
             <div>
               <h2 className="font-bengali text-2xl sm:text-3xl font-bold text-[var(--text-primary)] flex items-center gap-2">
                 <Compass className="h-6 w-6 text-emerald-700 dark:text-[#E0CEBA]" />
-                <span>চলমান সামাজিক কার্যক্রমসমূহ</span>
+                <span>{t("চলমান সামাজিক কার্যক্রমসমূহ", "Ongoing Social Activities")}</span>
               </h2>
               <p className="text-sm text-[var(--text-secondary)]">
-                কুরআনের প্রতিটি নির্দেশনা বাস্তবে রূপ দিতে পরিচালিত মাঠপর্যায়ের উদ্যোগসমূহ
+                {t(
+                  "কুরআনের প্রতিটি নির্দেশনা বাস্তবে রূপ দিতে পরিচালিত মাঠপর্যায়ের উদ্যোগসমূহ",
+                  "Grassroots humanitarian initiatives putting every Quranic principle into compassionate action"
+                )}
               </p>
             </div>
             <Link
               to="/activities"
               className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs self-start"
             >
-              <span>সকল কার্যক্রম</span>
+              <span>{t("সকল কার্যক্রম", "All Activities")}</span>
               <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
@@ -431,23 +522,33 @@ export function HomePage() {
           )}
         </section>
 
-        {/* 5. Donation Funds Showcase ("চলুন একসাথে পরিবর্তন আনি") */}
+        {/* 5. Donation Funds Showcase */}
         <section className="space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div>
               <h2 className="font-bengali text-2xl sm:text-3xl font-bold text-[var(--text-primary)] flex items-center gap-2">
                 <HeartHandshake className="h-6 w-6 text-emerald-700 dark:text-[#E0CEBA]" />
-                <span>অনুদান তহবিলসমূহ — চলুন একসাথে পরিবর্তন আনি</span>
+                <span>
+                  {t(
+                    "অনুদান তহবিলসমূহ — চলুন একসাথে পরিবর্তন আনি",
+                    "Donation Funds — Let's Create Impact Together"
+                  )}
+                </span>
               </h2>
               <p className="text-sm text-[var(--text-secondary)]">
-                আপনার যাকাত, সাদকাহ জারিয়াহ ও সাধারণ অনুদান পৌঁছে দিন সঠিক কুরআনিক খাতে
+                {t(
+                  "আপনার যাকাত, সাদকাহ জারিয়াহ ও সাধারণ অনুদান পৌঁছে দিন সঠিক কুরআনিক খাতে",
+                  "Direct your Zakat, Sadaqah Jariyah, and general donations to Quran-prescribed welfare causes"
+                )}
               </p>
             </div>
             <Link
               to="/donate"
               className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs self-start"
             >
-              <span>সকল তহবিল ({toBengaliDigits(funds.length)})</span>
+              <span>
+                {t("সকল তহবিল", "All Funds")} ({formatNumber(funds.length, lang)})
+              </span>
               <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
@@ -459,27 +560,36 @@ export function HomePage() {
           </div>
         </section>
 
-        {/* 6. Daily Regular Sadaqah Calculator (Inspired by Assunnah Regular Donation Widget) */}
+        {/* 6. Daily Regular Sadaqah Calculator */}
         <section className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-md p-6 sm:p-10 shadow-md">
           <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 items-center">
             <div className="lg:col-span-7 space-y-3">
               <div className="inline-flex items-center gap-2 rounded-full bg-emerald-700/10 px-3 py-1 text-xs font-semibold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
                 <CalendarHeart className="h-3.5 w-3.5" />
-                <span>নিয়মিত সাদাকা • আল্লাহর নিকট সবচেয়ে প্রিয় নিয়মিত নেক আমল</span>
+                <span>
+                  {t(
+                    "নিয়মিত সাদাকা • আল্লাহর নিকট সবচেয়ে প্রিয় নিয়মিত নেক আমল",
+                    "Daily Sadaqah • The Most Beloved Deeds Are Those Done Consistently"
+                  )}
+                </span>
               </div>
               <h2 className="font-bengali text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
-                প্রতিদিন সামান্য দান হলেও গড়ে তুলুন স্থায়ী সাদাকায়ে জারিয়া
+                {t(
+                  "প্রতিদিন সামান্য দান হলেও গড়ে তুলুন স্থায়ী সাদাকায়ে জারিয়া",
+                  "Even a Small Daily Charity Builds Lasting Sadaqah Jariyah"
+                )}
               </h2>
               <p className="font-bengali text-sm text-[var(--text-secondary)] leading-relaxed">
-                কুরআনে (সূরা হাদীদ ৫৭:১৮ ও বাকারাহ ২:২৬১) দানশীলদের সম্পদ বহু গুণ বৃদ্ধির প্রতিশ্রুতি
-                দেওয়া হয়েছে। আপনার সামর্থ্য অনুযায়ী দৈনিক একটি পরিমাণ বেছে নিয়ে নিয়মিত দাতা হিসেবে
-                যুক্ত হোন।
+                {t(
+                  "কুরআনে (সূরা হাদীদ ৫৭:১৮ ও বাকারাহ ২:২৬১) দানশীলদের সম্পদ বহু গুণ বৃদ্ধির প্রতিশ্রুতি দেওয়া হয়েছে। আপনার সামর্থ্য অনুযায়ী দৈনিক একটি পরিমাণ বেছে নিয়ে নিয়মিত দাতা হিসেবে যুক্ত হোন।",
+                  "In the Quran (Al-Hadid 57:18 & Al-Baqarah 2:261), Allah promises manifold blessings for sincere givers. Choose a daily amount within your means and build consistent impact."
+                )}
               </p>
             </div>
 
             <div className="lg:col-span-5 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/85 p-5 space-y-4">
               <div className="text-xs font-semibold text-[var(--text-secondary)]">
-                দৈনিক অনুদানের পরিমাণ নির্বাচন করুন:
+                {t("দৈনিক অনুদানের পরিমাণ নির্বাচন করুন:", "Select Daily Charity Amount:")}
               </div>
               <div className="grid grid-cols-5 gap-2">
                 {DAILY_PRESETS.map((amt) => (
@@ -491,22 +601,29 @@ export function HomePage() {
                       dailyAmount === amt ? "btn-logo" : "btn-logo-outline"
                     }`}
                   >
-                    ৳{toBengaliDigits(amt)}
+                    {lang === "en" ? `${amt}` : `৳${formatNumber(amt, lang)}`}
                   </button>
                 ))}
               </div>
               <div className="rounded-xl bg-[var(--bg-subtle)]/75 p-3 text-center text-xs sm:text-sm font-bengali">
-                প্রতিদিন <strong>{formatBdt(dailyAmount)}</strong> দিলে মাসে হয়{" "}
+                {t("প্রতিদিন", "Giving")}{" "}
+                <strong>{formatBdt(dailyAmount, lang)}</strong>{" "}
+                {t("দিলে মাসে হয়", "daily reaches")}{" "}
                 <strong className="text-emerald-800 dark:text-[#E0CEBA]">
-                  {formatBdt(dailyAmount * 30)}
+                  {formatBdt(dailyAmount * 30, lang)}
                 </strong>{" "}
-                এবং বছরে <strong>{formatBdt(dailyAmount * 365)}</strong>
+                {t("এবং বছরে", "monthly &")}{" "}
+                <strong>{formatBdt(dailyAmount * 365, lang)}</strong>{" "}
+                {t("", "yearly")}
               </div>
               <Link
                 to={`/donate/general?frequency=daily&amount=${dailyAmount}`}
                 className="btn-cta w-full inline-flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold"
               >
-                <span>প্রতিদিন {formatBdt(dailyAmount)} চালু করুন</span>
+                <span>
+                  {t("প্রতিদিন", "Start Giving")} {formatBdt(dailyAmount, lang)}{" "}
+                  {t("চালু করুন", "Daily")}
+                </span>
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
@@ -519,17 +636,25 @@ export function HomePage() {
             <div>
               <h2 className="font-bengali text-2xl sm:text-3xl font-bold text-[var(--text-primary)] flex items-center gap-2">
                 <BookOpen className="h-6 w-6 text-emerald-700 dark:text-[#E0CEBA]" />
-                <span>কুরআনুল কারীম — শব্দে শব্দে অর্থ ও তাদাব্বুর</span>
+                <span>
+                  {t(
+                    "কুরআনুল কারীম — শব্দে শব্দে অর্থ ও তাদাব্বুর",
+                    "The Noble Quran — Word-by-Word Meaning & Tadabbur"
+                  )}
+                </span>
               </h2>
               <p className="text-sm text-[var(--text-secondary)]">
-                সমাজ ও আত্মগঠনের মূল উৎস সরাসরি কুরআনের শব্দার্থ ও তাফসীরসহ অধ্যয়ন করুন
+                {t(
+                  "সমাজ ও আত্মগঠনের মূল উৎস সরাসরি কুরআনের শব্দার্থ ও তাফসীরসহ অধ্যয়ন করুন",
+                  "Study the original source of personal and social reform directly with word-by-word meanings and translations"
+                )}
               </p>
             </div>
             <Link
               to="/quran"
               className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs self-start"
             >
-              <span>সকল ১১৪ সূরা দেখুন</span>
+              <span>{t("সকল ১১৪ সূরা দেখুন", "Browse All 114 Surahs")}</span>
               <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
@@ -540,10 +665,12 @@ export function HomePage() {
                 <Bookmark className="h-5 w-5 text-emerald-700 dark:text-[#E0CEBA]" />
                 <div>
                   <div className="text-xs font-semibold text-emerald-700 dark:text-[#E0CEBA]">
-                    সর্বশেষ পঠিত
+                    {t("সর্বশেষ পঠিত", "Last Read")}
                   </div>
                   <div className="font-bengali text-sm font-bold">
-                    সূরা {lastRead.name} — আয়াত {toBengaliDigits(lastRead.ayah)}
+                    {t("সূরা", "Surah")}{" "}
+                    {lang === "en" ? instantTranslateBnToEn(lastRead.name) : lastRead.name} —{" "}
+                    {t("আয়াত", "Ayah")} {formatNumber(lastRead.ayah, lang)}
                   </div>
                 </div>
               </div>
@@ -551,7 +678,7 @@ export function HomePage() {
                 to={`/surah/${lastRead.surah}?ayah=${lastRead.ayah}`}
                 className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs"
               >
-                <span>পাঠ চালিয়ে যান</span>
+                <span>{t("পাঠ চালিয়ে যান", "Continue Reading")}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>
@@ -566,14 +693,14 @@ export function HomePage() {
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-subtle)] text-xs font-bold text-emerald-800 dark:text-[#E0CEBA]">
-                    {toBengaliDigits(s.number)}
+                    {formatNumber(s.number, lang)}
                   </div>
                   <div className="min-w-0">
                     <div className="font-bengali font-bold text-sm text-[var(--text-primary)] truncate">
-                      সূরা {s.nameBn}
+                      {t(`সূরা ${s.nameBn}`, `Surah ${s.nameEn}`)}
                     </div>
                     <div className="font-bengali text-xs text-[var(--text-secondary)] truncate">
-                      {s.topic}
+                      {t(s.topicBn, s.topicEn)}
                     </div>
                   </div>
                 </div>
@@ -585,14 +712,17 @@ export function HomePage() {
           </div>
         </section>
 
-        {/* 8. Get Involved Section (Mirroring Assunnah Foundation 4-card pattern) */}
+        {/* 8. Get Involved Section */}
         <section className="space-y-6">
           <div className="text-center max-w-2xl mx-auto space-y-2">
             <h2 className="font-bengali text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
-              আমাদের সাথে যুক্ত হোন
+              {t("আমাদের সাথে যুক্ত হোন", "Get Involved With Us")}
             </h2>
             <p className="font-bengali text-sm text-[var(--text-secondary)]">
-              নিচের যেকোনো মাধ্যমে আমাদের সাথে যুক্ত হয়ে কুরআন-ভিত্তিক মানবকল্যাণে অংশ নিতে পারেন
+              {t(
+                "নিচের যেকোনো মাধ্যমে আমাদের সাথে যুক্ত হয়ে কুরআন-ভিত্তিক মানবকল্যাণে অংশ নিতে পারেন",
+                "Partner with us through any of the avenues below to advance Quran-inspired humanitarian service"
+              )}
             </p>
           </div>
 
@@ -607,15 +737,21 @@ export function HomePage() {
                 </div>
                 <div>
                   <h3 className="font-bengali text-xl font-bold text-[var(--text-primary)]">
-                    নিয়মিত দাতা (মাসিক / দৈনিক)
+                    {t(
+                      "নিয়মিত দাতা (মাসিক / দৈনিক)",
+                      "Recurring Donor (Monthly / Daily)"
+                    )}
                   </h3>
                   <p className="font-bengali text-xs sm:text-sm text-[var(--text-secondary)]">
-                    নিয়মিত মাসিক বা দৈনিক অনুদানের মাধ্যমে চলমান এতিম ও শিক্ষা প্রকল্প সচল রাখুন।
+                    {t(
+                      "নিয়মিত মাসিক বা দৈনিক অনুদানের মাধ্যমে চলমান এতিম ও শিক্ষা প্রকল্প সচল রাখুন।",
+                      "Sustain ongoing orphan care and Quran literacy projects through recurring monthly or daily charity."
+                    )}
                   </p>
                 </div>
               </div>
               <span className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs shrink-0 self-start sm:self-center">
-                <span>যুক্ত হোন</span>
+                <span>{t("যুক্ত হোন", "Join Now")}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </span>
             </div>
@@ -625,27 +761,39 @@ export function HomePage() {
             {[
               {
                 icon: Users,
-                title: "আজীবন ও দাতা সদস্য",
-                desc: "সদস্য অ্যাকাউন্ট তৈরি করে D1-এ কুরআন বুকমার্ক সংরক্ষণ ও কমিউনিটিতে যোগ দিন।",
+                titleBn: "আজীবন ও দাতা সদস্য",
+                titleEn: "Lifetime & Donor Member",
+                descBn:
+                  "সদস্য অ্যাকাউন্ট তৈরি করে D1-এ কুরআন বুকমার্ক সংরক্ষণ ও কমিউনিটিতে যোগ দিন।",
+                descEn:
+                  "Create your member account to save Quran bookmarks, track reflections, and support the mission.",
                 to: "/get-involved",
               },
               {
                 icon: UserPlus,
-                title: "স্বেচ্ছাসেবক (Volunteer)",
-                desc: "ত্রাণ, কুরআন মক্তব, চিকিৎসা সেবা বা আইটি টিমে স্বেচ্ছাসেবক হিসেবে আবেদন করুন।",
+                titleBn: "স্বেচ্ছাসেবক (Volunteer)",
+                titleEn: "Volunteer With Us",
+                descBn:
+                  "ত্রাণ, কুরআন মক্তব, চিকিৎসা সেবা বা আইটি টিমে স্বেচ্ছাসেবক হিসেবে আবেদন করুন।",
+                descEn:
+                  "Apply as a volunteer in emergency relief, maktab teaching, healthcare, or technology support.",
                 to: "/get-involved?tab=volunteer",
               },
               {
                 icon: FileText,
-                title: "কুরআনিক চিন্তা ও দাওয়াহ",
-                desc: "কুরআন-ভিত্তিক সমাজ গঠনের প্রবন্ধ ও তাফসীর চিন্তা পড়ুন ও সবার মাঝে শেয়ার করুন।",
+                titleBn: "কুরআনিক চিন্তা ও দাওয়াহ",
+                titleEn: "Quranic Reflections & Da'wah",
+                descBn:
+                  "কুরআন-ভিত্তিক সমাজ গঠনের প্রবন্ধ ও তাফসীর চিন্তা পড়ুন ও সবার মাঝে শেয়ার করুন।",
+                descEn:
+                  "Read and share authentic essays on Quranic society, Tadabbur, and compassionate stewardship.",
                 to: "/articles",
               },
             ].map((card) => {
               const Icon = card.icon;
               return (
                 <Link
-                  key={card.title}
+                  key={card.to + card.titleEn}
                   to={card.to}
                   className="rounded-2xl border border-dashed border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-6 space-y-3 hover:-translate-y-0.5 hover:border-emerald-700/50 dark:hover:border-[#E0CEBA]/50 transition-all"
                 >
@@ -653,10 +801,10 @@ export function HomePage() {
                     <Icon className="h-5 w-5" />
                   </div>
                   <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)]">
-                    {card.title}
+                    {t(card.titleBn, card.titleEn)}
                   </h3>
                   <p className="font-bengali text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-                    {card.desc}
+                    {t(card.descBn, card.descEn)}
                   </p>
                 </Link>
               );
@@ -670,17 +818,20 @@ export function HomePage() {
             <div>
               <h2 className="font-bengali text-2xl font-bold text-[var(--text-primary)] flex items-center gap-2">
                 <FileText className="h-6 w-6 text-emerald-700 dark:text-[#E0CEBA]" />
-                <span>ব্লগ ও কুরআনিক সমাজ চিন্তা</span>
+                <span>{t("ব্লগ ও কুরআনিক সমাজ চিন্তা", "Articles & Quranic Reflections")}</span>
               </h2>
               <p className="text-sm text-[var(--text-secondary)]">
-                কুরআনের শিক্ষা ও আদর্শ সমাজ বিনির্মাণ বিষয়ে প্রকাশিত সাম্প্রতিক প্রবন্ধসমূহ
+                {t(
+                  "কুরআনের শিক্ষা ও আদর্শ সমাজ বিনির্মাণ বিষয়ে প্রকাশিত সাম্প্রতিক প্রবন্ধসমূহ",
+                  "Recent articles on Quranic guidance, character, and building a compassionate society"
+                )}
               </p>
             </div>
             <Link
               to="/articles"
               className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 hover:underline dark:text-[#E0CEBA]"
             >
-              <span>সব প্রবন্ধ দেখুন</span>
+              <span>{t("সব প্রবন্ধ দেখুন", "View All Articles")}</span>
               <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
@@ -698,20 +849,23 @@ export function HomePage() {
                       {article.category}
                     </span>
                     <span className="text-[var(--text-secondary)]">
-                      {toBengaliDigits(article.reading_time_minutes)} মিনিট পাঠ
+                      {formatNumber(article.reading_time_minutes, lang)}{" "}
+                      {t("মিনিট পাঠ", "min read")}
                     </span>
                   </div>
                   <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)] line-clamp-2">
-                    {article.title_bn || article.title}
+                    {lang === "en" ? article.title : article.title_bn || article.title}
                   </h3>
                   <p className="font-bengali text-sm text-[var(--text-secondary)] line-clamp-3">
-                    {article.excerpt}
+                    {lang === "en" ? instantTranslateBnToEn(article.excerpt) : article.excerpt}
                   </p>
                 </div>
                 <div className="mt-4 flex items-center justify-between border-t border-[var(--border-soft)] pt-3 text-xs text-[var(--text-secondary)]">
-                  <span>{article.author_name}</span>
+                  <span>
+                    {lang === "en" ? instantTranslateBnToEn(article.author_name) : article.author_name}
+                  </span>
                   <span className="font-semibold text-emerald-700 dark:text-[#E0CEBA]">
-                    পড়ুন →
+                    {t("পড়ুন →", "Read →")}
                   </span>
                 </div>
               </Link>
@@ -725,14 +879,24 @@ export function HomePage() {
             <div className="space-y-2 max-w-2xl">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-300 dark:text-[#E0CEBA]">
                 <HeartHandshake className="h-4 w-4" />
-                <span>আমিলুস সালিহাত সমাজকল্যাণ ও কুরআন মিশন</span>
+                <span>
+                  {t(
+                    "আমিলুস সালিহাত সমাজকল্যাণ ও কুরআন মিশন",
+                    "Amilus Salihat Social Welfare & Quran Mission"
+                  )}
+                </span>
               </div>
               <h2 className="font-bengali text-2xl sm:text-3xl font-bold">
-                কুরআনের আদর্শে একটি দয়ালু ও ন্যায়নিষ্ঠ সমাজ গড়তে আজই অংশ নিন
+                {t(
+                  "কুরআনের আদর্শে একটি দয়ালু ও ন্যায়নিষ্ঠ সমাজ গড়তে আজই অংশ নিন",
+                  "Join Today to Build a Compassionate & Just Society Inspired by the Quran"
+                )}
               </h2>
               <p className="font-bengali text-sm text-emerald-100/90 dark:text-[#E0CEBA]">
-                আপনার যাকাত, সাদকাহ ও স্বেচ্ছাশ্রমের মাধ্যমে প্রতিটি পরিবারে পৌঁছাক কুরআনের আলো ও
-                মানবিক সহমর্মিতা।
+                {t(
+                  "আপনার যাকাত, সাদকাহ ও স্বেচ্ছাশ্রমের মাধ্যমে প্রতিটি পরিবারে পৌঁছাক কুরআনের আলো ও মানবিক সহমর্মিতা।",
+                  "May the light of the Quran and human compassion reach every household through your Zakat, Sadaqah, and volunteer service."
+                )}
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
@@ -741,14 +905,14 @@ export function HomePage() {
                 className="btn-cta inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm"
               >
                 <HeartHandshake className="h-4 w-4" />
-                <span>এখনই দান করুন</span>
+                <span>{t("এখনই দান করুন", "Donate Now")}</span>
               </Link>
               <Link
                 to="/get-involved?tab=volunteer"
                 className="btn-logo-outline inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm"
               >
                 <Users className="h-4 w-4" />
-                <span>স্বেচ্ছাসেবক হোন</span>
+                <span>{t("স্বেচ্ছাসেবক হোন", "Become a Volunteer")}</span>
               </Link>
             </div>
           </div>

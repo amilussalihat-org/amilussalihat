@@ -16,28 +16,46 @@ import type {
   PaymentMethod,
 } from "../../shared/types";
 import { FundCard } from "../components/FundCard";
+import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
+import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
 import {
   formatBdt,
+  getPaymentMethodLabel,
+  getPaymentStatusLabel,
   PAYMENT_METHOD_LABELS,
-  PAYMENT_STATUS_LABELS,
-  toBengaliDigits,
   toQuranVersePath,
 } from "../lib/format";
 
 const PRESET_AMOUNTS = [100, 500, 1000, 3000, 5000, 10000];
 
-const PAYMENT_INSTRUCTIONS: Record<PaymentMethod, string> = {
-  bkash: "বিকাশ Send Money / Payment নির্দেশনা: ফর্ম সাবমিট করার পর প্রদত্ত রশিদ নম্বর ও আপনার ট্রানজেকশন আইডি (TrxID) সংরক্ষণ করুন।",
-  nagad: "নগদ (Nagad) ট্রান্সফার নির্দেশনা: পেমেন্ট শেষে TrxID দিলে অ্যাডমিন দ্রুত যাচাই করে রশিদ আপডেট করবেন।",
-  rocket: "রকেট (Rocket) ট্রান্সফার নির্দেশনা: আপনার ট্রানজেকশন নম্বরটি নিচে লিখুন অথবা অঙ্গীকার রশিদ রাখুন।",
-  bank: "ব্যাংক ট্রান্সফার (ইসলামী ব্যাংকিং): ট্রান্সফার রেফারেন্স বা স্লিপ নম্বর নিচে উল্লেখ করুন।",
-  pledge: "অঙ্গীকার ভিত্তিক দান: এই অপশনে এখনই রশিদ তৈরি হবে এবং আমাদের স্বেচ্ছাসেবক টিম আপনার সাথে যোগাযোগ করবে।",
+const PAYMENT_INSTRUCTIONS: Record<PaymentMethod, { bn: string; en: string }> = {
+  bkash: {
+    bn: "বিকাশ Send Money / Payment নির্দেশনা: ফর্ম সাবমিট করার পর প্রদত্ত রশিদ নম্বর ও আপনার ট্রানজেকশন আইডি (TrxID) সংরক্ষণ করুন।",
+    en: "bKash Transfer Guide: Keep your receipt number and Transaction ID (TrxID) handy after submitting the donation form.",
+  },
+  nagad: {
+    bn: "নগদ (Nagad) ট্রান্সফার নির্দেশনা: পেমেন্ট শেষে TrxID দিলে অ্যাডমিন দ্রুত যাচাই করে রশিদ আপডেট করবেন।",
+    en: "Nagad Transfer Guide: Submit your TrxID after payment so admins can promptly verify and update your receipt.",
+  },
+  rocket: {
+    bn: "রকেট (Rocket) ট্রান্সফার নির্দেশনা: আপনার ট্রানজেকশন নম্বরটি নিচে লিখুন অথবা অঙ্গীকার রশিদ রাখুন।",
+    en: "Rocket Transfer Guide: Enter your transaction reference below or submit as a pledged donation receipt.",
+  },
+  bank: {
+    bn: "ব্যাংক ট্রান্সফার (ইসলামী ব্যাংকিং): ট্রান্সফার রেফারেন্স বা স্লিপ নম্বর নিচে উল্লেখ করুন।",
+    en: "Bank Transfer (Islamic Banking): Mention your bank transfer reference or deposit slip number below.",
+  },
+  pledge: {
+    bn: "অঙ্গীকার ভিত্তিক দান: এই অপশনে এখনই রশিদ তৈরি হবে এবং আমাদের স্বেচ্ছাসেবক টিম আপনার সাথে যোগাযোগ করবে।",
+    en: "Pledged Donation: Generates a pledge receipt immediately, and our volunteer coordination team will follow up with you.",
+  },
 };
 
 export function DonatePage() {
   const { slug } = useParams<{ slug?: string }>();
   const [searchParams] = useSearchParams();
+  const { lang, t } = useApp();
 
   const [funds, setFunds] = useState<DonationFund[]>([]);
   const [totalRaised, setTotalRaised] = useState(0);
@@ -96,7 +114,12 @@ export function DonatePage() {
     try {
       const numericAmount = Number.parseInt(amount, 10);
       if (!Number.isInteger(numericAmount) || numericAmount < 10) {
-        throw new Error("অনুগ্রহ করে সর্বনিম্ন ৳১০ বা তার বেশি পূর্ণ সংখ্যা দিন।");
+        throw new Error(
+          t(
+            "অনুগ্রহ করে সর্বনিম্ন ৳১০ বা তার বেশি পূর্ণ সংখ্যা দিন।",
+            "Please enter a whole amount of at least BDT 10."
+          )
+        );
       }
 
       const res = await apiFetch<{ donation: DonationRecord }>("/api/donations", {
@@ -116,7 +139,13 @@ export function DonatePage() {
       setReceipt(res.donation);
       setLookupContact(donorContact.trim());
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "অনুদান সাবমিট করা যায়নি।");
+      setSubmitError(
+        err instanceof Error
+          ? lang === "en"
+            ? instantTranslateBnToEn(err.message)
+            : err.message
+          : t("অনুদান সাবমিট করা যায়নি।", "Could not submit donation.")
+      );
     } finally {
       setSubmitting(false);
     }
@@ -132,7 +161,13 @@ export function DonatePage() {
       );
       setLookupResults(res.donations);
     } catch (err) {
-      setLookupError(err instanceof Error ? err.message : "তথ্য পাওয়া যায়নি।");
+      setLookupError(
+        err instanceof Error
+          ? lang === "en"
+            ? instantTranslateBnToEn(err.message)
+            : err.message
+          : t("তথ্য পাওয়া যায়নি।", "No records found.")
+      );
     } finally {
       setLookingUp(false);
     }
@@ -152,23 +187,33 @@ export function DonatePage() {
         <div className="space-y-2 max-w-2xl">
           <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-[#E0CEBA]">
             <HeartHandshake className="h-4 w-4" />
-            <span>কুরআনের আলোকে দান ও সমাজকল্যাণ তহবিল</span>
+            <span>
+              {t(
+                "কুরআনের আলোকে দান ও সমাজকল্যাণ তহবিল",
+                "Quran-Guided Charity & Welfare Funds"
+              )}
+            </span>
           </div>
           <h1 className="font-bengali text-3xl sm:text-4xl font-bold text-[var(--text-primary)]">
-            আপনার অনুদান ও সাদাকায়ে জারিয়া প্রদান করুন
+            {t(
+              "আপনার অনুদান ও সাদাকায়ে জারিয়া প্রদান করুন",
+              "Contribute Your Donation & Sadaqah Jariyah"
+            )}
           </h1>
           <p className="font-bengali text-sm text-[var(--text-secondary)]">
-            যাকাত, সদকা, এতিম-বিধবা সহায়তা, কুরআন শিক্ষা ও দুর্যোগ ত্রাণে কুরআনের নির্ধারিত খাতে
-            স্বচ্ছতার সাথে অনুদান নথিভুক্ত করুন।
+            {t(
+              "যাকাত, সদকা, এতিম-বিধবা সহায়তা, কুরআন শিক্ষা ও দুর্যোগ ত্রাণে কুরআনের নির্ধারিত খাতে স্বচ্ছতার সাথে অনুদান নথিভুক্ত করুন।",
+              "Transparently contribute Zakat, Sadaqah, orphan care, Quran education, and disaster relief across Quranically designated funds."
+            )}
           </p>
         </div>
 
         <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-5 py-3 text-right">
           <div className="text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
-            মোট গৃহীত তহবিল
+            {t("মোট গৃহীত তহবিল", "Total Raised")}
           </div>
           <div className="text-xl font-bold text-emerald-800 dark:text-[#E0CEBA]">
-            {formatBdt(totalRaised)}
+            {formatBdt(totalRaised, lang)}
           </div>
         </div>
       </div>
@@ -184,17 +229,25 @@ export function DonatePage() {
                 </div>
                 <div>
                   <h2 className="font-bengali text-2xl font-bold text-[var(--text-primary)]">
-                    জাযাকাল্লাহু খাইরান! অনুদান রশিদ তৈরি হয়েছে
+                    {t(
+                      "জাযাকাল্লাহু খাইরান! অনুদান রশিদ তৈরি হয়েছে",
+                      "JazakAllahu Khayran! Donation Receipt Generated"
+                    )}
                   </h2>
                   <p className="text-xs text-[var(--text-secondary)]">
-                    Cloudflare D1 ডাটাবেসে নিরাপদে সংরক্ষিত হয়েছে
+                    {t(
+                      "Cloudflare D1 ডাটাবেসে নিরাপদে সংরক্ষিত হয়েছে",
+                      "Securely saved to Cloudflare D1 database"
+                    )}
                   </p>
                 </div>
               </div>
 
               <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/65 p-5 space-y-3 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-soft)]">
-                  <span className="text-xs text-[var(--text-secondary)]">রশিদ নম্বর (Receipt)</span>
+                  <span className="text-xs text-[var(--text-secondary)]">
+                    {t("রশিদ নম্বর (Receipt)", "Receipt Number")}
+                  </span>
                   <div className="flex items-center gap-2">
                     <code className="rounded-lg bg-[var(--bg-surface)] px-2.5 py-1 font-mono font-bold text-emerald-800 dark:text-[#E0CEBA]">
                       {receipt.receipt_no}
@@ -205,31 +258,39 @@ export function DonatePage() {
                       className="btn-logo-outline rounded-lg px-2 py-1 text-xs inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Copy className="h-3 w-3" />
-                      <span>{copiedReceipt ? "কপি হয়েছে" : "কপি"}</span>
+                      <span>{copiedReceipt ? t("কপি হয়েছে", "Copied") : t("কপি", "Copy")}</span>
                     </button>
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div>
-                    <span className="text-[var(--text-secondary)]">তহবিল:</span>{" "}
-                    <span className="font-bold">{receipt.fund_title}</span>
+                    <span className="text-[var(--text-secondary)]">{t("তহবিল:", "Fund:")}</span>{" "}
+                    <span className="font-bold">
+                      {lang === "en" ? instantTranslateBnToEn(receipt.fund_title) : receipt.fund_title}
+                    </span>
                   </div>
                   <div>
-                    <span className="text-[var(--text-secondary)]">পরিমাণ:</span>{" "}
-                    <span className="font-bold">{formatBdt(receipt.amount)}</span>
+                    <span className="text-[var(--text-secondary)]">
+                      {t("পরিমাণ:", "Amount:")}
+                    </span>{" "}
+                    <span className="font-bold">{formatBdt(receipt.amount, lang)}</span>
                   </div>
                   <div>
-                    <span className="text-[var(--text-secondary)]">দাতা:</span>{" "}
-                    <span className="font-semibold">{receipt.donor_name}</span>
+                    <span className="text-[var(--text-secondary)]">{t("দাতা:", "Donor:")}</span>{" "}
+                    <span className="font-semibold">
+                      {lang === "en" ? instantTranslateBnToEn(receipt.donor_name) : receipt.donor_name}
+                    </span>
                   </div>
                   <div>
-                    <span className="text-[var(--text-secondary)]">মাধ্যম:</span>{" "}
-                    <span>{PAYMENT_METHOD_LABELS[receipt.payment_method]}</span>
+                    <span className="text-[var(--text-secondary)]">{t("মাধ্যম:", "Method:")}</span>{" "}
+                    <span>{getPaymentMethodLabel(receipt.payment_method, lang)}</span>
                   </div>
                   <div>
-                    <span className="text-[var(--text-secondary)]">স্ট্যাটাস:</span>{" "}
+                    <span className="text-[var(--text-secondary)]">
+                      {t("স্ট্যাটাস:", "Status:")}
+                    </span>{" "}
                     <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-800 dark:bg-white/10 dark:text-[#E0CEBA]">
-                      {PAYMENT_STATUS_LABELS[receipt.payment_status]}
+                      {getPaymentStatusLabel(receipt.payment_status, lang)}
                     </span>
                   </div>
                   {receipt.transaction_ref && (
@@ -251,10 +312,10 @@ export function DonatePage() {
                   }}
                   className="btn-logo rounded-xl px-5 py-2.5 text-sm cursor-pointer"
                 >
-                  আরেকটি অনুদান দিন
+                  {t("আরেকটি অনুদান দিন", "Make Another Donation")}
                 </button>
                 <Link to="/activities" className="btn-logo-outline rounded-xl px-5 py-2.5 text-sm">
-                  কার্যক্রম দেখুন
+                  {t("কার্যক্রম দেখুন", "View Activities")}
                 </Link>
               </div>
             </div>
@@ -265,7 +326,7 @@ export function DonatePage() {
             >
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
-                  ১. অনুদান তহবিল নির্বাচন করুন *
+                  {t("১. অনুদান তহবিল নির্বাচন করুন *", "1. Select Donation Fund *")}
                 </label>
                 <select
                   value={selectedSlug}
@@ -274,7 +335,8 @@ export function DonatePage() {
                 >
                   {funds.map((f) => (
                     <option key={f.id} value={f.slug}>
-                      {f.title_bn} (সূরা {toBengaliDigits(f.quran_ref)})
+                      {lang === "en" ? f.title_en : f.title_bn} ({t("সূরা", "Surah")}{" "}
+                      {localizeDigits(f.quran_ref, lang)})
                     </option>
                   ))}
                 </select>
@@ -282,13 +344,13 @@ export function DonatePage() {
 
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
-                  ২. অনুদানের ধরন (Frequency)
+                  {t("২. অনুদানের ধরন (Frequency)", "2. Donation Frequency")}
                 </label>
                 <div className="grid grid-cols-3 gap-2 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-1">
                   {[
-                    { key: "one_time", label: "এককালীন" },
-                    { key: "daily", label: "দৈনিক (নিয়মিত)" },
-                    { key: "monthly", label: "মাসিক (নিয়মিত)" },
+                    { key: "one_time", bn: "এককালীন", en: "One-Time" },
+                    { key: "daily", bn: "দৈনিক (নিয়মিত)", en: "Daily (Recurring)" },
+                    { key: "monthly", bn: "মাসিক (নিয়মিত)", en: "Monthly (Recurring)" },
                   ].map((opt) => (
                     <button
                       key={opt.key}
@@ -298,7 +360,7 @@ export function DonatePage() {
                         frequency === opt.key ? "btn-logo" : "text-[var(--text-secondary)]"
                       }`}
                     >
-                      {opt.label}
+                      {t(opt.bn, opt.en)}
                     </button>
                   ))}
                 </div>
@@ -306,7 +368,7 @@ export function DonatePage() {
 
               <div className="space-y-2.5">
                 <label className="block text-xs font-semibold text-[var(--text-secondary)]">
-                  ৩. অনুদানের পরিমাণ (৳) *
+                  {t("৩. অনুদানের পরিমাণ (৳) *", "3. Donation Amount (BDT) *")}
                 </label>
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                   {PRESET_AMOUNTS.map((val) => (
@@ -318,13 +380,13 @@ export function DonatePage() {
                         amount === String(val) ? "btn-logo" : "btn-logo-outline"
                       }`}
                     >
-                      {formatBdt(val)}
+                      {formatBdt(val, lang)}
                     </button>
                   ))}
                 </div>
                 <div className="relative">
                   <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-bold text-[var(--text-secondary)]">
-                    ৳
+                    {lang === "en" ? "BDT" : "৳"}
                   </span>
                   <input
                     type="number"
@@ -332,8 +394,10 @@ export function DonatePage() {
                     required
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
-                    placeholder="অন্য পরিমাণ লিখুন"
-                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] py-2.5 pl-9 pr-3.5 text-sm font-semibold"
+                    placeholder={t("অন্য পরিমাণ লিখুন", "Enter custom amount")}
+                    className={`w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] py-2.5 ${
+                      lang === "en" ? "pl-14" : "pl-9"
+                    } pr-3.5 text-sm font-semibold`}
                   />
                 </div>
               </div>
@@ -341,26 +405,26 @@ export function DonatePage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                    দাতার নাম (ঐচ্ছিক)
+                    {t("দাতার নাম (ঐচ্ছিক)", "Donor Name (Optional)")}
                   </label>
                   <input
                     type="text"
                     value={donorName}
                     onChange={(e) => setDonorName(e.target.value)}
-                    placeholder="আপনার নাম বা নাম প্রকাশে অনিচ্ছুক"
+                    placeholder={t("আপনার নাম বা নাম প্রকাশে অনিচ্ছুক", "Your name or remain anonymous")}
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                    মোবাইল নম্বর / ইমেইল *
+                    {t("মোবাইল নম্বর / ইমেইল *", "Mobile Number / Email *")}
                   </label>
                   <input
                     type="text"
                     required
                     value={donorContact}
                     onChange={(e) => setDonorContact(e.target.value)}
-                    placeholder="017XXXXXXXX বা email@example.com"
+                    placeholder={t("017XXXXXXXX বা email@example.com", "017XXXXXXXX or email@example.com")}
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                   />
                 </div>
@@ -369,7 +433,7 @@ export function DonatePage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                    পেমেন্ট মাধ্যম
+                    {t("পেমেন্ট মাধ্যম", "Payment Method")}
                   </label>
                   <select
                     value={paymentMethod}
@@ -378,38 +442,41 @@ export function DonatePage() {
                   >
                     {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
                       <option key={m} value={m}>
-                        {PAYMENT_METHOD_LABELS[m]}
+                        {getPaymentMethodLabel(m, lang)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                    ট্রানজেকশন আইডি / রেফারেন্স (ঐচ্ছিক)
+                    {t("ট্রানজেকশন আইডি / রেফারেন্স (ঐচ্ছিক)", "Transaction ID / Reference (Optional)")}
                   </label>
                   <input
                     type="text"
                     value={transactionRef}
                     onChange={(e) => setTransactionRef(e.target.value)}
-                    placeholder="যেমন: TrxID 9X7A..."
+                    placeholder={t("যেমন: TrxID 9X7A...", "e.g. TrxID 9X7A...")}
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                   />
                 </div>
               </div>
 
               <div className="rounded-xl bg-[var(--bg-subtle)]/70 px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
-                {PAYMENT_INSTRUCTIONS[paymentMethod]}
+                {t(PAYMENT_INSTRUCTIONS[paymentMethod].bn, PAYMENT_INSTRUCTIONS[paymentMethod].en)}
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                  দোয়া বা বিশেষ নোট (ঐচ্ছিক)
+                  {t("দোয়া বা বিশেষ নোট (ঐচ্ছিক)", "Dua or Special Note (Optional)")}
                 </label>
                 <textarea
                   rows={2}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
-                  placeholder="যেকোনো নির্দেশনা বা সাদাকায়ে জারিয়ার উদ্দেশ্য লিখুন..."
+                  placeholder={t(
+                    "যেকোনো নির্দেশনা বা সাদাকায়ে জারিয়ার উদ্দেশ্য লিখুন...",
+                    "Write any instructions or intention for this Sadaqah..."
+                  )}
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm"
                 />
               </div>
@@ -425,7 +492,9 @@ export function DonatePage() {
                 disabled={submitting || !activeFund}
                 className="btn-cta w-full rounded-xl py-3.5 text-sm font-bold disabled:opacity-60 cursor-pointer"
               >
-                {submitting ? "সংরক্ষণ হচ্ছে..." : "অনুদান নিশ্চিত করুন ও রশিদ নিন"}
+                {submitting
+                  ? t("সংরক্ষণ হচ্ছে...", "Saving...")
+                  : t("অনুদান নিশ্চিত করুন ও রশিদ নিন", "Confirm Donation & Get Receipt")}
               </button>
             </form>
           )}
@@ -438,18 +507,19 @@ export function DonatePage() {
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wider text-emerald-800 dark:text-[#E0CEBA]">
                   <BookOpen className="h-4 w-4" />
-                  <span>কুরআনিক দলীল ও তহবিল তথ্য</span>
+                  <span>{t("কুরআনিক দলীল ও তহবিল তথ্য", "Quranic Evidence & Fund Details")}</span>
                 </span>
                 <Link
                   to={toQuranVersePath(activeFund.quran_ref)}
                   className="font-semibold text-emerald-700 hover:underline dark:text-[#E0CEBA]"
                 >
-                  সূরা {toBengaliDigits(activeFund.quran_ref)} পড়ুন →
+                  {t("সূরা", "Surah")} {localizeDigits(activeFund.quran_ref, lang)}{" "}
+                  {t("পড়ুন →", "Read →")}
                 </Link>
               </div>
 
               <h2 className="font-bengali text-xl font-bold text-[var(--text-primary)]">
-                {activeFund.title_bn}
+                {lang === "en" ? activeFund.title_en : activeFund.title_bn}
               </h2>
 
               {activeFund.quran_ayah_ar && (
@@ -464,22 +534,30 @@ export function DonatePage() {
 
               {activeFund.quran_ayah_bn && (
                 <p className="font-bengali text-xs leading-relaxed text-[var(--text-secondary)] italic">
-                  “{activeFund.quran_ayah_bn}”
+                  {lang === "en"
+                    ? `"${instantTranslateBnToEn(activeFund.quran_ayah_bn)}"`
+                    : `“${activeFund.quran_ayah_bn}”`}
                 </p>
               )}
 
               <p className="font-bengali text-sm text-[var(--text-secondary)] leading-relaxed">
-                {activeFund.description_bn}
+                {lang === "en"
+                  ? activeFund.description_en || activeFund.description_bn
+                  : activeFund.description_bn}
               </p>
 
               <div className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 p-3 text-xs space-y-1">
                 <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                   <ShieldCheck className="h-4 w-4 text-emerald-700 dark:text-[#E0CEBA]" />
-                  <span>স্বচ্ছতা ও আমানতদারিতা নীতি</span>
+                  <span>
+                    {t("স্বচ্ছতা ও আমানতদারিতা নীতি", "Transparency & Stewardship Policy")}
+                  </span>
                 </div>
                 <p className="text-[var(--text-secondary)] leading-relaxed">
-                  প্রতিটি তহবিলের অর্থ কুরআনের নির্ধারিত খাত অনুযায়ী (যাকাতের জন্য ৯:৬০) পৃথকভাবে
-                  সংরক্ষণ ও ব্যয় করা হয়।
+                  {t(
+                    "প্রতিটি তহবিলের অর্থ কুরআনের নির্ধারিত খাত অনুযায়ী (যাকাতের জন্য ৯:৬০) পৃথকভাবে সংরক্ষণ ও ব্যয় করা হয়।",
+                    "Every fund is maintained and distributed separately according to Quranic stewardship rules (9:60 for Zakat)."
+                  )}
                 </p>
               </div>
             </div>
@@ -490,12 +568,17 @@ export function DonatePage() {
             <div className="flex items-center gap-2">
               <Receipt className="h-5 w-5 text-emerald-700 dark:text-[#E0CEBA]" />
               <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)]">
-                আপনার অনুদানের ইতিহাস ও রশিদ দেখুন
+                {t(
+                  "আপনার অনুদানের ইতিহাস ও রশিদ দেখুন",
+                  "Check Your Donation History & Receipts"
+                )}
               </h3>
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
-              পূর্বে যে মোবাইল নম্বর বা ইমেইল দিয়ে অনুদান দিয়েছেন, সেটি লিখে আপনার রশিদ ও যাচাইয়ের
-              অবস্থা দেখুন।
+              {t(
+                "পূর্বে যে মোবাইল নম্বর বা ইমেইল দিয়ে অনুদান দিয়েছেন, সেটি লিখে আপনার রশিদ ও যাচাইয়ের অবস্থা দেখুন।",
+                "Enter the phone number or email you used previously to look up your receipts and verification status."
+              )}
             </p>
 
             <form onSubmit={handleLookup} className="flex gap-2">
@@ -506,7 +589,7 @@ export function DonatePage() {
                   required
                   value={lookupContact}
                   onChange={(e) => setLookupContact(e.target.value)}
-                  placeholder="মোবাইল বা ইমেইল..."
+                  placeholder={t("মোবাইল বা ইমেইল...", "Phone or email...")}
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] py-2 pl-9 pr-3 text-sm"
                 />
               </div>
@@ -515,7 +598,7 @@ export function DonatePage() {
                 disabled={lookingUp}
                 className="btn-logo rounded-xl px-4 py-2 text-xs cursor-pointer"
               >
-                {lookingUp ? "..." : "খুঁজুন"}
+                {lookingUp ? "..." : t("খুঁজুন", "Search")}
               </button>
             </form>
 
@@ -527,7 +610,10 @@ export function DonatePage() {
               <div className="space-y-2 max-h-64 overflow-y-auto">
                 {lookupResults.length === 0 ? (
                   <p className="text-xs text-[var(--text-secondary)]">
-                    এই নম্বর বা ইমেইলে এখনো কোনো অনুদান পাওয়া যায়নি।
+                    {t(
+                      "এই নম্বর বা ইমেইলে এখনো কোনো অনুদান পাওয়া যায়নি।",
+                      "No donations found for this phone number or email yet."
+                    )}
                   </p>
                 ) : (
                   lookupResults.map((row) => (
@@ -537,12 +623,18 @@ export function DonatePage() {
                     >
                       <div className="flex items-center justify-between font-bold">
                         <span className="font-mono">{row.receipt_no}</span>
-                        <span>{formatBdt(row.amount ?? 0)}</span>
+                        <span>{formatBdt(row.amount ?? 0, lang)}</span>
                       </div>
                       <div className="flex items-center justify-between text-[var(--text-secondary)]">
-                        <span className="truncate">{row.fund_title}</span>
+                        <span className="truncate">
+                          {lang === "en"
+                            ? instantTranslateBnToEn(row.fund_title ?? "")
+                            : row.fund_title}
+                        </span>
                         <span className="shrink-0">
-                          {row.payment_status ? PAYMENT_STATUS_LABELS[row.payment_status] : ""}
+                          {row.payment_status
+                            ? getPaymentStatusLabel(row.payment_status, lang)
+                            : ""}
                         </span>
                       </div>
                     </div>
@@ -558,10 +650,15 @@ export function DonatePage() {
       <section className="space-y-6 pt-2">
         <div className="space-y-1">
           <h2 className="font-bengali text-2xl font-bold text-[var(--text-primary)]">
-            সকল অনুদান তহবিলসমূহ ({toBengaliDigits(funds.length)}টি)
+            {t("সকল অনুদান তহবিলসমূহ", "All Donation Funds")} (
+            {localizeDigits(funds.length, lang)}
+            {t("টি", "")})
           </h2>
           <p className="text-sm text-[var(--text-secondary)]">
-            যেকোনো তহবিল নির্বাচন করে সরাসরি দান করতে পারেন।
+            {t(
+              "যেকোনো তহবিল নির্বাচন করে সরাসরি দান করতে পারেন।",
+              "Select any fund below to contribute directly."
+            )}
           </p>
         </div>
 

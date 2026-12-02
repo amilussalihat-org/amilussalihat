@@ -24,9 +24,10 @@ import type {
   Surah,
   TranslationSource,
 } from "../../shared/types";
-import { toArabicIndicDigits, toBengaliDigits } from "../../shared/transliteration";
+import { toArabicIndicDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
+import { localizeDigits } from "../lib/auto-translate";
 
 export function SurahPage() {
   const { number } = useParams();
@@ -35,7 +36,7 @@ export function SurahPage() {
   const surahNum = Math.min(114, Math.max(1, Number.parseInt(number ?? "1", 10) || 1));
   const targetAyahParam = Number.parseInt(searchParams.get("ayah") ?? "0", 10);
 
-  const { user, readingPrefs, updateReadingPrefs } = useApp();
+  const { user, lang, t, readingPrefs, updateReadingPrefs } = useApp();
 
   const [allSurahs, setAllSurahs] = useState<Surah[]>([]);
   const [surah, setSurah] = useState<Surah | null>(null);
@@ -277,11 +278,11 @@ export function SurahPage() {
   const copyAyah = async (ayah: Ayah) => {
     const { bn, en } = getTranslationsForAyah(ayah);
     const lines = [
-      `${surah?.name_bengali ?? ""} (${ayah.verse_key})`,
+      `${lang === "en" ? surah?.name_simple ?? "" : surah?.name_bengali ?? ""} (${ayah.verse_key})`,
       ayah.arabic_text,
-      ayah.transliteration_bn ? `উচ্চারণ: ${ayah.transliteration_bn}` : "",
-      ...bn.map((t) => `${t.name_bn}: ${t.translation_text}`),
-      ...en.map((t) => `${t.name_en}: ${t.translation_text}`),
+      ayah.transliteration_bn ? `${t("উচ্চারণ:", "Transliteration:")} ${lang === "en" ? ayah.transliteration || ayah.transliteration_bn : ayah.transliteration_bn}` : "",
+      ...bn.map((tr) => `${tr.name_bn}: ${tr.translation_text}`),
+      ...en.map((tr) => `${tr.name_en}: ${tr.translation_text}`),
     ]
       .filter(Boolean)
       .join("\n");
@@ -320,7 +321,7 @@ export function SurahPage() {
                 type="text"
                 value={sidebarQuery}
                 onChange={(e) => setSidebarQuery(e.target.value)}
-                placeholder="সূরা খুঁজুন (১-১১৪)..."
+                placeholder={t("সূরা খুঁজুন (১-১১৪)...", "Filter Surahs (1-114)...")}
                 className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-emerald-600 dark:focus:border-white/50 focus:outline-none"
               />
             </div>
@@ -340,10 +341,11 @@ export function SurahPage() {
                   >
                     <div className="min-w-0">
                       <div className="font-bengali text-xs font-bold truncate">
-                        {toBengaliDigits(s.surah_number)}. {s.name_bengali}
+                        {localizeDigits(s.surah_number, lang)}.{" "}
+                        {lang === "en" ? s.name_simple : s.name_bengali}
                       </div>
                       <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                        {s.name_simple} ({s.ayah_count})
+                        {lang === "en" ? s.name_english : s.name_simple} ({localizeDigits(s.ayah_count, lang)})
                       </div>
                     </div>
                     <span className="font-arabic text-base shrink-0">{s.name_arabic}</span>
@@ -365,7 +367,9 @@ export function SurahPage() {
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between border-b border-[var(--border-soft)] p-4">
-                <span className="font-bengali font-bold">১১৪ সূরা তালিকা</span>
+                <span className="font-bengali font-bold">
+                  {t("১১৪ সূরা তালিকা", "114 Surahs Directory")}
+                </span>
                 <button type="button" onClick={() => setSidebarOpen(false)}>
                   <X className="h-5 w-5" />
                 </button>
@@ -375,7 +379,7 @@ export function SurahPage() {
                   type="text"
                   value={sidebarQuery}
                   onChange={(e) => setSidebarQuery(e.target.value)}
-                  placeholder="সূরা খুঁজুন..."
+                  placeholder={t("সূরা খুঁজুন...", "Filter Surahs...")}
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs"
                 />
               </div>
@@ -396,9 +400,12 @@ export function SurahPage() {
                   >
                     <div>
                       <div className="font-bengali text-sm font-bold">
-                        {toBengaliDigits(s.surah_number)}. {s.name_bengali}
+                        {localizeDigits(s.surah_number, lang)}.{" "}
+                        {lang === "en" ? s.name_simple : s.name_bengali}
                       </div>
-                      <div className="text-xs text-[var(--text-secondary)]">{s.name_simple}</div>
+                      <div className="text-xs text-[var(--text-secondary)]">
+                        {lang === "en" ? s.name_english : s.name_simple}
+                      </div>
                     </div>
                     <span className="font-arabic text-lg">{s.name_arabic}</span>
                   </button>
@@ -420,16 +427,18 @@ export function SurahPage() {
                   className="lg:hidden inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-soft)] px-3 py-1.5 text-xs font-semibold cursor-pointer"
                 >
                   <List className="h-4 w-4" />
-                  <span>সূরা</span>
+                  <span>{t("সূরা", "Surahs")}</span>
                 </button>
 
                 {surah && (
                   <div className="flex items-center gap-2">
                     <span className="rounded-lg bg-emerald-700/10 px-2.5 py-1 text-xs font-bold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
-                      সূরা {toBengaliDigits(surah.surah_number)}
+                      {t("সূরা", "Surah")} {localizeDigits(surah.surah_number, lang)}
                     </span>
                     <span className="font-bengali text-sm font-bold text-[var(--text-primary)]">
-                      {surah.name_bengali} ({surah.name_simple})
+                      {lang === "en"
+                        ? `${surah.name_simple} (${surah.name_english})`
+                        : `${surah.name_bengali} (${surah.name_simple})`}
                     </span>
                   </div>
                 )}
@@ -446,10 +455,10 @@ export function SurahPage() {
                     }}
                     className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
                   >
-                    <option value="">আয়াতে যান (Jump)</option>
+                    <option value="">{t("আয়াতে যান (Jump)", "Jump to Ayah")}</option>
                     {ayahs.map((a) => (
                       <option key={a.verse_key} value={a.ayah_number}>
-                        আয়াত {toBengaliDigits(a.ayah_number)} ({a.ayah_number})
+                        {t("আয়াত", "Ayah")} {localizeDigits(a.ayah_number, lang)}
                       </option>
                     ))}
                   </select>
@@ -468,7 +477,7 @@ export function SurahPage() {
                       : "border-[var(--border-soft)] text-[var(--text-secondary)]"
                   }`}
                 >
-                  শব্দে শব্দে (WBW)
+                  {t("শব্দে শব্দে (WBW)", "Word-by-Word")}
                 </button>
 
                 <button
@@ -485,7 +494,7 @@ export function SurahPage() {
                       : "border-[var(--border-soft)] text-[var(--text-secondary)]"
                   }`}
                 >
-                  উচ্চারণ
+                  {t("উচ্চারণ", "Transliteration")}
                 </button>
 
                 <button
@@ -501,7 +510,7 @@ export function SurahPage() {
                       : "border-[var(--border-soft)] text-[var(--text-secondary)]"
                   }`}
                 >
-                  বাংলা অনুবাদ
+                  {t("বাংলা অনুবাদ", "Bengali")}
                 </button>
 
                 <button
@@ -527,7 +536,7 @@ export function SurahPage() {
                   aria-label="Toggle reading settings"
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">সেটিংস</span>
+                  <span className="hidden sm:inline">{t("সেটিংস", "Settings")}</span>
                 </button>
               </div>
             </div>
@@ -539,7 +548,7 @@ export function SurahPage() {
                   {readingPrefs.showBengaliTranslation && bnSources.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-bengali font-semibold text-emerald-800 dark:text-[#E0CEBA] mr-1">
-                        বাংলা অনুবাদসমূহ:
+                        {t("বাংলা অনুবাদসমূহ:", "Bengali Translations:")}
                       </span>
                       {bnSources.map((src) => {
                         const active = selectedBnSlugs.has(src.slug);
@@ -549,7 +558,7 @@ export function SurahPage() {
                             type="button"
                             onClick={() => toggleTranslator("bn", src.slug)}
                             aria-pressed={active}
-                            title={src.author_bn || src.author_en}
+                            title={lang === "en" ? src.author_en : src.author_bn || src.author_en}
                             className={`font-bengali inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 border transition-colors cursor-pointer ${
                               active
                                 ? "border-emerald-700/40 bg-emerald-700/12 text-emerald-900 font-semibold dark:border-white/40 dark:bg-white/15 dark:text-[#E0CEBA]"
@@ -557,7 +566,7 @@ export function SurahPage() {
                             }`}
                           >
                             {active && <Check className="h-3 w-3 shrink-0" />}
-                            <span>{src.name_bn}</span>
+                            <span>{lang === "en" ? src.name_en : src.name_bn}</span>
                           </button>
                         );
                       })}
@@ -567,8 +576,8 @@ export function SurahPage() {
                         className="font-bengali rounded-full border border-dashed border-[var(--border-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                       >
                         {bnSources.every((s) => selectedBnSlugs.has(s.slug))
-                          ? "ডিফল্ট"
-                          : `সব (${toBengaliDigits(bnSources.length)})`}
+                          ? t("ডিফল্ট", "Defaults")
+                          : `${t("সব", "All")} (${localizeDigits(bnSources.length, lang)})`}
                       </button>
                     </div>
                   )}
@@ -604,8 +613,8 @@ export function SurahPage() {
                         className="rounded-full border border-dashed border-[var(--border-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                       >
                         {enSources.every((s) => selectedEnSlugs.has(s.slug))
-                          ? "Defaults"
-                          : `All (${enSources.length})`}
+                          ? t("ডিফল্ট", "Defaults")
+                          : `${t("সব", "All")} (${localizeDigits(enSources.length, lang)})`}
                       </button>
                     </div>
                   )}
@@ -624,7 +633,7 @@ export function SurahPage() {
                         updateReadingPrefs({ showWordMeaningBn: e.target.checked })
                       }
                     />
-                    <span>শব্দার্থ (বাংলা)</span>
+                    <span>{t("শব্দার্থ (বাংলা)", "Word Meaning (BN)")}</span>
                   </label>
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                     <input
@@ -634,7 +643,7 @@ export function SurahPage() {
                         updateReadingPrefs({ showWordMeaningEn: e.target.checked })
                       }
                     />
-                    <span>Word Meaning (EN)</span>
+                    <span>{t("শব্দার্থ (English)", "Word Meaning (EN)")}</span>
                   </label>
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                     <input
@@ -644,7 +653,7 @@ export function SurahPage() {
                         updateReadingPrefs({ showTransliterationBn: e.target.checked })
                       }
                     />
-                    <span>বাংলা উচ্চারণ</span>
+                    <span>{t("বাংলা উচ্চারণ", "Bengali Pronunciation")}</span>
                   </label>
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                     <input
@@ -654,7 +663,7 @@ export function SurahPage() {
                         updateReadingPrefs({ showTransliteration: e.target.checked })
                       }
                     />
-                    <span>Latin Transliteration</span>
+                    <span>{t("ইংরেজি উচ্চারণ (Latin)", "Latin Transliteration")}</span>
                   </label>
                 </div>
 
@@ -669,7 +678,7 @@ export function SurahPage() {
                           : ""
                       }`}
                     >
-                      Translation View
+                      {t("আয়াত ভিউ", "Translation View")}
                     </button>
                     <button
                       type="button"
@@ -680,12 +689,14 @@ export function SurahPage() {
                           : ""
                       }`}
                     >
-                      Mushaf Flow
+                      {t("মুসহাফ ভিউ", "Mushaf Flow")}
                     </button>
                   </div>
 
                   <div className="flex items-center gap-1">
-                    <span className="text-[var(--text-secondary)]">আরবি ফন্ট:</span>
+                    <span className="text-[var(--text-secondary)]">
+                      {t("আরবি ফন্ট:", "Arabic Font:")}
+                    </span>
                     <button
                       type="button"
                       onClick={() =>
@@ -727,16 +738,22 @@ export function SurahPage() {
                 {surah.name_arabic}
               </div>
               <h1 className="font-bengali text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
-                সূরা {surah.name_bengali} — {surah.name_simple}
+                {lang === "en"
+                  ? `Surah ${surah.name_simple} — ${surah.name_bengali}`
+                  : `সূরা ${surah.name_bengali} — ${surah.name_simple}`}
               </h1>
               <p className="text-sm text-[var(--text-secondary)]">
                 {surah.name_english} •{" "}
-                {surah.revelation_place === "makkah" ? "মাক্কী (Makkah)" : "মাদানী (Madinah)"} •{" "}
-                {toBengaliDigits(surah.ayah_count)} আয়াত ({surah.ayah_count} Verses)
+                {surah.revelation_place === "makkah"
+                  ? t("মাক্কী (Makkah)", "Makkan (Makkah)")
+                  : t("মাদানী (Madinah)", "Madinan (Madinah)")}{" "}
+                • {localizeDigits(surah.ayah_count, lang)} {t("আয়াত", "Verses")}
               </p>
               {(surah.summary_bn || surah.summary_en) && (
                 <p className="mx-auto max-w-2xl font-bengali text-sm text-[var(--text-secondary)] leading-relaxed pt-1">
-                  {surah.summary_bn || surah.summary_en}
+                  {lang === "en"
+                    ? surah.summary_en || surah.summary_bn
+                    : surah.summary_bn || surah.summary_en}
                 </p>
               )}
 
@@ -773,24 +790,29 @@ export function SurahPage() {
                 className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs cursor-pointer"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                <span>পুনরায় চেষ্টা করুন</span>
+                <span>{t("পুনরায় চেষ্টা করুন", "Try Again")}</span>
               </button>
             </div>
           ) : ayahs.length === 0 ? (
             <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-10 text-center space-y-3">
               <BookOpen className="mx-auto h-10 w-10 text-emerald-700/50 dark:text-[#E0CEBA]/65" />
               <h3 className="font-bengali text-lg font-bold">
-                এই সূরার আয়াতসমূহ এখনো ডাটাবেসে যুক্ত করা হয়নি
+                {t(
+                  "এই সূরার আয়াতসমূহ এখনো ডাটাবেসে যুক্ত করা হয়নি",
+                  "No verses loaded for this Surah yet"
+                )}
               </h3>
               <p className="font-bengali text-sm text-[var(--text-secondary)] max-w-md mx-auto">
-                লোকাল ডাটাবেজ সিড করতে <code>npm run db:seed:local</code> চালান অথবা অ্যাডমিন প্যানেল থেকে
-                আয়াত ও অনুবাদ D1-এ যুক্ত করুন।
+                {t(
+                  "লোকাল ডাটাবেজ সিড করতে npm run db:seed:local চালান অথবা অ্যাডমিন প্যানেল থেকে আয়াত ও অনুবাদ D1-এ যুক্ত করুন।",
+                  "Run npm run db:seed:local or add verses and translations from the Admin Panel."
+                )}
               </p>
               <Link
                 to="/admin"
                 className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs"
               >
-                <span>অ্যাডমিন প্যানেলে যান</span>
+                <span>{t("অ্যাডমিন প্যানেলে যান", "Open Admin Panel")}</span>
               </Link>
             </div>
           ) : readingPrefs.readingMode === "mushaf-clean" ? (
@@ -822,7 +844,7 @@ export function SurahPage() {
                   className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs cursor-pointer"
                 >
                   <Eye className="h-3.5 w-3.5" />
-                  <span>অনুবাদ ও শব্দার্থ ভিউয়ে ফিরুন</span>
+                  <span>{t("অনুবাদ ও শব্দার্থ ভিউয়ে ফিরুন", "Back to Translation View")}</span>
                 </button>
               </div>
             </div>
@@ -834,6 +856,54 @@ export function SurahPage() {
                 const isBookmarked = bookmarks.has(ayah.verse_key);
                 const isCopied = copiedKey === ayah.verse_key;
                 const visibleTranslations = getTranslationsForAyah(ayah);
+
+                const bnBlock = readingPrefs.showBengaliTranslation &&
+                  visibleTranslations.bn.length > 0 && (
+                    <div className="space-y-2.5">
+                      {visibleTranslations.bn.map((tr) => (
+                        <div
+                          key={tr.source_slug}
+                          className="rounded-xl border border-emerald-700/15 bg-emerald-700/[0.03] px-4 py-3 dark:border-white/15 dark:bg-white/[0.03]"
+                        >
+                          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-emerald-800 dark:text-[#E0CEBA]">
+                            <span className="font-bengali">
+                              {lang === "en" ? `Bengali — ${tr.name_en}` : `বাংলা অনুবাদ — ${tr.name_bn}`}
+                            </span>
+                            {(lang === "en" ? tr.author_en : tr.author_bn) && (
+                              <span className="font-bengali font-normal opacity-75">
+                                {lang === "en" ? tr.author_en : tr.author_bn}
+                              </span>
+                            )}
+                          </div>
+                          <p className="font-bengali text-base leading-relaxed text-[var(--text-primary)]">
+                            {tr.translation_text}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  );
+
+                const enBlock = readingPrefs.showEnglishTranslation &&
+                  visibleTranslations.en.length > 0 && (
+                    <div className="space-y-2.5">
+                      {visibleTranslations.en.map((tr) => (
+                        <div
+                          key={tr.source_slug}
+                          className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/35 px-4 py-3"
+                        >
+                          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-secondary)]">
+                            <span>English — {tr.name_en}</span>
+                            {tr.author_en && (
+                              <span className="font-normal opacity-75">{tr.author_en}</span>
+                            )}
+                          </div>
+                          <p className="text-[15px] leading-relaxed text-[var(--text-secondary)]">
+                            {tr.translation_text}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  );
 
                 return (
                   <article
@@ -849,12 +919,14 @@ export function SurahPage() {
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[var(--border-soft)]/70">
                       <div className="flex items-center gap-2">
                         <span className="inline-flex items-center rounded-lg bg-emerald-700/10 px-2.5 py-1 text-xs font-bold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
-                          {ayah.verse_key} • {toBengaliDigits(ayah.surah_number)}:
-                          {toBengaliDigits(ayah.ayah_number)}
+                          {ayah.verse_key}
+                          {lang === "bn"
+                            ? ` • ${localizeDigits(ayah.surah_number, "bn")}:${localizeDigits(ayah.ayah_number, "bn")}`
+                            : ""}
                         </span>
                         <span className="text-[11px] text-[var(--text-secondary)]">
-                          পারা {toBengaliDigits(ayah.juz_number)} • পৃষ্ঠা{" "}
-                          {toBengaliDigits(ayah.page_number)}
+                          {t("পারা", "Juz")} {localizeDigits(ayah.juz_number, lang)} •{" "}
+                          {t("পৃষ্ঠা", "Page")} {localizeDigits(ayah.page_number, lang)}
                         </span>
                       </div>
 
@@ -871,7 +943,7 @@ export function SurahPage() {
                         >
                           <Bookmark className="h-3.5 w-3.5" />
                           <span className="hidden sm:inline">
-                            {isBookmarked ? "সংরক্ষিত" : "বুকমার্ক"}
+                            {isBookmarked ? t("সংরক্ষিত", "Saved") : t("বুকমার্ক", "Bookmark")}
                           </span>
                         </button>
 
@@ -887,7 +959,7 @@ export function SurahPage() {
                             <Copy className="h-3.5 w-3.5" />
                           )}
                           <span className="hidden sm:inline">
-                            {isCopied ? "কপি হয়েছে" : "কপি"}
+                            {isCopied ? t("কপি হয়েছে", "Copied") : t("কপি", "Copy")}
                           </span>
                         </button>
 
@@ -922,13 +994,17 @@ export function SurahPage() {
                     {readingPrefs.showWordByWord && ayah.words && ayah.words.length > 0 && (
                       <div className="mb-5 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 p-3.5">
                         <div className="mb-2.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                          <span>শব্দে শব্দে বিশ্লেষণ (Word-by-Word • ক্লিক করে উচ্চারণ শুনুন)</span>
-                          <span>{toBengaliDigits(ayah.words.length)} শব্দ</span>
+                          <span>
+                            {t(
+                              "শব্দে শব্দে বিশ্লেষণ (Word-by-Word • ক্লিক করে উচ্চারণ শুনুন)",
+                              "Word-by-Word Analysis (Click any word to listen)"
+                            )}
+                          </span>
+                          <span>
+                            {localizeDigits(ayah.words.length, lang)} {t("শব্দ", "words")}
+                          </span>
                         </div>
-                        <div
-                          className="flex flex-wrap gap-2.5 justify-start"
-                          dir="rtl"
-                        >
+                        <div className="flex flex-wrap gap-2.5 justify-start" dir="rtl">
                           {ayah.words.map((word) => (
                             <button
                               key={`${ayah.verse_key}-w-${word.word_position}`}
@@ -958,29 +1034,62 @@ export function SurahPage() {
                               {(readingPrefs.showTransliterationBn ||
                                 readingPrefs.showTransliteration) && (
                                 <div className="mt-1 space-y-0.5">
-                                  {readingPrefs.showTransliterationBn && word.transliteration_bn && (
-                                    <div className="font-bengali text-[11px] font-semibold text-amber-700 dark:text-[#E0CEBA]">
-                                      {word.transliteration_bn}
-                                    </div>
-                                  )}
-                                  {readingPrefs.showTransliteration && word.transliteration && (
-                                    <div className="text-[10px] italic text-[var(--text-secondary)]">
-                                      {word.transliteration}
-                                    </div>
+                                  {lang === "en" ? (
+                                    <>
+                                      {readingPrefs.showTransliteration && word.transliteration && (
+                                        <div className="text-[11px] font-semibold italic text-amber-700 dark:text-[#E0CEBA]">
+                                          {word.transliteration}
+                                        </div>
+                                      )}
+                                      {readingPrefs.showTransliterationBn && word.transliteration_bn && (
+                                        <div className="font-bengali text-[10px] text-[var(--text-secondary)]">
+                                          {word.transliteration_bn}
+                                        </div>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <>
+                                      {readingPrefs.showTransliterationBn && word.transliteration_bn && (
+                                        <div className="font-bengali text-[11px] font-semibold text-amber-700 dark:text-[#E0CEBA]">
+                                          {word.transliteration_bn}
+                                        </div>
+                                      )}
+                                      {readingPrefs.showTransliteration && word.transliteration && (
+                                        <div className="text-[10px] italic text-[var(--text-secondary)]">
+                                          {word.transliteration}
+                                        </div>
+                                      )}
+                                    </>
                                   )}
                                 </div>
                               )}
 
-                              {readingPrefs.showWordMeaningBn && word.meaning_bn && (
-                                <div className="mt-1.5 font-bengali text-xs font-medium text-[var(--text-primary)]">
-                                  {word.meaning_bn}
-                                </div>
-                              )}
-
-                              {readingPrefs.showWordMeaningEn && word.meaning_en && (
-                                <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                                  {word.meaning_en}
-                                </div>
+                              {lang === "en" ? (
+                                <>
+                                  {readingPrefs.showWordMeaningEn && word.meaning_en && (
+                                    <div className="mt-1.5 text-xs font-medium text-[var(--text-primary)]">
+                                      {word.meaning_en}
+                                    </div>
+                                  )}
+                                  {readingPrefs.showWordMeaningBn && word.meaning_bn && (
+                                    <div className="mt-0.5 font-bengali text-[11px] text-[var(--text-secondary)]">
+                                      {word.meaning_bn}
+                                    </div>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  {readingPrefs.showWordMeaningBn && word.meaning_bn && (
+                                    <div className="mt-1.5 font-bengali text-xs font-medium text-[var(--text-primary)]">
+                                      {word.meaning_bn}
+                                    </div>
+                                  )}
+                                  {readingPrefs.showWordMeaningEn && word.meaning_en && (
+                                    <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                                      {word.meaning_en}
+                                    </div>
+                                  )}
+                                </>
                               )}
                             </button>
                           ))}
@@ -994,69 +1103,54 @@ export function SurahPage() {
                         readingPrefs.showTransliteration) && (
                         <div className="rounded-xl bg-[var(--bg-subtle)]/60 px-4 py-2.5 space-y-1">
                           <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-800 dark:text-[#E0CEBA]">
-                            উচ্চারণ (Transliteration)
+                            {t("উচ্চারণ (Transliteration)", "Transliteration")}
                           </div>
-                          {readingPrefs.showTransliterationBn && ayah.transliteration_bn && (
-                            <p className="font-bengali text-sm font-medium text-[var(--text-primary)]">
-                              {ayah.transliteration_bn}
-                            </p>
-                          )}
-                          {readingPrefs.showTransliteration && ayah.transliteration && (
-                            <p className="text-xs italic text-[var(--text-secondary)]">
-                              {ayah.transliteration}
-                            </p>
+                          {lang === "en" ? (
+                            <>
+                              {readingPrefs.showTransliteration && ayah.transliteration && (
+                                <p className="text-sm font-medium italic text-[var(--text-primary)]">
+                                  {ayah.transliteration}
+                                </p>
+                              )}
+                              {readingPrefs.showTransliterationBn && ayah.transliteration_bn && (
+                                <p className="font-bengali text-xs text-[var(--text-secondary)]">
+                                  {ayah.transliteration_bn}
+                                </p>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              {readingPrefs.showTransliterationBn && ayah.transliteration_bn && (
+                                <p className="font-bengali text-sm font-medium text-[var(--text-primary)]">
+                                  {ayah.transliteration_bn}
+                                </p>
+                              )}
+                              {readingPrefs.showTransliteration && ayah.transliteration && (
+                                <p className="text-xs italic text-[var(--text-secondary)]">
+                                  {ayah.transliteration}
+                                </p>
+                              )}
+                            </>
                           )}
                         </div>
                       )}
 
-                      {readingPrefs.showBengaliTranslation && visibleTranslations.bn.length > 0 && (
-                        <div className="space-y-2.5">
-                          {visibleTranslations.bn.map((tr) => (
-                            <div
-                              key={tr.source_slug}
-                              className="rounded-xl border border-emerald-700/15 bg-emerald-700/[0.03] px-4 py-3 dark:border-white/15 dark:bg-white/[0.03]"
-                            >
-                              <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-emerald-800 dark:text-[#E0CEBA]">
-                                <span className="font-bengali">বাংলা অনুবাদ — {tr.name_bn}</span>
-                                {tr.author_bn && (
-                                  <span className="font-bengali font-normal opacity-75">
-                                    {tr.author_bn}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="font-bengali text-base leading-relaxed text-[var(--text-primary)]">
-                                {tr.translation_text}
-                              </p>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {readingPrefs.showEnglishTranslation && visibleTranslations.en.length > 0 && (
-                        <div className="space-y-2.5">
-                          {visibleTranslations.en.map((tr) => (
-                            <div
-                              key={tr.source_slug}
-                              className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/35 px-4 py-3"
-                            >
-                              <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-secondary)]">
-                                <span>English — {tr.name_en}</span>
-                                {tr.author_en && (
-                                  <span className="font-normal opacity-75">{tr.author_en}</span>
-                                )}
-                              </div>
-                              <p className="text-[15px] leading-relaxed text-[var(--text-secondary)]">
-                                {tr.translation_text}
-                              </p>
-                            </div>
-                          ))}
-                        </div>
+                      {lang === "en" ? (
+                        <>
+                          {enBlock}
+                          {bnBlock}
+                        </>
+                      ) : (
+                        <>
+                          {bnBlock}
+                          {enBlock}
+                        </>
                       )}
 
                       {(ayah.tafsir_note_bn || ayah.tafsir_note_en) && (
                         <div className="rounded-xl border-l-4 border-emerald-600 bg-emerald-700/5 px-4 py-2.5 text-sm text-[var(--text-secondary)] dark:border-[#E0CEBA]/60 dark:bg-white/5">
                           <div className="text-[11px] font-bold text-emerald-800 dark:text-[#E0CEBA] mb-0.5">
-                            সংক্ষিপ্ত তাফসীর ও নোট (Editorial Note)
+                            {t("সংক্ষিপ্ত তাফসীর ও নোট (Editorial Note)", "Brief Tafsir & Note")}
                           </div>
                           {ayah.tafsir_note_bn && (
                             <p className="font-bengali">{ayah.tafsir_note_bn}</p>
@@ -1079,7 +1173,9 @@ export function SurahPage() {
                 className="btn-logo-outline inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
               >
                 <ChevronLeft className="h-4 w-4" />
-                <span>পূর্ববর্তী সূরা ({toBengaliDigits(surahNum - 1)})</span>
+                <span>
+                  {t("পূর্ববর্তী সূরা", "Previous Surah")} ({localizeDigits(surahNum - 1, lang)})
+                </span>
               </Link>
             ) : (
               <div />
@@ -1090,7 +1186,9 @@ export function SurahPage() {
                 to={`/surah/${surahNum + 1}`}
                 className="btn-logo inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm"
               >
-                <span>পরবর্তী সূরা ({toBengaliDigits(surahNum + 1)})</span>
+                <span>
+                  {t("পরবর্তী সূরা", "Next Surah")} ({localizeDigits(surahNum + 1, lang)})
+                </span>
                 <ChevronRight className="h-4 w-4" />
               </Link>
             )}

@@ -3,6 +3,12 @@ import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { autoFormatCleanHtml, markdownToHtml, sanitizePostHtml } from "../src/shared/post-html";
 import { latinToBengaliPronunciation } from "../src/shared/transliteration";
+import {
+  instantTranslateBnToEn,
+  instantTranslateHtmlToEn,
+  localizeDigits,
+  toAsciiDigits,
+} from "../src/client/lib/auto-translate";
 
 type TestEnv = Env & { TEST_MIGRATIONS: D1Migration[] };
 const testEnv = env as TestEnv;
@@ -438,5 +444,29 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     ).json()) as typeof fundsData;
     const updatedTarget = afterFunds.funds.find((f) => f.id === targetFund.id);
     expect(updatedTarget?.raised_amount).toBe(initialRaised + 2500);
+  });
+
+  it("instant-translates seeded and custom Bengali content & digits synchronously (< 2ms)", () => {
+    expect(toAsciiDigits("১৬:৯০ — ১,২৩৪")).toBe("16:90 — 1,234");
+    expect(localizeDigits("2:261", "bn")).toBe("২:২৬১");
+    expect(localizeDigits("২:২৬১", "en")).toBe("2:261");
+
+    expect(instantTranslateBnToEn("আমিলুস সালিহাত সম্পাদকীয়")).toBe("Amilus Salihat Editorial");
+    expect(
+      instantTranslateBnToEn("পাঠ করুন আপনার প্রতিপালকের নামে, যিনি সৃষ্টি করেছেন। (সূরা আলাক ৯৬:১)")
+    ).toContain("Recite in the name of your Lord who created.");
+
+    const htmlInput =
+      '<div class="article-card-box"><h3>কুরআন শিক্ষা</h3><p>এতিম ও বিধবা সহায়তা</p></div>';
+    const translatedHtml = instantTranslateHtmlToEn(htmlInput);
+    expect(translatedHtml).toContain('class="article-card-box"');
+    expect(translatedHtml).toContain("Quran education");
+    expect(translatedHtml).toContain("orphans and widows");
+
+    const start = Date.now();
+    for (let i = 0; i < 200; i++) {
+      instantTranslateBnToEn("পবিত্র কুরআন ও শব্দে শব্দে তাদাব্বুর: এতিম ও বিধবা সহায়তা");
+    }
+    expect(Date.now() - start).toBeLessThan(100);
   });
 });

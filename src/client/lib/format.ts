@@ -1,5 +1,11 @@
 import { toBengaliDigits } from "../../shared/transliteration";
-import type { ActivityPillar, FundCategory, PaymentMethod, PaymentStatus } from "../../shared/types";
+import type {
+  ActivityPillar,
+  FundCategory,
+  PaymentMethod,
+  PaymentStatus,
+  SiteLanguage,
+} from "../../shared/types";
 
 export { toBengaliDigits };
 
@@ -16,7 +22,19 @@ const BENGALI_TO_ASCII: Record<string, string> = {
   "৯": "9",
 };
 
-export function formatBdt(amount: number): string {
+export function formatNumber(value: number, lang: SiteLanguage = "bn"): string {
+  const rounded = Math.max(0, Math.round(value));
+  if (lang === "en") {
+    return new Intl.NumberFormat("en-US").format(rounded);
+  }
+  const formatted = new Intl.NumberFormat("en-IN").format(rounded);
+  return toBengaliDigits(formatted);
+}
+
+export function formatBdt(amount: number, lang: SiteLanguage = "bn"): string {
+  if (lang === "en") {
+    return `BDT ${formatNumber(amount, "en")}`;
+  }
   const formatted = new Intl.NumberFormat("en-IN").format(Math.max(0, Math.round(amount)));
   return `৳ ${toBengaliDigits(formatted)}`;
 }
@@ -37,6 +55,16 @@ export const PILLAR_LABELS: Record<ActivityPillar, string> = {
   dawah: "দাওয়াহ ও নৈতিক সমাজ গঠন",
 };
 
+export const PILLAR_LABELS_EN: Record<ActivityPillar, string> = {
+  education: "Quran Education & Research",
+  service: "Humanitarian & Social Welfare",
+  dawah: "Da'wah & Ethical Society",
+};
+
+export function getPillarLabel(pillar: ActivityPillar, lang: SiteLanguage = "bn"): string {
+  return (lang === "en" ? PILLAR_LABELS_EN[pillar] : PILLAR_LABELS[pillar]) ?? pillar;
+}
+
 export const FUND_CATEGORY_LABELS: Record<FundCategory, string> = {
   education: "কুরআন শিক্ষা",
   welfare: "সমাজকল্যাণ",
@@ -46,6 +74,19 @@ export const FUND_CATEGORY_LABELS: Record<FundCategory, string> = {
   general: "সাধারণ তহবিল",
 };
 
+export const FUND_CATEGORY_LABELS_EN: Record<FundCategory, string> = {
+  education: "Quran Education",
+  welfare: "Social Welfare",
+  dawah: "Da'wah",
+  zakat: "Zakat",
+  emergency: "Emergency Relief",
+  general: "General Fund",
+};
+
+export function getFundCategoryLabel(cat: FundCategory, lang: SiteLanguage = "bn"): string {
+  return (lang === "en" ? FUND_CATEGORY_LABELS_EN[cat] : FUND_CATEGORY_LABELS[cat]) ?? cat;
+}
+
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   bkash: "বিকাশ (bKash)",
   nagad: "নগদ (Nagad)",
@@ -54,8 +95,36 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   pledge: "অনুদান অঙ্গীকার",
 };
 
+export const PAYMENT_METHOD_LABELS_EN: Record<PaymentMethod, string> = {
+  bkash: "bKash",
+  nagad: "Nagad",
+  rocket: "Rocket",
+  bank: "Bank Transfer",
+  pledge: "Donation Pledge",
+};
+
+export function getPaymentMethodLabel(
+  method: PaymentMethod,
+  lang: SiteLanguage = "bn"
+): string {
+  return (lang === "en" ? PAYMENT_METHOD_LABELS_EN[method] : PAYMENT_METHOD_LABELS[method]) ?? method;
+}
+
 export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
   pending: "যাচাই অপেক্ষমাণ",
   verified: "গৃহীত ও যাচাইকৃত",
   rejected: "বাতিল",
 };
+
+export const PAYMENT_STATUS_LABELS_EN: Record<PaymentStatus, string> = {
+  pending: "Pending Verification",
+  verified: "Verified & Received",
+  rejected: "Rejected",
+};
+
+export function getPaymentStatusLabel(
+  status: PaymentStatus,
+  lang: SiteLanguage = "bn"
+): string {
+  return (lang === "en" ? PAYMENT_STATUS_LABELS_EN[status] : PAYMENT_STATUS_LABELS[status]) ?? status;
+}

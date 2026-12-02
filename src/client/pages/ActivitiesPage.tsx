@@ -3,10 +3,12 @@ import { Link } from "react-router-dom";
 import { BookOpen, Compass, HeartHandshake } from "lucide-react";
 import type { ActivityPillar, SocialActivity } from "../../shared/types";
 import { ActivityCard } from "../components/ActivityCard";
+import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
-import { PILLAR_LABELS } from "../lib/format";
+import { getPillarLabel } from "../lib/format";
 
 export function ActivitiesPage() {
+  const { lang, t } = useApp();
   const [activities, setActivities] = useState<SocialActivity[]>([]);
   const [loading, setLoading] = useState(true);
   const [pillar, setPillar] = useState<"all" | ActivityPillar>("all");
@@ -28,14 +30,16 @@ export function ActivitiesPage() {
         <div className="space-y-2 max-w-2xl">
           <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-[#E0CEBA]">
             <Compass className="h-4 w-4" />
-            <span>কুরআনের আলোকে সামাজিক কার্যক্রম</span>
+            <span>{t("কুরআনের আলোকে সামাজিক কার্যক্রম", "Quran-Guided Social Programs")}</span>
           </div>
           <h1 className="font-bengali text-3xl sm:text-4xl font-bold text-[var(--text-primary)]">
-            আমিলুস সালিহাত-এর চলমান কার্যক্রমসমূহ
+            {t("আমিলুস সালিহাত-এর চলমান কার্যক্রমসমূহ", "Ongoing Activities of Amilus Salihat")}
           </h1>
           <p className="font-bengali text-sm text-[var(--text-secondary)] leading-relaxed">
-            আমাদের প্রতিটি মানবিক, শিক্ষা ও দাওয়াহ প্রকল্প পবিত্র কুরআনের সুস্পষ্ট নির্দেশনা ও নৈতিক
-            ভিত্তির ওপর পরিচালিত—যাতে ব্যক্তি পরিশুদ্ধির পাশাপাশি একটি কল্যাণময় সমাজ গড়ে ওঠে।
+            {t(
+              "আমাদের প্রতিটি মানবিক, শিক্ষা ও দাওয়াহ প্রকল্প পবিত্র কুরআনের সুস্পষ্ট নির্দেশনা ও নৈতিক ভিত্তির ওপর পরিচালিত—যাতে ব্যক্তি পরিশুদ্ধির পাশাপাশি একটি কল্যাণময় সমাজ গড়ে ওঠে।",
+              "Every humanitarian, education, and outreach initiative operates upon clear Quranic guidance and ethical accountability to uplift both individuals and communities."
+            )}
           </p>
         </div>
 
@@ -44,7 +48,7 @@ export function ActivitiesPage() {
           className="btn-cta inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm shrink-0 self-start"
         >
           <HeartHandshake className="h-4 w-4" />
-          <span>কার্যক্রমে অনুদান দিন</span>
+          <span>{t("কার্যক্রমে অনুদান দিন", "Support Our Work")}</span>
         </Link>
       </div>
 
@@ -57,7 +61,7 @@ export function ActivitiesPage() {
             pillar === "all" ? "btn-logo" : "btn-logo-outline"
           }`}
         >
-          সকল কার্যক্রম
+          {t("সকল কার্যক্রম", "All Programs")}
         </button>
         {(["education", "service", "dawah"] as ActivityPillar[]).map((p) => (
           <button
@@ -68,7 +72,7 @@ export function ActivitiesPage() {
               pillar === p ? "btn-logo" : "btn-logo-outline"
             }`}
           >
-            {PILLAR_LABELS[p]}
+            {getPillarLabel(p, lang)}
           </button>
         ))}
       </div>
@@ -84,7 +88,7 @@ export function ActivitiesPage() {
         </div>
       ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-10 text-center text-sm text-[var(--text-secondary)]">
-          এই বিভাগে এখনো কোনো কার্যক্রম যুক্ত হয়নি।
+          {t("এই বিভাগে এখনো কোনো কার্যক্রম যুক্ত হয়নি।", "No activities found in this pillar yet.")}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
@@ -99,21 +103,31 @@ export function ActivitiesPage() {
         <div className="space-y-1.5 max-w-2xl">
           <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-[#E0CEBA]">
             <BookOpen className="h-4 w-4" />
-            <span>সূরা আন-নাহল (১৬:৯০) ও সূরা আল-মায়িদাহ (৫:২)</span>
+            <span>
+              {t(
+                "সূরা আন-নাহল (১৬:৯০) ও সূরা আল-মায়িদাহ (৫:২)",
+                "Surah An-Nahl (16:90) & Surah Al-Ma'idah (5:2)"
+              )}
+            </span>
           </div>
           <h2 className="font-bengali text-xl font-bold text-[var(--text-primary)]">
-            স্বেচ্ছাসেবক হিসেবে মাঠপর্যায়ে বা কুরআন শিক্ষায় যুক্ত হতে চান?
+            {t(
+              "স্বেচ্ছাসেবক হিসেবে মাঠপর্যায়ে বা কুরআন শিক্ষায় যুক্ত হতে চান?",
+              "Want to volunteer on the field or assist with Quran literacy?"
+            )}
           </h2>
           <p className="font-bengali text-xs sm:text-sm text-[var(--text-secondary)]">
-            ত্রাণ বিতরণ, মক্তব পাঠদান, কুরআনিক লেখালেখি বা কারিগরি সহযোগিতার মাধ্যমে উম্মাহর সেবায় অংশ
-            নিন।
+            {t(
+              "ত্রাণ বিতরণ, মক্তব পাঠদান, কুরআনিক লেখালেখি বা কারিগরি সহযোগিতার মাধ্যমে উম্মাহর সেবায় অংশ নিন।",
+              "Join our relief efforts, maktab teaching, Islamic writing, or technical volunteer teams to serve the community."
+            )}
           </p>
         </div>
         <Link
           to="/get-involved"
           className="btn-logo inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm shrink-0"
         >
-          <span>স্বেচ্ছাসেবক আবেদন করুন</span>
+          <span>{t("স্বেচ্ছাসেবক আবেদন করুন", "Apply as Volunteer")}</span>
         </Link>
       </section>
     </div>

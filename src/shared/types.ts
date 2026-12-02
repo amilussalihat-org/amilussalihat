@@ -1,3 +1,4 @@
+export type SiteLanguage = "bn" | "en";
 export type RevelationPlace = "makkah" | "madinah";
 export type MemberRole = "member" | "admin";
 export type MembershipTier = "free" | "supporter" | "patron";

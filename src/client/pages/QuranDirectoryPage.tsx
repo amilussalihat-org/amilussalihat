@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Bookmark, BookOpen, Search, Sparkles } from "lucide-react";
 import type { QuranSearchResult, Surah } from "../../shared/types";
-import { toBengaliDigits } from "../lib/format";
+import { useApp } from "../context/AppContext";
+import { localizeDigits } from "../lib/auto-translate";
 import { apiFetch } from "../lib/api";
 
 type SurahWithCount = Surah & { loaded_ayahs?: number };
@@ -19,6 +20,7 @@ const QUICK_SURAHS = [
 ];
 
 export function QuranDirectoryPage() {
+  const { lang, t } = useApp();
   const [surahs, setSurahs] = useState<SurahWithCount[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
@@ -82,7 +84,12 @@ export function QuranDirectoryPage() {
       <section className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-6 sm:p-10 text-center space-y-5 shadow-sm">
         <div className="inline-flex items-center gap-2 rounded-full border border-emerald-700/25 bg-emerald-700/10 px-4 py-1 text-xs font-medium text-emerald-800 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
           <Sparkles className="h-3.5 w-3.5" />
-          <span>কুরআনুল কারীম • শব্দে শব্দে অর্থ ও তাদাব্বুর</span>
+          <span>
+            {t(
+              "কুরআনুল কারীম • শব্দে শব্দে অর্থ ও তাদাব্বুর",
+              "The Noble Quran • Word-by-Word Meanings & Tadabbur"
+            )}
+          </span>
         </div>
 
         <p
@@ -94,11 +101,16 @@ export function QuranDirectoryPage() {
         </p>
 
         <h1 className="font-bengali text-3xl sm:text-4xl font-bold text-[var(--text-primary)]">
-          ১১৪ সূরা ও শব্দে শব্দে কুরআন অধ্যয়ন
+          {t(
+            "১১৪ সূরা ও শব্দে শব্দে কুরআন অধ্যয়ন",
+            "114 Surahs & Word-by-Word Quran Study"
+          )}
         </h1>
         <p className="mx-auto max-w-2xl font-bengali text-sm sm:text-base text-[var(--text-secondary)]">
-          কুরআন-ভিত্তিক জীবন ও সমাজ গঠনের প্রথম ধাপ হলো কুরআনের অর্থ বোঝা। যেকোনো সূরা বা আয়াত খুঁজে
-          শব্দার্থ, বাংলা উচ্চারণ ও অনুবাদ পড়ুন।
+          {t(
+            "কুরআন-ভিত্তিক জীবন ও সমাজ গঠনের প্রথম ধাপ হলো কুরআনের অর্থ বোঝা। যেকোনো সূরা বা আয়াত খুঁজে শব্দার্থ, বাংলা উচ্চারণ ও অনুবাদ পড়ুন।",
+            "Understanding the Quran begins with reading its verses thoughtfully. Search any Surah or ayah to explore word-by-word meanings, transliteration, and multiple translations."
+          )}
         </p>
 
         <div className="mx-auto max-w-2xl">
@@ -108,7 +120,10 @@ export function QuranDirectoryPage() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="সূরার নাম, নম্বর বা আয়াত লিখুন (যেমন: আল-ফাতিহা, Mulk, 2:261, 16:90)..."
+              placeholder={t(
+                "সূরার নাম, নম্বর বা আয়াত লিখুন (যেমন: আল-ফাতিহা, Mulk, 2:261, 16:90)...",
+                "Search Surah name, number, or ayah (e.g., Al-Fatihah, Mulk, 2:261, 16:90)..."
+              )}
               className="w-full bg-transparent px-3 py-2.5 text-sm sm:text-base text-slate-900 placeholder:text-slate-500 focus:outline-none dark:text-[#E0CEBA] dark:placeholder:text-[#E0CEBA]/60"
             />
             {query && (
@@ -117,7 +132,7 @@ export function QuranDirectoryPage() {
                 onClick={() => setQuery("")}
                 className="mr-2 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-500 dark:text-[#E0CEBA]/80 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
               >
-                Clear
+                {t("মুছুন", "Clear")}
               </button>
             )}
           </div>
@@ -125,7 +140,7 @@ export function QuranDirectoryPage() {
           {verseMatches.length > 0 && (
             <div className="mt-2 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-3 text-left shadow-xl space-y-2">
               <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                Matching Verses
+                {t("প্রাপ্ত আয়াতসমূহ", "Matching Verses")}
               </div>
               {verseMatches.map((a) => (
                 <button
@@ -136,10 +151,10 @@ export function QuranDirectoryPage() {
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-emerald-700 dark:text-[#E0CEBA]">
-                      {a.surah_name_bengali} ({a.verse_key})
+                      {lang === "en" ? a.surah_name_simple : a.surah_name_bengali} ({a.verse_key})
                     </div>
                     <div className="truncate font-bengali text-xs text-[var(--text-secondary)]">
-                      {a.translation_bn || a.translation_en}
+                      {lang === "en" ? a.translation_en || a.translation_bn : a.translation_bn || a.translation_en}
                     </div>
                   </div>
                   <span className="font-arabic text-base shrink-0">{a.arabic_text.slice(0, 42)}</span>
@@ -157,10 +172,12 @@ export function QuranDirectoryPage() {
               className="btn-logo-outline inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium"
             >
               <span className="text-emerald-800 dark:text-[#E0CEBA] font-bold">
-                {toBengaliDigits(item.number)}.
+                {localizeDigits(item.number, lang)}.
               </span>
-              <span className="font-bengali">{item.labelBn}</span>
-              <span className="opacity-70 hidden sm:inline">({item.labelEn})</span>
+              <span className="font-bengali">{lang === "en" ? item.labelEn : item.labelBn}</span>
+              <span className="opacity-70 hidden sm:inline">
+                ({lang === "en" ? item.labelBn : item.labelEn})
+              </span>
             </Link>
           ))}
         </div>
@@ -174,10 +191,11 @@ export function QuranDirectoryPage() {
             </div>
             <div>
               <div className="text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-[#E0CEBA]">
-                সর্বশেষ পঠিত / Continue Reading
+                {t("সর্বশেষ পঠিত", "Continue Reading")}
               </div>
               <div className="font-bengali text-base font-bold text-[var(--text-primary)]">
-                সূরা {lastRead.name} — আয়াত {toBengaliDigits(lastRead.ayah)}
+                {t("সূরা", "Surah")} {lastRead.name} — {t("আয়াত", "Ayah")}{" "}
+                {localizeDigits(lastRead.ayah, lang)}
               </div>
             </div>
           </div>
@@ -185,7 +203,7 @@ export function QuranDirectoryPage() {
             to={`/surah/${lastRead.surah}?ayah=${lastRead.ayah}`}
             className="btn-logo inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm"
           >
-            <span>পাঠ চালিয়ে যান</span>
+            <span>{t("পাঠ চালিয়ে যান", "Continue Reading")}</span>
             <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
@@ -196,14 +214,17 @@ export function QuranDirectoryPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <h2 className="font-bengali text-2xl font-bold text-[var(--text-primary)] flex items-center gap-2">
             <BookOpen className="h-6 w-6 text-emerald-700 dark:text-[#E0CEBA]" />
-            <span>সূরাসমূহের তালিকা ({toBengaliDigits(filteredSurahs.length)} সূরা)</span>
+            <span>
+              {t("সূরাসমূহের তালিকা", "List of Surahs")} ({localizeDigits(filteredSurahs.length, lang)}{" "}
+              {t("সূরা", "Surahs")})
+            </span>
           </h2>
 
           <div className="inline-flex rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-1 self-start">
             {[
-              { key: "all", label: "সকল (114)" },
-              { key: "makkah", label: "মাক্কী (Makkah)" },
-              { key: "madinah", label: "মাদানী (Madinah)" },
+              { key: "all", labelBn: "সকল (১১৪)", labelEn: "All (114)" },
+              { key: "makkah", labelBn: "মাক্কী", labelEn: "Makkan" },
+              { key: "madinah", labelBn: "মাদানী", labelEn: "Madinan" },
             ].map((tab) => (
               <button
                 key={tab.key}
@@ -215,7 +236,7 @@ export function QuranDirectoryPage() {
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                {tab.label}
+                {t(tab.labelBn, tab.labelEn)}
               </button>
             ))}
           </div>
@@ -232,7 +253,10 @@ export function QuranDirectoryPage() {
           </div>
         ) : filteredSurahs.length === 0 ? (
           <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-10 text-center text-sm text-[var(--text-secondary)]">
-            কোনো সূরা খুঁজে পাওয়া যায়নি। অন্য নাম বা নম্বর দিয়ে চেষ্টা করুন।
+            {t(
+              "কোনো সূরা খুঁজে পাওয়া যায়নি। অন্য নাম বা নম্বর দিয়ে চেষ্টা করুন।",
+              "No Surah matched your search. Try another name or number."
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -244,19 +268,27 @@ export function QuranDirectoryPage() {
               >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-subtle)] text-sm font-bold text-emerald-800 border border-transparent group-hover:bg-emerald-700 group-hover:text-white dark:border-white/15 dark:text-[#E0CEBA] dark:group-hover:bg-[#E0CEBA] dark:group-hover:text-[#23262B] transition-all">
-                    {toBengaliDigits(surah.surah_number)}
+                    {localizeDigits(surah.surah_number, lang)}
                   </div>
                   <div className="min-w-0">
                     <div className="font-bengali text-base font-bold text-[var(--text-primary)] truncate">
-                      {surah.name_bengali}
+                      {lang === "en" ? surah.name_simple : surah.name_bengali}
                     </div>
                     <div className="text-xs font-medium text-[var(--text-secondary)] truncate">
-                      {surah.name_simple} • {surah.name_english}
+                      {lang === "en"
+                        ? `${surah.name_english} • ${surah.name_bengali}`
+                        : `${surah.name_simple} • ${surah.name_english}`}
                     </div>
                     <div className="mt-1 flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
-                      <span>{surah.revelation_place === "makkah" ? "মাক্কী" : "মাদানী"}</span>
+                      <span>
+                        {surah.revelation_place === "makkah"
+                          ? t("মাক্কী", "Makkan")
+                          : t("মাদানী", "Madinan")}
+                      </span>
                       <span>•</span>
-                      <span>{toBengaliDigits(surah.ayah_count)} আয়াত</span>
+                      <span>
+                        {localizeDigits(surah.ayah_count, lang)} {t("আয়াত", "Verses")}
+                      </span>
                     </div>
                   </div>
                 </div>

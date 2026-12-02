@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Calendar, Clock, FileText, Search, User } from "lucide-react";
 import type { Article } from "../../shared/types";
-import { toBengaliDigits } from "../../shared/transliteration";
+import { useApp } from "../context/AppContext";
+import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
 import { apiFetch } from "../lib/api";
 
 export function ArticlesPage() {
+  const { lang, t } = useApp();
   const [articles, setArticles] = useState<Article[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState("all");
@@ -38,13 +40,16 @@ export function ArticlesPage() {
         <div className="space-y-2">
           <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-[#E0CEBA]">
             <FileText className="h-4 w-4" />
-            <span>আমিলুস সালিহাত ব্লগ ও প্রবন্ধ</span>
+            <span>{t("আমিলুস সালিহাত ব্লগ ও প্রবন্ধ", "Amilus Salihat Blog & Articles")}</span>
           </div>
           <h1 className="font-bengali text-3xl sm:text-4xl font-bold text-[var(--text-primary)]">
-            কুরআনিক রিফ্লেকশন ও ইসলামী প্রবন্ধ
+            {t("কুরআনিক রিফ্লেকশন ও ইসলামী প্রবন্ধ", "Quranic Reflections & Islamic Essays")}
           </h1>
           <p className="font-bengali text-sm text-[var(--text-secondary)] max-w-2xl">
-            তাফসীর ভাবনা, শব্দে শব্দে কুরআন শিক্ষার পদ্ধতি এবং দৈনন্দিন আমল বিষয়ে গবেষণামূলক লেখা।
+            {t(
+              "তাফসীর ভাবনা, শব্দে শব্দে কুরআন শিক্ষার পদ্ধতি এবং দৈনন্দিন আমল বিষয়ে গবেষণামূলক লেখা।",
+              "Thoughtful articles on Tadabbur, word-by-word Quran study methods, and practical righteous action."
+            )}
           </p>
         </div>
 
@@ -54,7 +59,7 @@ export function ArticlesPage() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="প্রবন্ধ খুঁজুন..."
+            placeholder={t("প্রবন্ধ খুঁজুন...", "Search articles...")}
             className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] py-2 pl-9 pr-3 text-sm text-[var(--text-primary)] focus:border-emerald-600 dark:focus:border-white/50 focus:outline-none"
           />
         </div>
@@ -71,7 +76,7 @@ export function ArticlesPage() {
               : "btn-logo-outline"
           }`}
         >
-          সকল বিষয় (All)
+          {t("সকল বিষয়", "All Topics")}
         </button>
         {categories.map((cat) => (
           <button
@@ -101,7 +106,10 @@ export function ArticlesPage() {
         </div>
       ) : articles.length === 0 ? (
         <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-12 text-center text-sm text-[var(--text-secondary)]">
-          এই বিভাগে এখনো কোনো প্রকাশিত প্রবন্ধ নেই।
+          {t(
+            "এই বিভাগে এখনো কোনো প্রকাশিত প্রবন্ধ নেই।",
+            "No published articles found in this category yet."
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
@@ -118,25 +126,28 @@ export function ArticlesPage() {
                   </span>
                   <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
                     <Clock className="h-3.5 w-3.5" />
-                    {toBengaliDigits(article.reading_time_minutes)} মিনিট
+                    {localizeDigits(article.reading_time_minutes, lang)}{" "}
+                    {t("মিনিট", "min read")}
                   </span>
                 </div>
 
                 <h2 className="font-bengali text-xl font-bold text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors">
-                  {article.title_bn || article.title}
+                  {lang === "en" ? article.title : article.title_bn || article.title}
                 </h2>
                 <p className="text-xs font-medium text-[var(--text-secondary)]">
-                  {article.title}
+                  {lang === "en" ? article.title_bn || "" : article.title}
                 </p>
                 <p className="font-bengali text-sm text-[var(--text-secondary)] leading-relaxed line-clamp-3">
-                  {article.excerpt}
+                  {lang === "en" ? instantTranslateBnToEn(article.excerpt) : article.excerpt}
                 </p>
               </div>
 
               <div className="mt-5 flex items-center justify-between border-t border-[var(--border-soft)] pt-3 text-xs text-[var(--text-secondary)]">
                 <span className="inline-flex items-center gap-1">
                   <User className="h-3.5 w-3.5" />
-                  {article.author_name}
+                  {lang === "en"
+                    ? instantTranslateBnToEn(article.author_name)
+                    : article.author_name}
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Calendar className="h-3.5 w-3.5" />

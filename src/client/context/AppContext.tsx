@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import type { MemberProfile, ReadingPreferences } from "../../shared/types";
+import type { MemberProfile, ReadingPreferences, SiteLanguage } from "../../shared/types";
 import { apiFetch } from "../lib/api";
 
 type Theme = "light" | "dark";
@@ -21,6 +21,10 @@ const DEFAULT_READING_PREFS: ReadingPreferences = {
 interface AppContextValue {
   theme: Theme;
   toggleTheme: () => void;
+  lang: SiteLanguage;
+  setLang: (next: SiteLanguage) => void;
+  toggleLang: () => void;
+  t: (bn: string, en: string) => string;
   user: MemberProfile | null;
   authLoading: boolean;
   refreshAuth: () => Promise<void>;
@@ -37,6 +41,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return document.documentElement.classList.contains("dark") ? "dark" : "light";
     }
     return "light";
+  });
+
+  const [lang, setLangState] = useState<SiteLanguage>(() => {
+    try {
+      const saved = localStorage.getItem("amilus_lang");
+      if (saved === "en" || saved === "bn") return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    if (typeof document !== "undefined" && document.documentElement.lang === "en") {
+      return "en";
+    }
+    return "bn";
   });
 
   const [user, setUser] = useState<MemberProfile | null>(null);
@@ -79,6 +96,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const setLang = useCallback((next: SiteLanguage) => {
+    setLangState(next);
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = next;
+    }
+    try {
+      localStorage.setItem("amilus_lang", next);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const toggleLang = useCallback(() => {
+    setLangState((prev) => {
+      const next: SiteLanguage = prev === "bn" ? "en" : "bn";
+      if (typeof document !== "undefined") {
+        document.documentElement.lang = next;
+      }
+      try {
+        localStorage.setItem("amilus_lang", next);
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const t = useCallback((bn: string, en: string) => (lang === "en" ? en : bn), [lang]);
+
   const updateReadingPrefs = useCallback((patch: Partial<ReadingPreferences>) => {
     setReadingPrefs((prev) => {
       const next = { ...prev, ...patch };
@@ -112,6 +158,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [refreshAuth]);
 
   useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = lang;
+    }
+  }, [lang]);
+
+  useEffect(() => {
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
       meta.setAttribute("content", theme === "dark" ? "#26292E" : "#FFF3E3");
@@ -123,6 +175,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       value={{
         theme,
         toggleTheme,
+        lang,
+        setLang,
+        toggleLang,
+        t,
         user,
         authLoading,
         refreshAuth,
