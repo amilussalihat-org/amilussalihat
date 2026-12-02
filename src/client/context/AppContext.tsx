@@ -160,6 +160,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (typeof document !== "undefined") {
       document.documentElement.lang = lang;
+      document.title =
+        lang === "en"
+          ? "Amilus Salihat — Al-Quran, Word-by-Word & Social Welfare"
+          : "আমিলুস সালিহাত | Amilus Salihat — Al-Quran, Word-by-Word & Reflections";
     }
   }, [lang]);
 

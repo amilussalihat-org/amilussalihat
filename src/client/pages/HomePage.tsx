@@ -846,7 +846,7 @@ export function HomePage() {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-xs">
                     <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
-                      {article.category}
+                      {lang === "en" ? instantTranslateBnToEn(article.category) : article.category}
                     </span>
                     <span className="text-[var(--text-secondary)]">
                       {formatNumber(article.reading_time_minutes, lang)}{" "}

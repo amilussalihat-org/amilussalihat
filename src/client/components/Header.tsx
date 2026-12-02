@@ -86,7 +86,7 @@ export function Header() {
   }, [searchQuery, searchOpen]);
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `inline-flex items-center gap-1 xl:gap-1.5 px-2 xl:px-3 py-1.5 xl:py-2 rounded-lg text-[13px] xl:text-sm font-medium whitespace-nowrap shrink-0 border transition-colors ${
+    `inline-flex items-center gap-1 xl:gap-1.5 px-1.5 xl:px-2.5 py-1.5 xl:py-2 rounded-lg text-[13px] xl:text-sm font-medium whitespace-nowrap shrink-0 border transition-colors ${
       isActive
         ? "bg-emerald-700/10 text-emerald-800 border-transparent dark:bg-white/10 dark:text-[#E0CEBA] dark:border-white/25"
         : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/5"
@@ -117,8 +117,8 @@ export function Header() {
               >
                 {t("আমিলুস সালিহাত", "Amilus Salihat")}
               </div>
-              <div className="text-[10px] xl:text-[11px] font-semibold uppercase tracking-widest text-amber-700 dark:text-[#E0CEBA] whitespace-nowrap">
-                {t("Amilus Salihat", "Faith & Righteous Action")}
+              <div className="text-[10px] xl:text-[11px] font-semibold uppercase tracking-wider text-amber-700 dark:text-[#E0CEBA] whitespace-nowrap">
+                {t("Amilus Salihat", "Quran & Welfare")}
               </div>
             </div>
           </Link>

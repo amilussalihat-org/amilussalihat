@@ -74,7 +74,7 @@ export function ArticleDetailPage() {
       <header className="space-y-4 border-b border-[var(--border-soft)] pb-6">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="rounded-full bg-amber-500/15 px-3 py-1 font-semibold text-amber-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
-            {article.category}
+            {lang === "en" ? instantTranslateBnToEn(article.category) : article.category}
           </span>
           {article.is_published === 0 && (
             <span className="rounded-full bg-rose-500/15 px-3 py-1 font-semibold text-rose-700 dark:border dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">

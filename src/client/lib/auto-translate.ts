@@ -479,6 +479,7 @@ const GLOSSARY_PAIRS: ReadonlyArray<[string, string]> = [
   ["সকাল", "morning"],
   ["সন্ধ্যা", "evening"],
   ["রাত", "night"],
+  ["নফস", "Self / Nafs"],
 ];
 
 const SORTED_GLOSSARY = [...GLOSSARY_PAIRS].sort((a, b) => b[0].length - a[0].length);

@@ -89,7 +89,7 @@ export function ArticlesPage() {
                 : "btn-logo-outline"
             }`}
           >
-            {cat}
+            {lang === "en" ? instantTranslateBnToEn(cat) : cat}
           </button>
         ))}
       </div>
@@ -122,7 +122,7 @@ export function ArticlesPage() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
-                    {article.category}
+                    {lang === "en" ? instantTranslateBnToEn(article.category) : article.category}
                   </span>
                   <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
                     <Clock className="h-3.5 w-3.5" />
