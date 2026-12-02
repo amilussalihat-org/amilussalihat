@@ -1,6 +1,7 @@
 import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
+import { autoFormatCleanHtml, markdownToHtml, sanitizePostHtml } from "../src/shared/post-html";
 import { latinToBengaliPronunciation } from "../src/shared/transliteration";
 
 type TestEnv = Env & { TEST_MIGRATIONS: D1Migration[] };
@@ -292,6 +293,53 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
   it("converts Quranic transliteration cleanly into Bengali pronunciation", () => {
     expect(latinToBengaliPronunciation("bis'mi l-lahi l-raḥmāni l-raḥīmi")).toContain("বিসমি");
     expect(latinToBengaliPronunciation("bis'mi l-lahi l-raḥmāni l-raḥīmi")).toContain("ল্লাহি");
+  });
+
+  it("sanitizes rich article HTML, auto-cleans formatting, and preserves card boxes in D1", async () => {
+    const rawDirty = `<h2 style="color:red" onclick="alert(1)">মূল আলোচনা</h2><div class="article-card-box"><h3>কার্ড</h3><p>তাদাব্বুর&nbsp;পাঠ</p></div><script>alert('xss')</script><p><br></p>`;
+    const cleaned = autoFormatCleanHtml(rawDirty);
+    expect(cleaned).toContain("<h2>মূল আলোচনা</h2>");
+    expect(cleaned).toContain('<div class="article-card-box">');
+    expect(cleaned).not.toContain("onclick");
+    expect(cleaned).not.toContain("<script");
+    expect(cleaned).not.toContain("style=");
+
+    const mdHtml = sanitizePostHtml(markdownToHtml("# শিরোনাম\n- প্রথম **পয়েন্ট**\n> উদ্ধৃতি"));
+    expect(mdHtml).toContain("<h1>শিরোনাম</h1>");
+    expect(mdHtml).toContain("<ul>");
+    expect(mdHtml).toContain("<strong>পয়েন্ট</strong>");
+    expect(mdHtml).toContain("<blockquote>");
+
+    const loginRes = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    const adminCookie = extractSessionCookie(loginRes);
+
+    const richRes = await exports.default.fetch("http://example.com/api/admin/articles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        title: "Rich Editor Sanitization Test",
+        title_bn: "রিচ এডিটর পরীক্ষা",
+        content: rawDirty,
+        is_published: true,
+      }),
+    });
+    expect(richRes.status).toBe(201);
+    const created = (await richRes.json()) as { article: { id: number; content: string } };
+    expect(created.article.content).toContain('<div class="article-card-box">');
+    expect(created.article.content).not.toContain("<script");
+    expect(created.article.content).not.toContain("onclick");
+
+    await exports.default.fetch(`http://example.com/api/admin/articles/${created.article.id}`, {
+      method: "DELETE",
+      headers: { Cookie: adminCookie },
+    });
   });
 
   it("serves Quran-guided funds & activities and processes donation receipts + admin verification", async () => {

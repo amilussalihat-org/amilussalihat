@@ -33,7 +33,9 @@ import type {
   VolunteerApplication,
   VolunteerStatus,
 } from "../../shared/types";
+import { ensureEditorHtml, stripHtmlToText } from "../../shared/post-html";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
+import { RichTextEditor } from "../components/RichTextEditor";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
 import {
@@ -331,7 +333,7 @@ export function AdminPage() {
       category: art.category,
       author_name: art.author_name,
       excerpt: art.excerpt,
-      content: art.content,
+      content: ensureEditorHtml(art.content),
       is_published: art.is_published === 1,
     });
     setArticleStatus(null);
@@ -462,6 +464,10 @@ export function AdminPage() {
 
   async function handleSaveArticle(e: FormEvent) {
     e.preventDefault();
+    if (stripHtmlToText(articleForm.content).length < 10) {
+      setArticleStatus("প্রবন্ধের মূল লেখা অন্তত ১০ অক্ষরের হতে হবে।");
+      return;
+    }
     setArticleSaving(true);
     setArticleStatus(null);
     try {
@@ -1411,7 +1417,7 @@ export function AdminPage() {
                     className="btn-logo-outline inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs cursor-pointer"
                   >
                     <Eye className="h-3.5 w-3.5" />
-                    <span>{previewMarkdown ? "Edit Markdown" : "Preview"}</span>
+                    <span>{previewMarkdown ? "এডিটরে ফিরুন" : "প্রিভিউ দেখুন"}</span>
                   </button>
                   {articleStatus && (
                     <span className="text-xs font-semibold text-emerald-700 dark:text-[#E0CEBA]">
@@ -1503,20 +1509,21 @@ export function AdminPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold mb-1">
-                  Article Content (Markdown supported) *
+                <label className="font-bengali block text-xs font-semibold mb-1.5">
+                  পোস্ট / প্রবন্ধের মূল লেখা (Rich Text ও HTML কোড এডিটর) *
                 </label>
                 {previewMarkdown ? (
-                  <div className="min-h-[260px] rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-5">
+                  <div className="min-h-[340px] rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-6">
                     <MarkdownRenderer content={articleForm.content} />
                   </div>
                 ) : (
-                  <textarea
-                    rows={12}
-                    required
+                  <RichTextEditor
                     value={articleForm.content}
-                    onChange={(e) => setArticleForm({ ...articleForm, content: e.target.value })}
-                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm font-mono"
+                    onChange={(nextContent) =>
+                      setArticleForm((prev) => ({ ...prev, content: nextContent }))
+                    }
+                    editorKey={editingArticleId}
+                    placeholder="এখানে প্রবন্ধ লিখুন — হেডিং (H1-H3), তালিকা, উদ্ধৃতি, কার্ড বক্স ও অটো ফরম্যাট ক্লিন ব্যবহার করতে পারেন..."
                   />
                 )}
               </div>

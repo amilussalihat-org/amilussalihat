@@ -13,6 +13,7 @@ import type {
   VolunteerApplication,
 } from "../../shared/types";
 import { type AppEnv, requireAdmin } from "../lib/auth";
+import { looksLikeHtml, sanitizePostHtml, stripHtmlToText } from "../../shared/post-html";
 import {
   buildFallbackTranslationsForAyah,
   hydrateSurahIntoDb,
@@ -101,8 +102,12 @@ function toSlug(input: string): string {
 }
 
 function estimateReadingMinutes(content: string): number {
-  const words = content.trim().split(/\s+/).filter(Boolean).length;
+  const words = stripHtmlToText(content).split(/\s+/).filter(Boolean).length;
   return Math.max(1, Math.ceil(words / 180));
+}
+
+function cleanArticleBody(raw: string): string {
+  return looksLikeHtml(raw) ? sanitizePostHtml(raw) : raw;
 }
 
 // GET /api/admin/overview - Dashboard summary stats
@@ -581,7 +586,8 @@ adminRoutes.post("/articles", async (c) => {
     slug = `${slug}-${Date.now().toString(36)}`;
   }
 
-  const readingTime = d.reading_time_minutes ?? estimateReadingMinutes(d.content);
+  const cleanContent = cleanArticleBody(d.content);
+  const readingTime = d.reading_time_minutes ?? estimateReadingMinutes(cleanContent);
   const publishedAt = d.is_published ? new Date().toISOString() : null;
 
   const res = await c.env.DB.prepare(
@@ -595,7 +601,7 @@ adminRoutes.post("/articles", async (c) => {
       d.title,
       d.title_bn,
       d.excerpt,
-      d.content,
+      cleanContent,
       d.category,
       d.cover_image,
       d.author_name,
@@ -633,7 +639,8 @@ adminRoutes.put("/articles/:id", async (c) => {
 
   const d = parsed.data;
   const nextSlug = d.slug || existing.slug;
-  const readingTime = d.reading_time_minutes ?? estimateReadingMinutes(d.content);
+  const cleanContent = cleanArticleBody(d.content);
+  const readingTime = d.reading_time_minutes ?? estimateReadingMinutes(cleanContent);
   const isPublishedInt = d.is_published ? 1 : 0;
   const publishedAt =
     isPublishedInt === 1 ? existing.published_at || new Date().toISOString() : existing.published_at;
@@ -659,7 +666,7 @@ adminRoutes.put("/articles/:id", async (c) => {
       d.title,
       d.title_bn,
       d.excerpt,
-      d.content,
+      cleanContent,
       d.category,
       d.cover_image,
       d.author_name,
