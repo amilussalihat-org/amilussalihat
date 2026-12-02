@@ -3,6 +3,7 @@ import { z } from "zod";
 import type {
   Article,
   Ayah,
+  AyahTranslation,
   AyahWord,
   DonationFund,
   DonationRecord,
@@ -12,7 +13,11 @@ import type {
   VolunteerApplication,
 } from "../../shared/types";
 import { type AppEnv, requireAdmin } from "../lib/auth";
-import { hydrateSurahIntoDb } from "../lib/quran-hydrator";
+import {
+  buildFallbackTranslationsForAyah,
+  hydrateSurahIntoDb,
+  loadActiveTranslationSources,
+} from "../lib/quran-hydrator";
 
 export const adminRoutes = new Hono<AppEnv>();
 
@@ -41,6 +46,11 @@ const wordInputSchema = z.object({
   audio_url: z.string().optional().default(""),
 });
 
+const ayahTranslationInputSchema = z.object({
+  source_slug: z.string().trim().min(1),
+  translation_text: z.string().default(""),
+});
+
 const updateAyahSchema = z.object({
   arabic_text: z.string().trim().min(1),
   transliteration: z.string().optional().default(""),
@@ -50,6 +60,7 @@ const updateAyahSchema = z.object({
   tafsir_note_bn: z.string().optional().default(""),
   tafsir_note_en: z.string().optional().default(""),
   words: z.array(wordInputSchema).optional(),
+  translations: z.array(ayahTranslationInputSchema).optional(),
 });
 
 const createAyahSchema = updateAyahSchema.extend({
@@ -100,6 +111,7 @@ adminRoutes.get("/overview", async (c) => {
        (SELECT COUNT(*) FROM surahs) AS total_surahs,
        (SELECT COUNT(DISTINCT surah_number) FROM ayahs) AS loaded_surahs,
        (SELECT COUNT(*) FROM ayahs) AS total_ayahs,
+       (SELECT COUNT(*) FROM ayah_translations) AS total_translations,
        (SELECT COUNT(*) FROM ayah_words) AS total_words,
        (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
        (SELECT COUNT(*) FROM articles WHERE is_published = 0) AS draft_articles,
@@ -192,6 +204,10 @@ adminRoutes.post("/ayahs", async (c) => {
 
   const d = parsed.data;
   const verseKey = `${d.surah_number}:${d.ayah_number}`;
+  const taisirulInput = d.translations?.find((t) => t.source_slug === "taisirul")?.translation_text?.trim();
+  const saheehInput = d.translations?.find((t) => t.source_slug === "saheeh")?.translation_text?.trim();
+  const primaryBn = d.translation_bn?.trim() ? d.translation_bn : (taisirulInput ?? "");
+  const primaryEn = d.translation_en?.trim() ? d.translation_en : (saheehInput ?? "");
 
   await c.env.DB.prepare(
     `INSERT INTO ayahs (
@@ -220,8 +236,8 @@ adminRoutes.post("/ayahs", async (c) => {
       d.arabic_text,
       d.transliteration,
       d.transliteration_bn,
-      d.translation_bn,
-      d.translation_en,
+      primaryBn,
+      primaryEn,
       d.tafsir_note_bn,
       d.tafsir_note_en
     )
@@ -231,21 +247,18 @@ adminRoutes.post("/ayahs", async (c) => {
     .bind(verseKey)
     .first<Ayah>();
 
-  if (savedAyah && d.words) {
-    await replaceAyahWords(c.env.DB, savedAyah, d.words);
+  if (savedAyah) {
+    if (d.words) {
+      await replaceAyahWords(c.env.DB, savedAyah, d.words);
+    }
+    await syncAyahTranslationsInDb(c.env.DB, savedAyah, {
+      translation_bn: primaryBn,
+      translation_en: primaryEn,
+      translations: d.translations,
+    });
   }
 
-  const words = savedAyah
-    ? (
-        await c.env.DB.prepare(
-          "SELECT * FROM ayah_words WHERE ayah_id = ? ORDER BY word_position ASC"
-        )
-          .bind(savedAyah.id)
-          .all<AyahWord>()
-      ).results
-    : [];
-
-  return c.json({ ayah: savedAyah ? { ...savedAyah, words } : null }, 201);
+  return c.json({ ayah: savedAyah ? await loadSingleAyahWithDetails(c.env.DB, savedAyah.id) : null }, 201);
 });
 
 async function replaceAyahWords(
@@ -284,7 +297,120 @@ async function replaceAyahWords(
   }
 }
 
-// PUT /api/admin/ayahs/:id - Live edit an Ayah and its Word-by-Word meanings in D1
+async function syncAyahTranslationsInDb(
+  db: D1Database,
+  ayah: Pick<Ayah, "id" | "surah_number" | "ayah_number" | "verse_key">,
+  input: {
+    translation_bn?: string;
+    translation_en?: string;
+    translations?: Array<{ source_slug: string; translation_text: string }>;
+  }
+): Promise<void> {
+  const sources = await loadActiveTranslationSources(db);
+  const sourceBySlug = new Map(sources.map((s) => [s.slug, s]));
+  const stmts: D1PreparedStatement[] = [];
+
+  if (input.translations && input.translations.length > 0) {
+    for (const tr of input.translations) {
+      const src = sourceBySlug.get(tr.source_slug);
+      if (!src) continue;
+      const text = tr.translation_text.trim();
+      if (!text) {
+        stmts.push(
+          db
+            .prepare("DELETE FROM ayah_translations WHERE ayah_id = ? AND source_slug = ?")
+            .bind(ayah.id, src.slug)
+        );
+      } else {
+        stmts.push(
+          db
+            .prepare(
+              `INSERT INTO ayah_translations (ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(ayah_id, source_slug) DO UPDATE SET
+                 translation_text = excluded.translation_text,
+                 updated_at = datetime('now')`
+            )
+            .bind(
+              ayah.id,
+              ayah.surah_number,
+              ayah.ayah_number,
+              ayah.verse_key,
+              src.slug,
+              src.language,
+              text
+            )
+        );
+      }
+    }
+  }
+
+  // Always keep primary translation_bn/en synced in ayah_translations when present
+  const hasTaisirulInArray = input.translations?.some((t) => t.source_slug === "taisirul");
+  if (!hasTaisirulInArray && input.translation_bn?.trim() && sourceBySlug.has("taisirul")) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO ayah_translations (ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text)
+           VALUES (?, ?, ?, ?, 'taisirul', 'bn', ?)
+           ON CONFLICT(ayah_id, source_slug) DO UPDATE SET
+             translation_text = excluded.translation_text,
+             updated_at = datetime('now')`
+        )
+        .bind(ayah.id, ayah.surah_number, ayah.ayah_number, ayah.verse_key, input.translation_bn.trim())
+    );
+  }
+
+  const hasSaheehInArray = input.translations?.some((t) => t.source_slug === "saheeh");
+  if (!hasSaheehInArray && input.translation_en?.trim() && sourceBySlug.has("saheeh")) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO ayah_translations (ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text)
+           VALUES (?, ?, ?, ?, 'saheeh', 'en', ?)
+           ON CONFLICT(ayah_id, source_slug) DO UPDATE SET
+             translation_text = excluded.translation_text,
+             updated_at = datetime('now')`
+        )
+        .bind(ayah.id, ayah.surah_number, ayah.ayah_number, ayah.verse_key, input.translation_en.trim())
+    );
+  }
+
+  for (let i = 0; i < stmts.length; i += 40) {
+    await db.batch(stmts.slice(i, i + 40));
+  }
+}
+
+async function loadSingleAyahWithDetails(db: D1Database, ayahId: number): Promise<Ayah | null> {
+  const [ayah, wordsRes, transRes, sources] = await Promise.all([
+    db.prepare("SELECT * FROM ayahs WHERE id = ?").bind(ayahId).first<Ayah>(),
+    db
+      .prepare("SELECT * FROM ayah_words WHERE ayah_id = ? ORDER BY word_position ASC")
+      .bind(ayahId)
+      .all<AyahWord>(),
+    db
+      .prepare(
+        `SELECT at.source_slug, at.language, ts.name_bn, ts.name_en,
+                ts.author_bn, ts.author_en, at.translation_text
+         FROM ayah_translations at
+         JOIN translation_sources ts ON ts.slug = at.source_slug
+         WHERE at.ayah_id = ? AND ts.is_active = 1
+         ORDER BY ts.language ASC, ts.sort_order ASC`
+      )
+      .bind(ayahId)
+      .all<AyahTranslation>(),
+    loadActiveTranslationSources(db),
+  ]);
+
+  if (!ayah) return null;
+  return {
+    ...ayah,
+    words: wordsRes.results,
+    translations: buildFallbackTranslationsForAyah(ayah, transRes.results, sources),
+  };
+}
+
+// PUT /api/admin/ayahs/:id - Live edit an Ayah, its translations, and its Word-by-Word meanings in D1
 adminRoutes.put("/ayahs/:id", async (c) => {
   const ayahId = Number.parseInt(c.req.param("id"), 10);
   if (!Number.isInteger(ayahId) || ayahId <= 0) {
@@ -306,6 +432,11 @@ adminRoutes.put("/ayahs/:id", async (c) => {
   }
 
   const d = parsed.data;
+  const taisirulFromArray = d.translations?.find((t) => t.source_slug === "taisirul")?.translation_text?.trim();
+  const saheehFromArray = d.translations?.find((t) => t.source_slug === "saheeh")?.translation_text?.trim();
+  const primaryBn = taisirulFromArray || d.translation_bn;
+  const primaryEn = saheehFromArray || d.translation_en;
+
   await c.env.DB.prepare(
     `UPDATE ayahs SET
        arabic_text = ?,
@@ -322,8 +453,8 @@ adminRoutes.put("/ayahs/:id", async (c) => {
       d.arabic_text,
       d.transliteration,
       d.transliteration_bn,
-      d.translation_bn,
-      d.translation_en,
+      primaryBn,
+      primaryEn,
       d.tafsir_note_bn,
       d.tafsir_note_en,
       ayahId
@@ -334,14 +465,13 @@ adminRoutes.put("/ayahs/:id", async (c) => {
     await replaceAyahWords(c.env.DB, existing, d.words);
   }
 
-  const [updatedAyah, wordsRes] = await Promise.all([
-    c.env.DB.prepare("SELECT * FROM ayahs WHERE id = ?").bind(ayahId).first<Ayah>(),
-    c.env.DB.prepare("SELECT * FROM ayah_words WHERE ayah_id = ? ORDER BY word_position ASC")
-      .bind(ayahId)
-      .all<AyahWord>(),
-  ]);
+  await syncAyahTranslationsInDb(c.env.DB, existing, {
+    translation_bn: primaryBn,
+    translation_en: primaryEn,
+    translations: d.translations,
+  });
 
-  return c.json({ ayah: updatedAyah ? { ...updatedAyah, words: wordsRes.results } : null });
+  return c.json({ ayah: await loadSingleAyahWithDetails(c.env.DB, ayahId) });
 });
 
 // DELETE /api/admin/ayahs/:id - Remove an Ayah

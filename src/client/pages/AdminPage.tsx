@@ -29,6 +29,7 @@ import type {
   SocialActivity,
   Subscriber,
   Surah,
+  TranslationSource,
   VolunteerApplication,
   VolunteerStatus,
 } from "../../shared/types";
@@ -106,6 +107,7 @@ export function AdminPage() {
   );
   const [surahMeta, setSurahMeta] = useState<Surah | null>(null);
   const [ayahs, setAyahs] = useState<Ayah[]>([]);
+  const [translationSources, setTranslationSources] = useState<TranslationSource[]>([]);
   const [selectedAyahId, setSelectedAyahId] = useState<number | "new" | null>(null);
   const [ayahDraft, setAyahDraft] = useState<{
     surah_number: number;
@@ -117,6 +119,7 @@ export function AdminPage() {
     translation_en: string;
     tafsir_note_bn: string;
     tafsir_note_en: string;
+    translations: Record<string, string>;
     words: Array<Omit<AyahWord, "id" | "ayah_id" | "surah_number" | "ayah_number"> & { id?: number }>;
   } | null>(null);
   const [quranSaving, setQuranSaving] = useState(false);
@@ -183,9 +186,14 @@ export function AdminPage() {
   const loadSurahForEditor = useCallback(
     async (num: number) => {
       if (!isAdmin) return;
-      const res = await apiFetch<{ surah: Surah; ayahs: Ayah[] }>(`/api/surahs/${num}`);
+      const res = await apiFetch<{
+        surah: Surah;
+        ayahs: Ayah[];
+        translation_sources?: TranslationSource[];
+      }>(`/api/surahs/${num}`);
       setSurahMeta(res.surah);
       setAyahs(res.ayahs);
+      setTranslationSources(res.translation_sources ?? []);
 
       const paramAyahNum = Number.parseInt(searchParams.get("ayah") ?? "0", 10);
       const targetAyah =
@@ -194,7 +202,7 @@ export function AdminPage() {
           : undefined) ?? res.ayahs[0];
 
       if (targetAyah) {
-        selectAyahForEdit(targetAyah);
+        selectAyahForEdit(targetAyah, res.translation_sources);
       } else {
         setSelectedAyahId(null);
         setAyahDraft(null);
@@ -256,7 +264,16 @@ export function AdminPage() {
     setSearchParams({ tab: next });
   }
 
-  function selectAyahForEdit(ayah: Ayah) {
+  function selectAyahForEdit(ayah: Ayah, sourcesOverride?: TranslationSource[]) {
+    const activeSources = sourcesOverride ?? translationSources;
+    const transMap: Record<string, string> = {};
+    for (const s of activeSources) transMap[s.slug] = "";
+    for (const t of ayah.translations ?? []) {
+      transMap[t.source_slug] = t.translation_text;
+    }
+    if (!transMap.taisirul && ayah.translation_bn) transMap.taisirul = ayah.translation_bn;
+    if (!transMap.saheeh && ayah.translation_en) transMap.saheeh = ayah.translation_en;
+
     setSelectedAyahId(ayah.id);
     setAyahDraft({
       surah_number: ayah.surah_number,
@@ -264,10 +281,11 @@ export function AdminPage() {
       arabic_text: ayah.arabic_text,
       transliteration: ayah.transliteration,
       transliteration_bn: ayah.transliteration_bn,
-      translation_bn: ayah.translation_bn,
-      translation_en: ayah.translation_en,
+      translation_bn: transMap.taisirul ?? ayah.translation_bn,
+      translation_en: transMap.saheeh ?? ayah.translation_en,
       tafsir_note_bn: ayah.tafsir_note_bn ?? "",
       tafsir_note_en: ayah.tafsir_note_en ?? "",
+      translations: transMap,
       words: (ayah.words ?? []).map((w) => ({
         id: w.id,
         word_position: w.word_position,
@@ -284,6 +302,9 @@ export function AdminPage() {
 
   function startNewAyah() {
     const nextNum = ayahs.length > 0 ? Math.max(...ayahs.map((a) => a.ayah_number)) + 1 : 1;
+    const emptyTrans: Record<string, string> = {};
+    for (const s of translationSources) emptyTrans[s.slug] = "";
+
     setSelectedAyahId("new");
     setAyahDraft({
       surah_number: selectedSurahNum,
@@ -295,6 +316,7 @@ export function AdminPage() {
       translation_en: "",
       tafsir_note_bn: "",
       tafsir_note_en: "",
+      translations: emptyTrans,
       words: [],
     });
     setQuranStatus(null);
@@ -403,6 +425,14 @@ export function AdminPage() {
     try {
       const payload = {
         ...ayahDraft,
+        translation_bn: ayahDraft.translations.taisirul ?? ayahDraft.translation_bn,
+        translation_en: ayahDraft.translations.saheeh ?? ayahDraft.translation_en,
+        translations: Object.entries(ayahDraft.translations).map(
+          ([source_slug, translation_text]) => ({
+            source_slug,
+            translation_text,
+          })
+        ),
         words: ayahDraft.words.map((w, idx) => ({
           ...w,
           word_position: idx + 1,
@@ -1008,34 +1038,109 @@ export function AdminPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div>
-                      <label className="block text-xs font-semibold mb-1">
-                        বাংলা অনুবাদ (Bengali Translation)
-                      </label>
-                      <textarea
-                        rows={3}
-                        value={ayahDraft.translation_bn}
-                        onChange={(e) =>
-                          setAyahDraft({ ...ayahDraft, translation_bn: e.target.value })
-                        }
-                        className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
-                      />
+                  {translationSources.length > 0 ? (
+                    <div className="space-y-4">
+                      <div>
+                        <div className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-[#E0CEBA] mb-2">
+                          বাংলা অনুবাদসমূহ (Bengali Translations in D1)
+                        </div>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          {translationSources
+                            .filter((s) => s.language === "bn")
+                            .map((src) => (
+                              <div key={src.slug}>
+                                <label className="block text-xs font-semibold mb-1">
+                                  {src.name_bn}{" "}
+                                  <span className="font-normal text-[var(--text-secondary)]">
+                                    ({src.author_bn})
+                                  </span>
+                                </label>
+                                <textarea
+                                  rows={3}
+                                  value={ayahDraft.translations[src.slug] ?? ""}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setAyahDraft({
+                                      ...ayahDraft,
+                                      translation_bn:
+                                        src.slug === "taisirul" ? val : ayahDraft.translation_bn,
+                                      translations: {
+                                        ...ayahDraft.translations,
+                                        [src.slug]: val,
+                                      },
+                                    });
+                                  }}
+                                  className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                                />
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-2">
+                          English Translations in D1
+                        </div>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          {translationSources
+                            .filter((s) => s.language === "en")
+                            .map((src) => (
+                              <div key={src.slug}>
+                                <label className="block text-xs font-semibold mb-1">
+                                  {src.name_en}
+                                </label>
+                                <textarea
+                                  rows={3}
+                                  value={ayahDraft.translations[src.slug] ?? ""}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setAyahDraft({
+                                      ...ayahDraft,
+                                      translation_en:
+                                        src.slug === "saheeh" ? val : ayahDraft.translation_en,
+                                      translations: {
+                                        ...ayahDraft.translations,
+                                        [src.slug]: val,
+                                      },
+                                    });
+                                  }}
+                                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                                />
+                              </div>
+                            ))}
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold mb-1">
-                        English Translation
-                      </label>
-                      <textarea
-                        rows={3}
-                        value={ayahDraft.translation_en}
-                        onChange={(e) =>
-                          setAyahDraft({ ...ayahDraft, translation_en: e.target.value })
-                        }
-                        className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
-                      />
+                  ) : (
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">
+                          বাংলা অনুবাদ (Bengali Translation)
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={ayahDraft.translation_bn}
+                          onChange={(e) =>
+                            setAyahDraft({ ...ayahDraft, translation_bn: e.target.value })
+                          }
+                          className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">
+                          English Translation
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={ayahDraft.translation_en}
+                          onChange={(e) =>
+                            setAyahDraft({ ...ayahDraft, translation_en: e.target.value })
+                          }
+                          className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                        />
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>

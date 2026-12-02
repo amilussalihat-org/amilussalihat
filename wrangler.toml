@@ -32,7 +32,7 @@ head_sampling_rate = 0.1
 APP_NAME = "আমিলুস সালিহাত"
 APP_SUBTITLE = "Amilus Salihat"
 APP_URL = "https://amilussalihat.amilussalihat-org.workers.dev"
-AUTO_HYDRATE_QURAN = "true"
+AUTO_HYDRATE_QURAN = "false"
 ENVIRONMENT = "production"
 
 # Secrets (NEVER commit secrets here — set via `wrangler secret put` or `.dev.vars` locally):

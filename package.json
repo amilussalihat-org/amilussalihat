@@ -14,6 +14,8 @@
     "test": "vitest run",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "db:seed:local": "node scripts/ensure-full-quran-d1.mjs --local",
+    "db:seed:remote": "node scripts/ensure-full-quran-d1.mjs --remote",
     "db:import-quran": "node scripts/import-quran.mjs",
     "db:create-admin": "node scripts/create-admin.mjs",
     "ship": "node scripts/ship.mjs"

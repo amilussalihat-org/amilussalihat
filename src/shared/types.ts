@@ -54,6 +54,29 @@ export interface AyahWord {
   updated_at?: string;
 }
 
+export interface TranslationSource {
+  slug: string;
+  external_resource_id?: number | null;
+  language: "bn" | "en";
+  name_bn: string;
+  name_en: string;
+  author_bn: string;
+  author_en: string;
+  is_default: number;
+  is_active: number;
+  sort_order: number;
+}
+
+export interface AyahTranslation {
+  source_slug: string;
+  language: "bn" | "en";
+  name_bn: string;
+  name_en: string;
+  author_bn: string;
+  author_en: string;
+  translation_text: string;
+}
+
 export interface Ayah {
   id: number;
   surah_number: number;
@@ -70,6 +93,7 @@ export interface Ayah {
   tafsir_note_en: string;
   updated_at?: string;
   words?: AyahWord[];
+  translations?: AyahTranslation[];
 }
 
 export interface Article {
@@ -221,6 +245,8 @@ export interface ReadingPreferences {
   showEnglishTranslation: boolean;
   showWordMeaningBn: boolean;
   showWordMeaningEn: boolean;
+  selectedBnTranslations: string[];
+  selectedEnTranslations: string[];
   arabicFontScale: number;
   readingMode: "verse-by-verse" | "mushaf-clean";
 }

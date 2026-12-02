@@ -12,6 +12,8 @@ const DEFAULT_READING_PREFS: ReadingPreferences = {
   showEnglishTranslation: true,
   showWordMeaningBn: true,
   showWordMeaningEn: true,
+  selectedBnTranslations: ["taisirul", "mujibur"],
+  selectedEnTranslations: ["saheeh", "haleem"],
   arabicFontScale: 1,
   readingMode: "verse-by-verse",
 };
@@ -44,7 +46,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const raw = localStorage.getItem("amilus_reading_prefs");
       if (raw) {
-        return { ...DEFAULT_READING_PREFS, ...JSON.parse(raw) };
+        const parsed = JSON.parse(raw) as Partial<ReadingPreferences>;
+        return {
+          ...DEFAULT_READING_PREFS,
+          ...parsed,
+          selectedBnTranslations:
+            Array.isArray(parsed.selectedBnTranslations) && parsed.selectedBnTranslations.length > 0
+              ? parsed.selectedBnTranslations
+              : DEFAULT_READING_PREFS.selectedBnTranslations,
+          selectedEnTranslations:
+            Array.isArray(parsed.selectedEnTranslations) && parsed.selectedEnTranslations.length > 0
+              ? parsed.selectedEnTranslations
+              : DEFAULT_READING_PREFS.selectedEnTranslations,
+        };
       }
     } catch {
       // Ignore storage errors

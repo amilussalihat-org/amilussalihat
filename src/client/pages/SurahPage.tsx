@@ -17,7 +17,13 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import type { Ayah, MemberBookmark, Surah } from "../../shared/types";
+import type {
+  Ayah,
+  AyahTranslation,
+  MemberBookmark,
+  Surah,
+  TranslationSource,
+} from "../../shared/types";
 import { toArabicIndicDigits, toBengaliDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
@@ -34,6 +40,7 @@ export function SurahPage() {
   const [allSurahs, setAllSurahs] = useState<Surah[]>([]);
   const [surah, setSurah] = useState<Surah | null>(null);
   const [ayahs, setAyahs] = useState<Ayah[]>([]);
+  const [translationSources, setTranslationSources] = useState<TranslationSource[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -70,9 +77,14 @@ export function SurahPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch<{ surah: Surah; ayahs: Ayah[] }>(`/api/surahs/${surahNum}`);
+      const res = await apiFetch<{
+        surah: Surah;
+        ayahs: Ayah[];
+        translation_sources?: TranslationSource[];
+      }>(`/api/surahs/${surahNum}`);
       setSurah(res.surah);
       setAyahs(res.ayahs);
+      setTranslationSources(res.translation_sources ?? []);
       try {
         localStorage.setItem(
           "amilus_last_read",
@@ -158,13 +170,118 @@ export function SurahPage() {
     }
   };
 
+  const bnSources = useMemo(
+    () => translationSources.filter((s) => s.language === "bn"),
+    [translationSources]
+  );
+  const enSources = useMemo(
+    () => translationSources.filter((s) => s.language === "en"),
+    [translationSources]
+  );
+
+  const selectedBnSlugs = useMemo(
+    () => new Set(readingPrefs.selectedBnTranslations),
+    [readingPrefs.selectedBnTranslations]
+  );
+  const selectedEnSlugs = useMemo(
+    () => new Set(readingPrefs.selectedEnTranslations),
+    [readingPrefs.selectedEnTranslations]
+  );
+
+  const toggleTranslator = (lang: "bn" | "en", slug: string) => {
+    const current =
+      lang === "bn" ? readingPrefs.selectedBnTranslations : readingPrefs.selectedEnTranslations;
+    const exists = current.includes(slug);
+    let next: string[];
+    if (exists) {
+      if (current.length <= 1) return;
+      next = current.filter((s) => s !== slug);
+    } else {
+      next = [...current, slug];
+    }
+    if (lang === "bn") {
+      updateReadingPrefs({ selectedBnTranslations: next, showBengaliTranslation: true });
+    } else {
+      updateReadingPrefs({ selectedEnTranslations: next, showEnglishTranslation: true });
+    }
+  };
+
+  const toggleAllTranslators = (lang: "bn" | "en") => {
+    const sources = lang === "bn" ? bnSources : enSources;
+    const allSlugs = sources.map((s) => s.slug);
+    const current =
+      lang === "bn" ? readingPrefs.selectedBnTranslations : readingPrefs.selectedEnTranslations;
+    const isAllSelected = allSlugs.length > 0 && allSlugs.every((s) => current.includes(s));
+    const defaults = sources.filter((s) => s.is_default === 1).map((s) => s.slug);
+    const next = isAllSelected
+      ? defaults.length > 0
+        ? defaults
+        : allSlugs.slice(0, 1)
+      : allSlugs;
+    if (lang === "bn") {
+      updateReadingPrefs({ selectedBnTranslations: next, showBengaliTranslation: true });
+    } else {
+      updateReadingPrefs({ selectedEnTranslations: next, showEnglishTranslation: true });
+    }
+  };
+
+  const getTranslationsForAyah = useCallback(
+    (ayah: Ayah): { bn: AyahTranslation[]; en: AyahTranslation[] } => {
+      const list = ayah.translations ?? [];
+      const bnFiltered = list.filter(
+        (t) => t.language === "bn" && (selectedBnSlugs.size === 0 || selectedBnSlugs.has(t.source_slug))
+      );
+      const enFiltered = list.filter(
+        (t) => t.language === "en" && (selectedEnSlugs.size === 0 || selectedEnSlugs.has(t.source_slug))
+      );
+
+      const bn =
+        bnFiltered.length > 0
+          ? bnFiltered
+          : ayah.translation_bn
+            ? [
+                {
+                  source_slug: "taisirul",
+                  language: "bn" as const,
+                  name_bn: "তায়সীরুল কুরআন",
+                  name_en: "Taisirul Quran",
+                  author_bn: "তাওহীদ পাবলিকেশন",
+                  author_en: "Tawheed Publication",
+                  translation_text: ayah.translation_bn,
+                },
+              ]
+            : [];
+
+      const en =
+        enFiltered.length > 0
+          ? enFiltered
+          : ayah.translation_en
+            ? [
+                {
+                  source_slug: "saheeh",
+                  language: "en" as const,
+                  name_bn: "সহীহ ইন্টারন্যাশনাল",
+                  name_en: "Saheeh International",
+                  author_bn: "সহীহ ইন্টারন্যাশনাল",
+                  author_en: "Saheeh International",
+                  translation_text: ayah.translation_en,
+                },
+              ]
+            : [];
+
+      return { bn, en };
+    },
+    [selectedBnSlugs, selectedEnSlugs]
+  );
+
   const copyAyah = async (ayah: Ayah) => {
+    const { bn, en } = getTranslationsForAyah(ayah);
     const lines = [
       `${surah?.name_bengali ?? ""} (${ayah.verse_key})`,
       ayah.arabic_text,
       ayah.transliteration_bn ? `উচ্চারণ: ${ayah.transliteration_bn}` : "",
-      ayah.translation_bn ? `বাংলা: ${ayah.translation_bn}` : "",
-      ayah.translation_en ? `English: ${ayah.translation_en}` : "",
+      ...bn.map((t) => `${t.name_bn}: ${t.translation_text}`),
+      ...en.map((t) => `${t.name_en}: ${t.translation_text}`),
     ]
       .filter(Boolean)
       .join("\n");
@@ -415,6 +532,86 @@ export function SurahPage() {
               </div>
             </div>
 
+            {/* Multiple Bengali & English Translator Selector Strip */}
+            {(readingPrefs.showBengaliTranslation || readingPrefs.showEnglishTranslation) &&
+              translationSources.length > 0 && (
+                <div className="flex flex-col gap-2 border-t border-[var(--border-soft)]/70 pt-2.5 text-[11px]">
+                  {readingPrefs.showBengaliTranslation && bnSources.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-bengali font-semibold text-emerald-800 dark:text-[#E0CEBA] mr-1">
+                        বাংলা অনুবাদসমূহ:
+                      </span>
+                      {bnSources.map((src) => {
+                        const active = selectedBnSlugs.has(src.slug);
+                        return (
+                          <button
+                            key={src.slug}
+                            type="button"
+                            onClick={() => toggleTranslator("bn", src.slug)}
+                            aria-pressed={active}
+                            title={src.author_bn || src.author_en}
+                            className={`font-bengali inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 border transition-colors cursor-pointer ${
+                              active
+                                ? "border-emerald-700/40 bg-emerald-700/12 text-emerald-900 font-semibold dark:border-white/40 dark:bg-white/15 dark:text-[#E0CEBA]"
+                                : "border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/50"
+                            }`}
+                          >
+                            {active && <Check className="h-3 w-3 shrink-0" />}
+                            <span>{src.name_bn}</span>
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => toggleAllTranslators("bn")}
+                        className="font-bengali rounded-full border border-dashed border-[var(--border-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        {bnSources.every((s) => selectedBnSlugs.has(s.slug))
+                          ? "ডিফল্ট"
+                          : `সব (${toBengaliDigits(bnSources.length)})`}
+                      </button>
+                    </div>
+                  )}
+
+                  {readingPrefs.showEnglishTranslation && enSources.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-[var(--text-secondary)] mr-1">
+                        English Translations:
+                      </span>
+                      {enSources.map((src) => {
+                        const active = selectedEnSlugs.has(src.slug);
+                        return (
+                          <button
+                            key={src.slug}
+                            type="button"
+                            onClick={() => toggleTranslator("en", src.slug)}
+                            aria-pressed={active}
+                            title={src.author_en || src.name_en}
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 border transition-colors cursor-pointer ${
+                              active
+                                ? "border-emerald-700/40 bg-emerald-700/12 text-emerald-900 font-semibold dark:border-white/40 dark:bg-white/15 dark:text-[#E0CEBA]"
+                                : "border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/50"
+                            }`}
+                          >
+                            {active && <Check className="h-3 w-3 shrink-0" />}
+                            <span>{src.name_en}</span>
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => toggleAllTranslators("en")}
+                        className="rounded-full border border-dashed border-[var(--border-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        {enSources.every((s) => selectedEnSlugs.has(s.slug))
+                          ? "Defaults"
+                          : `All (${enSources.length})`}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
             {/* Extended Display Options Drawer */}
             {settingsOpen && (
               <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-soft)] pt-3 text-xs">
@@ -586,9 +783,8 @@ export function SurahPage() {
                 এই সূরার আয়াতসমূহ এখনো ডাটাবেসে যুক্ত করা হয়নি
               </h3>
               <p className="font-bengali text-sm text-[var(--text-secondary)] max-w-md mx-auto">
-                অ্যাডমিন প্যানেল থেকে “Sync Surah” বাটনে ক্লিক করে অথবা{" "}
-                <code>npm run db:import-quran</code> চালিয়ে এই সূরার সম্পূর্ণ আরবি, শব্দার্থ ও
-                অনুবাদ D1-এ সংরক্ষণ করুন।
+                লোকাল ডাটাবেজ সিড করতে <code>npm run db:seed:local</code> চালান অথবা অ্যাডমিন প্যানেল থেকে
+                আয়াত ও অনুবাদ D1-এ যুক্ত করুন।
               </p>
               <Link
                 to="/admin"
@@ -637,6 +833,7 @@ export function SurahPage() {
                 const isHighlighted = targetAyahParam === ayah.ayah_number;
                 const isBookmarked = bookmarks.has(ayah.verse_key);
                 const isCopied = copiedKey === ayah.verse_key;
+                const visibleTranslations = getTranslationsForAyah(ayah);
 
                 return (
                   <article
@@ -812,25 +1009,47 @@ export function SurahPage() {
                         </div>
                       )}
 
-                      {readingPrefs.showBengaliTranslation && ayah.translation_bn && (
-                        <div className="space-y-1">
-                          <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-800 dark:text-[#E0CEBA]">
-                            বাংলা অনুবাদ (Taisirul Quran)
-                          </div>
-                          <p className="font-bengali text-base leading-relaxed text-[var(--text-primary)]">
-                            {ayah.translation_bn}
-                          </p>
+                      {readingPrefs.showBengaliTranslation && visibleTranslations.bn.length > 0 && (
+                        <div className="space-y-2.5">
+                          {visibleTranslations.bn.map((tr) => (
+                            <div
+                              key={tr.source_slug}
+                              className="rounded-xl border border-emerald-700/15 bg-emerald-700/[0.03] px-4 py-3 dark:border-white/15 dark:bg-white/[0.03]"
+                            >
+                              <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-emerald-800 dark:text-[#E0CEBA]">
+                                <span className="font-bengali">বাংলা অনুবাদ — {tr.name_bn}</span>
+                                {tr.author_bn && (
+                                  <span className="font-bengali font-normal opacity-75">
+                                    {tr.author_bn}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="font-bengali text-base leading-relaxed text-[var(--text-primary)]">
+                                {tr.translation_text}
+                              </p>
+                            </div>
+                          ))}
                         </div>
                       )}
 
-                      {readingPrefs.showEnglishTranslation && ayah.translation_en && (
-                        <div className="space-y-1">
-                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                            English Translation (Saheeh International)
-                          </div>
-                          <p className="text-[15px] leading-relaxed text-[var(--text-secondary)]">
-                            {ayah.translation_en}
-                          </p>
+                      {readingPrefs.showEnglishTranslation && visibleTranslations.en.length > 0 && (
+                        <div className="space-y-2.5">
+                          {visibleTranslations.en.map((tr) => (
+                            <div
+                              key={tr.source_slug}
+                              className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/35 px-4 py-3"
+                            >
+                              <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-secondary)]">
+                                <span>English — {tr.name_en}</span>
+                                {tr.author_en && (
+                                  <span className="font-normal opacity-75">{tr.author_en}</span>
+                                )}
+                              </div>
+                              <p className="text-[15px] leading-relaxed text-[var(--text-secondary)]">
+                                {tr.translation_text}
+                              </p>
+                            </div>
+                          ))}
                         </div>
                       )}
 

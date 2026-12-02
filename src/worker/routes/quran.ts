@@ -1,9 +1,31 @@
 import { Hono } from "hono";
-import type { Surah } from "../../shared/types";
+import type { Surah, TranslationSource } from "../../shared/types";
 import type { AppEnv } from "../lib/auth";
-import { hydrateSurahIntoDb, loadSurahWithAyahs } from "../lib/quran-hydrator";
+import { loadActiveTranslationSources, loadSurahWithAyahs } from "../lib/quran-hydrator";
 
 export const quranRoutes = new Hono<AppEnv>();
+
+// GET /api/translations - List active Bengali & English Quran translation sources stored in D1
+quranRoutes.get("/translations", async (c) => {
+  const [sources, { results: counts }] = await Promise.all([
+    loadActiveTranslationSources(c.env.DB),
+    c.env.DB.prepare(
+      `SELECT source_slug, COUNT(*) AS ayah_count
+       FROM ayah_translations
+       GROUP BY source_slug`
+    ).all<{ source_slug: string; ayah_count: number }>(),
+  ]);
+
+  const countBySlug = new Map(counts.map((r) => [r.source_slug, r.ayah_count]));
+  const translationSources: Array<TranslationSource & { ayah_count: number }> = sources.map(
+    (s) => ({
+      ...s,
+      ayah_count: countBySlug.get(s.slug) ?? 0,
+    })
+  );
+
+  return c.json({ translations: translationSources });
+});
 
 // GET /api/surahs - List all 114 Surahs with optional search/filter and loaded ayah counts
 quranRoutes.get("/surahs", async (c) => {
@@ -53,71 +75,34 @@ quranRoutes.get("/surahs", async (c) => {
   return c.json({ surahs: results });
 });
 
-// GET /api/surahs/:number - Fetch Surah + Ayahs + Word-by-Word data (auto-hydrating if empty)
+// GET /api/surahs/:number - Fetch Surah + Ayahs + Multi-Translations + WBW strictly from D1
 quranRoutes.get("/surahs/:number", async (c) => {
   const surahNumber = Number.parseInt(c.req.param("number"), 10);
   if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
     return c.json({ error: "Invalid Surah number. Expected 1 to 114." }, 400);
   }
 
-  let { surah, ayahs } = await loadSurahWithAyahs(c.env.DB, surahNumber);
+  const { surah, ayahs, translation_sources } = await loadSurahWithAyahs(
+    c.env.DB,
+    surahNumber
+  );
   if (!surah) {
     return c.json({ error: "Surah not found." }, 404);
-  }
-
-  let autoHydrated = false;
-  if (ayahs.length === 0 && c.env.AUTO_HYDRATE_QURAN === "true") {
-    try {
-      const res = await hydrateSurahIntoDb(c.env.DB, surahNumber, { overwrite: false });
-      if (res.importedAyahs > 0) {
-        const reloaded = await loadSurahWithAyahs(c.env.DB, surahNumber);
-        ayahs = reloaded.ayahs;
-        autoHydrated = true;
-      }
-    } catch (err) {
-      console.error(
-        JSON.stringify({
-          level: "warn",
-          message: "auto-hydrate failed",
-          surahNumber,
-          error: err instanceof Error ? err.message : String(err),
-        })
-      );
-    }
   }
 
   return c.json({
     surah,
     ayahs,
-    autoHydrated,
+    translation_sources,
+    source: "d1",
   });
 });
 
-// GET /api/search?q=... - Unified search across Surahs, Ayahs, Word meanings, and Articles
+// GET /api/search?q=... - Unified search across Surahs, Ayahs, all DB translations, WBW & Articles
 quranRoutes.get("/search", async (c) => {
   const q = (c.req.query("q") ?? "").trim();
   if (!q) {
     return c.json({ surahs: [], ayahs: [], articles: [] });
-  }
-
-  // If user searches an exact verse key (e.g. "2:255") and that Surah isn't hydrated yet, hydrate it cleanly
-  const verseKeyMatch = /^(\d{1,3}):(\d{1,3})$/.exec(q);
-  if (verseKeyMatch && c.env.AUTO_HYDRATE_QURAN === "true") {
-    const sNum = Number.parseInt(verseKeyMatch[1], 10);
-    if (sNum >= 1 && sNum <= 114) {
-      const existing = await c.env.DB.prepare(
-        "SELECT 1 FROM ayahs WHERE verse_key = ? LIMIT 1"
-      )
-        .bind(q)
-        .first();
-      if (!existing) {
-        try {
-          await hydrateSurahIntoDb(c.env.DB, sNum, { overwrite: false });
-        } catch {
-          // Graceful fallback if upstream is unavailable
-        }
-      }
-    }
   }
 
   const pattern = `%${q}%`;
@@ -148,6 +133,11 @@ quranRoutes.get("/search", async (c) => {
           OR a.translation_bn LIKE ?
           OR a.translation_en LIKE ?
           OR EXISTS (
+            SELECT 1 FROM ayah_translations at2
+            WHERE at2.ayah_id = a.id
+              AND at2.translation_text LIKE ?
+          )
+          OR EXISTS (
             SELECT 1 FROM ayah_words w
             WHERE w.ayah_id = a.id
               AND (w.meaning_bn LIKE ? OR w.meaning_en LIKE ? OR w.arabic_word LIKE ?)
@@ -155,7 +145,7 @@ quranRoutes.get("/search", async (c) => {
        ORDER BY CASE WHEN a.verse_key = ? THEN 0 ELSE 1 END, a.surah_number ASC, a.ayah_number ASC
        LIMIT 30`
     )
-      .bind(q, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, q)
+      .bind(q, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, q)
       .all(),
 
     c.env.DB.prepare(

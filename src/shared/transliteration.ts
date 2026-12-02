@@ -18,7 +18,9 @@ export function stripHtmlFootnotes(html: string): string {
   if (!html) return "";
   return html
     .replace(/<sup\b[^>]*>[\s\S]*?<\/sup>/gi, "")
+    .replace(/<sup\b[^>]*>[^<]*$/gi, "")
     .replace(/<[^>]+>/g, "")
+    .replace(/\s*\[[০-৯0-9]+\]/g, "")
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&amp;/g, "&")

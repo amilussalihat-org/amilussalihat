@@ -36,15 +36,27 @@ function parseArgs() {
   return { isRemote, surahs: [...new Set(surahs)].filter((n) => n >= 1 && n <= 114) };
 }
 
+const TRANSLATIONS_META = [
+  { rid: 161, slug: "taisirul", lang: "bn" },
+  { rid: 163, slug: "mujibur", lang: "bn" },
+  { rid: 162, slug: "rawai", lang: "bn" },
+  { rid: 213, slug: "zakaria", lang: "bn" },
+  { rid: 20, slug: "saheeh", lang: "en" },
+  { rid: 85, slug: "haleem", lang: "en" },
+  { rid: 84, slug: "usmani", lang: "en" },
+  { rid: 22, slug: "yusufali", lang: "en" },
+];
+
 async function fetchAllPagesForSurah(surahNum) {
   const versesBn = [];
   const versesEn = new Map();
+  const rids = TRANSLATIONS_META.map((t) => t.rid).join(",");
 
   let page = 1;
   while (true) {
     const [bnRes, enRes] = await Promise.all([
       fetch(
-        `https://api.quran.com/api/v4/verses/by_chapter/${surahNum}?words=true&language=bn&translations=161,20&per_page=50&page=${page}&fields=text_uthmani,verse_key,verse_number,page_number,juz_number&word_fields=text_uthmani,transliteration,translation`
+        `https://api.quran.com/api/v4/verses/by_chapter/${surahNum}?words=true&language=bn&translations=${rids}&per_page=50&page=${page}&fields=text_uthmani,verse_key,verse_number,page_number,juz_number&word_fields=text_uthmani,transliteration,translation`
       ),
       fetch(
         `https://api.quran.com/api/v4/verses/by_chapter/${surahNum}?words=true&language=en&per_page=50&page=${page}&fields=verse_key&word_fields=text_uthmani,transliteration,translation`
@@ -95,6 +107,14 @@ async function main() {
       statements.push(
         `INSERT INTO ayahs (surah_number, ayah_number, verse_key, juz_number, page_number, arabic_text, transliteration, transliteration_bn, translation_bn, translation_en) VALUES (${surahNum}, ${v.verse_number}, ${sqlStr(v.verse_key)}, ${v.juz_number || 1}, ${v.page_number || 1}, ${sqlStr(v.text_uthmani)}, ${sqlStr(translit)}, ${sqlStr(translitBn)}, ${sqlStr(bnTrans)}, ${sqlStr(enTrans)}) ON CONFLICT(verse_key) DO UPDATE SET arabic_text=excluded.arabic_text, transliteration=excluded.transliteration, transliteration_bn=excluded.transliteration_bn, translation_bn=excluded.translation_bn, translation_en=excluded.translation_en, updated_at=datetime('now');`
       );
+
+      for (const meta of TRANSLATIONS_META) {
+        const trText = stripHtml(v.translations?.find((t) => t.resource_id === meta.rid)?.text || "");
+        if (!trText) continue;
+        statements.push(
+          `INSERT INTO ayah_translations (ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text) VALUES ((SELECT id FROM ayahs WHERE verse_key = ${sqlStr(v.verse_key)}), ${surahNum}, ${v.verse_number}, ${sqlStr(v.verse_key)}, ${sqlStr(meta.slug)}, ${sqlStr(meta.lang)}, ${sqlStr(trText)}) ON CONFLICT(ayah_id, source_slug) DO UPDATE SET translation_text=excluded.translation_text, updated_at=datetime('now');`
+        );
+      }
 
       for (let i = 0; i < words.length; i++) {
         const w = words[i];

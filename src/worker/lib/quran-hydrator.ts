@@ -1,5 +1,11 @@
 import { latinToBengaliPronunciation, stripHtmlFootnotes } from "../../shared/transliteration";
-import type { Ayah, AyahWord, Surah } from "../../shared/types";
+import type {
+  Ayah,
+  AyahTranslation,
+  AyahWord,
+  Surah,
+  TranslationSource,
+} from "../../shared/types";
 
 interface ApiWord {
   position: number;
@@ -26,60 +32,158 @@ interface ApiChapterResponse {
   pagination?: { next_page?: number | null };
 }
 
+interface RawAyahTranslationRow extends AyahTranslation {
+  ayah_id: number;
+  ayah_number: number;
+}
+
+export async function loadActiveTranslationSources(
+  db: D1Database
+): Promise<TranslationSource[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT slug, external_resource_id, language, name_bn, name_en,
+              author_bn, author_en, is_default, is_active, sort_order
+       FROM translation_sources
+       WHERE is_active = 1
+       ORDER BY language ASC, sort_order ASC, slug ASC`
+    )
+    .all<TranslationSource>();
+  return results;
+}
+
+export function buildFallbackTranslationsForAyah(
+  ayah: Pick<Ayah, "translation_bn" | "translation_en">,
+  existing: AyahTranslation[],
+  sources: TranslationSource[]
+): AyahTranslation[] {
+  const bySlug = new Map(existing.map((t) => [t.source_slug, t]));
+
+  const primaryBn = sources.find((s) => s.language === "bn" && s.is_default === 1) ??
+    sources.find((s) => s.language === "bn");
+  if (primaryBn && ayah.translation_bn && !bySlug.has(primaryBn.slug)) {
+    bySlug.set(primaryBn.slug, {
+      source_slug: primaryBn.slug,
+      language: "bn",
+      name_bn: primaryBn.name_bn,
+      name_en: primaryBn.name_en,
+      author_bn: primaryBn.author_bn,
+      author_en: primaryBn.author_en,
+      translation_text: ayah.translation_bn,
+    });
+  }
+
+  const primaryEn = sources.find((s) => s.language === "en" && s.is_default === 1) ??
+    sources.find((s) => s.language === "en");
+  if (primaryEn && ayah.translation_en && !bySlug.has(primaryEn.slug)) {
+    bySlug.set(primaryEn.slug, {
+      source_slug: primaryEn.slug,
+      language: "en",
+      name_bn: primaryEn.name_bn,
+      name_en: primaryEn.name_en,
+      author_bn: primaryEn.author_bn,
+      author_en: primaryEn.author_en,
+      translation_text: ayah.translation_en,
+    });
+  }
+
+  const orderIndex = new Map(
+    sources.map((s, idx) => [`${s.language}:${s.slug}`, idx])
+  );
+  return Array.from(bySlug.values()).sort((a, b) => {
+    const ia = orderIndex.get(`${a.language}:${a.source_slug}`) ?? 999;
+    const ib = orderIndex.get(`${b.language}:${b.source_slug}`) ?? 999;
+    return ia - ib;
+  });
+}
+
 export async function loadSurahWithAyahs(
   db: D1Database,
   surahNumber: number
-): Promise<{ surah: Surah | null; ayahs: Ayah[] }> {
-  const surah = await db
-    .prepare("SELECT * FROM surahs WHERE surah_number = ?")
-    .bind(surahNumber)
-    .first<Surah>();
+): Promise<{ surah: Surah | null; ayahs: Ayah[]; translation_sources: TranslationSource[] }> {
+  const [surah, translationSources] = await Promise.all([
+    db
+      .prepare("SELECT * FROM surahs WHERE surah_number = ?")
+      .bind(surahNumber)
+      .first<Surah>(),
+    loadActiveTranslationSources(db),
+  ]);
 
   if (!surah) {
-    return { surah: null, ayahs: [] };
+    return { surah: null, ayahs: [], translation_sources: translationSources };
   }
 
-  const [{ results: ayahRows }, { results: wordRows }] = await Promise.all([
-    db
-      .prepare(
-        `SELECT id, surah_number, ayah_number, verse_key, juz_number, page_number,
-                arabic_text, transliteration, transliteration_bn, translation_bn,
-                translation_en, tafsir_note_bn, tafsir_note_en, updated_at
-         FROM ayahs
-         WHERE surah_number = ?
-         ORDER BY ayah_number ASC`
-      )
-      .bind(surahNumber)
-      .all<Ayah>(),
-    db
-      .prepare(
-        `SELECT id, ayah_id, surah_number, ayah_number, word_position,
-                arabic_word, transliteration, transliteration_bn,
-                meaning_bn, meaning_en, audio_url, updated_at
-         FROM ayah_words
-         WHERE surah_number = ?
-         ORDER BY ayah_number ASC, word_position ASC`
-      )
-      .bind(surahNumber)
-      .all<AyahWord>(),
-  ]);
+  const [{ results: ayahRows }, { results: wordRows }, { results: translationRows }] =
+    await Promise.all([
+      db
+        .prepare(
+          `SELECT id, surah_number, ayah_number, verse_key, juz_number, page_number,
+                  arabic_text, transliteration, transliteration_bn, translation_bn,
+                  translation_en, tafsir_note_bn, tafsir_note_en, updated_at
+           FROM ayahs
+           WHERE surah_number = ?
+           ORDER BY ayah_number ASC`
+        )
+        .bind(surahNumber)
+        .all<Ayah>(),
+      db
+        .prepare(
+          `SELECT id, ayah_id, surah_number, ayah_number, word_position,
+                  arabic_word, transliteration, transliteration_bn,
+                  meaning_bn, meaning_en, audio_url, updated_at
+           FROM ayah_words
+           WHERE surah_number = ?
+           ORDER BY ayah_number ASC, word_position ASC`
+        )
+        .bind(surahNumber)
+        .all<AyahWord>(),
+      db
+        .prepare(
+          `SELECT at.ayah_id, at.ayah_number, at.source_slug, at.language,
+                  ts.name_bn, ts.name_en, ts.author_bn, ts.author_en, at.translation_text
+           FROM ayah_translations at
+           JOIN translation_sources ts ON ts.slug = at.source_slug
+           WHERE at.surah_number = ? AND ts.is_active = 1
+           ORDER BY at.ayah_number ASC, ts.language ASC, ts.sort_order ASC`
+        )
+        .bind(surahNumber)
+        .all<RawAyahTranslationRow>(),
+    ]);
 
   const wordsByAyahNumber = new Map<number, AyahWord[]>();
   for (const w of wordRows) {
     const list = wordsByAyahNumber.get(w.ayah_number);
-    if (list) {
-      list.push(w);
-    } else {
-      wordsByAyahNumber.set(w.ayah_number, [w]);
-    }
+    if (list) list.push(w);
+    else wordsByAyahNumber.set(w.ayah_number, [w]);
+  }
+
+  const translationsByAyahNumber = new Map<number, AyahTranslation[]>();
+  for (const row of translationRows) {
+    const item: AyahTranslation = {
+      source_slug: row.source_slug,
+      language: row.language,
+      name_bn: row.name_bn,
+      name_en: row.name_en,
+      author_bn: row.author_bn,
+      author_en: row.author_en,
+      translation_text: row.translation_text,
+    };
+    const list = translationsByAyahNumber.get(row.ayah_number);
+    if (list) list.push(item);
+    else translationsByAyahNumber.set(row.ayah_number, [item]);
   }
 
   const ayahs = ayahRows.map((a) => ({
     ...a,
     words: wordsByAyahNumber.get(a.ayah_number) ?? [],
+    translations: buildFallbackTranslationsForAyah(
+      a,
+      translationsByAyahNumber.get(a.ayah_number) ?? [],
+      translationSources
+    ),
   }));
 
-  return { surah, ayahs };
+  return { surah, ayahs, translation_sources: translationSources };
 }
 
 async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 12000): Promise<T> {
@@ -100,14 +204,21 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 12000): Promise<
 }
 
 /**
- * Fetches an entire Surah from api.quran.com/api/v4 and persists its Ayahs and
- * Word-by-Word records into Cloudflare D1 in safe D1 batches.
+ * Admin maintenance helper: Fetches an entire Surah from api.quran.com/api/v4
+ * and persists its Ayahs, multiple Bengali/English translations, and Word-by-Word
+ * records into Cloudflare D1 in safe D1 batches.
  */
 export async function hydrateSurahIntoDb(
   db: D1Database,
   surahNumber: number,
   options: { overwrite?: boolean } = {}
-): Promise<{ importedAyahs: number; importedWords: number }> {
+): Promise<{ importedAyahs: number; importedWords: number; importedTranslations: number }> {
+  const sources = await loadActiveTranslationSources(db);
+  const resourceIds = sources
+    .map((s) => s.external_resource_id)
+    .filter((id): id is number => typeof id === "number" && id > 0);
+  const translationsParam = resourceIds.length > 0 ? resourceIds.join(",") : "161,20";
+
   const bnVerses: ApiVerse[] = [];
   const enVersesMap = new Map<string, ApiVerse>();
 
@@ -115,7 +226,7 @@ export async function hydrateSurahIntoDb(
   while (page <= 10) {
     const [bnData, enData] = await Promise.all([
       fetchJsonWithTimeout<ApiChapterResponse>(
-        `https://api.quran.com/api/v4/verses/by_chapter/${surahNumber}?words=true&language=bn&translations=161,20&per_page=50&page=${page}&fields=text_uthmani,verse_key,verse_number,page_number,juz_number&word_fields=text_uthmani,transliteration,translation`
+        `https://api.quran.com/api/v4/verses/by_chapter/${surahNumber}?words=true&language=bn&translations=${translationsParam}&per_page=50&page=${page}&fields=text_uthmani,verse_key,verse_number,page_number,juz_number&word_fields=text_uthmani,transliteration,translation`
       ),
       fetchJsonWithTimeout<ApiChapterResponse>(
         `https://api.quran.com/api/v4/verses/by_chapter/${surahNumber}?words=true&language=en&per_page=50&page=${page}&fields=verse_key&word_fields=text_uthmani,transliteration,translation`
@@ -133,7 +244,7 @@ export async function hydrateSurahIntoDb(
   }
 
   if (bnVerses.length === 0) {
-    return { importedAyahs: 0, importedWords: 0 };
+    return { importedAyahs: 0, importedWords: 0, importedTranslations: 0 };
   }
 
   // Upsert ayahs in batches of 40 statements
@@ -214,11 +325,47 @@ export async function hydrateSurahIntoDb(
     .all<{ id: number; ayah_number: number; verse_key: string }>();
 
   const ayahIdByVerseKey = new Map(insertedAyahs.map((a) => [a.verse_key, a.id]));
+  const sourceByResourceId = new Map(
+    sources
+      .filter((s) => typeof s.external_resource_id === "number")
+      .map((s) => [s.external_resource_id as number, s])
+  );
 
+  const transStmts: D1PreparedStatement[] = [];
   const wordStmts: D1PreparedStatement[] = [];
   for (const v of bnVerses) {
     const ayahId = ayahIdByVerseKey.get(v.verse_key);
     if (!ayahId) continue;
+
+    for (const tr of v.translations ?? []) {
+      const src = sourceByResourceId.get(tr.resource_id);
+      if (!src) continue;
+      const cleanText = stripHtmlFootnotes(tr.text ?? "");
+      if (!cleanText) continue;
+
+      transStmts.push(
+        db
+          .prepare(
+            options.overwrite
+              ? `INSERT INTO ayah_translations (ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(ayah_id, source_slug) DO UPDATE SET
+                   translation_text = excluded.translation_text,
+                   updated_at = datetime('now')`
+              : `INSERT OR IGNORE INTO ayah_translations (ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            ayahId,
+            surahNumber,
+            v.verse_number,
+            v.verse_key,
+            src.slug,
+            src.language,
+            cleanText
+          )
+      );
+    }
 
     const enV = enVersesMap.get(v.verse_key);
     const enWordsMap = new Map((enV?.words ?? []).map((w) => [w.position, w]));
@@ -286,9 +433,17 @@ export async function hydrateSurahIntoDb(
     }
   }
 
+  for (let i = 0; i < transStmts.length; i += 60) {
+    await db.batch(transStmts.slice(i, i + 60));
+  }
+
   for (let i = 0; i < wordStmts.length; i += 60) {
     await db.batch(wordStmts.slice(i, i + 60));
   }
 
-  return { importedAyahs: bnVerses.length, importedWords: wordStmts.length };
+  return {
+    importedAyahs: bnVerses.length,
+    importedWords: wordStmts.length,
+    importedTranslations: transStmts.length,
+  };
 }

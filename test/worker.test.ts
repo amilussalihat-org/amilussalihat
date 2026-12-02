@@ -59,6 +59,51 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(data.ayahs[0].words[0].meaning_en).toBeTruthy();
   });
 
+  it("loads 4 Bengali and 4 English translations per Ayah strictly from D1 and searches across them", async () => {
+    const sourcesRes = await exports.default.fetch("http://example.com/api/translations");
+    expect(sourcesRes.status).toBe(200);
+    const sourcesData = (await sourcesRes.json()) as {
+      translations: Array<{ slug: string; language: string; ayah_count: number }>;
+    };
+    const bnSlugs = sourcesData.translations
+      .filter((t) => t.language === "bn")
+      .map((t) => t.slug);
+    const enSlugs = sourcesData.translations
+      .filter((t) => t.language === "en")
+      .map((t) => t.slug);
+    expect(bnSlugs).toEqual(expect.arrayContaining(["taisirul", "mujibur", "rawai", "zakaria"]));
+    expect(enSlugs).toEqual(expect.arrayContaining(["saheeh", "haleem", "usmani", "yusufali"]));
+
+    const s1Res = await exports.default.fetch("http://example.com/api/surahs/1");
+    expect(s1Res.status).toBe(200);
+    const s1Data = (await s1Res.json()) as {
+      source: string;
+      translation_sources: Array<{ slug: string; language: string }>;
+      ayahs: Array<{
+        translations?: Array<{ source_slug: string; language: string; translation_text: string }>;
+      }>;
+    };
+    expect(s1Data.source).toBe("d1");
+    expect(s1Data.translation_sources).toHaveLength(8);
+    expect(s1Data.ayahs[0].translations?.filter((t) => t.language === "bn")).toHaveLength(4);
+    expect(s1Data.ayahs[0].translations?.filter((t) => t.language === "en")).toHaveLength(4);
+
+    // Search text unique to Abdel Haleem & Abu Bakr Zakaria translations in D1
+    const searchEn = await exports.default.fetch(
+      `http://example.com/api/search?q=${encodeURIComponent("Giver of Mercy")}`
+    );
+    expect(searchEn.status).toBe(200);
+    const searchEnData = (await searchEn.json()) as { ayahs: Array<{ verse_key: string }> };
+    expect(searchEnData.ayahs.some((a) => a.verse_key === "1:1")).toBe(true);
+
+    const searchBn = await exports.default.fetch(
+      `http://example.com/api/search?q=${encodeURIComponent("রহমান, রহীম")}`
+    );
+    expect(searchBn.status).toBe(200);
+    const searchBnData = (await searchBn.json()) as { ayahs: Array<{ verse_key: string }> };
+    expect(searchBnData.ayahs.some((a) => a.verse_key === "1:1")).toBe(true);
+  });
+
   it("searches across Surahs, Ayahs, and Articles", async () => {
     const res = await exports.default.fetch("http://example.com/api/search?q=1:1");
     expect(res.status).toBe(200);
@@ -146,6 +191,7 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
         transliteration_bn: string;
         translation_bn: string;
         translation_en: string;
+        translations: Array<{ source_slug: string; translation_text: string }>;
         words: Array<{
           word_position: number;
           arabic_word: string;
@@ -160,6 +206,7 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
 
     const ayah1 = s112.ayahs[0];
     const updatedBn = `${ayah1.translation_bn} [সম্পাদিত]`;
+    const updatedMujibur = "বলুন, তিনিই আল্লাহ এক ও অদ্বিতীয় [সম্পাদিত]।";
     const editRes = await exports.default.fetch(
       `http://example.com/api/admin/ayahs/${ayah1.id}`,
       {
@@ -173,6 +220,10 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
           translation_en: ayah1.translation_en,
           tafsir_note_bn: "তাওহীদের মূল ভিত্তি",
           tafsir_note_en: "Core foundation of Tawheed",
+          translations: [
+            { source_slug: "taisirul", translation_text: updatedBn },
+            { source_slug: "mujibur", translation_text: updatedMujibur },
+          ],
           words: ayah1.words.map((w, idx) =>
             idx === 0 ? { ...w, meaning_bn: "বলুন (হে নবী)" } : w
           ),
@@ -185,6 +236,9 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       await exports.default.fetch("http://example.com/api/surahs/112")
     ).json()) as typeof s112;
     expect(verifySurah.ayahs[0].translation_bn).toBe(updatedBn);
+    expect(
+      verifySurah.ayahs[0].translations.find((t) => t.source_slug === "mujibur")?.translation_text
+    ).toBe(updatedMujibur);
     expect(verifySurah.ayahs[0].words[0].meaning_bn).toBe("বলুন (হে নবী)");
 
     // Create draft article -> hidden publicly -> publish -> visible -> delete
