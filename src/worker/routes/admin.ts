@@ -16,6 +16,7 @@ import { type AppEnv, requireAdmin } from "../lib/auth";
 import {
   buildFallbackTranslationsForAyah,
   hydrateSurahIntoDb,
+  isMissingTableError,
   loadActiveTranslationSources,
 } from "../lib/quran-hydrator";
 
@@ -123,7 +124,29 @@ adminRoutes.get("/overview", async (c) => {
        (SELECT COALESCE(SUM(amount), 0) FROM donations WHERE payment_status = 'verified') AS verified_donations_amount,
        (SELECT COALESCE(SUM(raised_amount), 0) FROM donation_funds WHERE is_active = 1) AS total_funds_raised,
        (SELECT COUNT(*) FROM volunteers) AS total_volunteers`
-  ).first();
+  )
+    .first()
+    .catch(async (err) => {
+      if (!isMissingTableError(err)) throw err;
+      return c.env.DB.prepare(
+        `SELECT
+           (SELECT COUNT(*) FROM surahs) AS total_surahs,
+           (SELECT COUNT(DISTINCT surah_number) FROM ayahs) AS loaded_surahs,
+           (SELECT COUNT(*) FROM ayahs) AS total_ayahs,
+           0 AS total_translations,
+           (SELECT COUNT(*) FROM ayah_words) AS total_words,
+           (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
+           (SELECT COUNT(*) FROM articles WHERE is_published = 0) AS draft_articles,
+           (SELECT COUNT(*) FROM subscribers WHERE status = 'active') AS active_subscribers,
+           (SELECT COUNT(*) FROM members) AS total_members,
+           (SELECT COUNT(*) FROM donation_funds WHERE is_active = 1) AS active_funds,
+           (SELECT COUNT(*) FROM social_activities) AS total_activities,
+           (SELECT COUNT(*) FROM donations WHERE payment_status = 'pending') AS pending_donations,
+           (SELECT COALESCE(SUM(amount), 0) FROM donations WHERE payment_status = 'verified') AS verified_donations_amount,
+           (SELECT COALESCE(SUM(raised_amount), 0) FROM donation_funds WHERE is_active = 1) AS total_funds_raised,
+           (SELECT COUNT(*) FROM volunteers) AS total_volunteers`
+      ).first();
+    });
 
   return c.json({ stats: row });
 });
@@ -382,7 +405,7 @@ async function syncAyahTranslationsInDb(
 }
 
 async function loadSingleAyahWithDetails(db: D1Database, ayahId: number): Promise<Ayah | null> {
-  const [ayah, wordsRes, transRes, sources] = await Promise.all([
+  const [ayah, wordsRes, transRows, sources] = await Promise.all([
     db.prepare("SELECT * FROM ayahs WHERE id = ?").bind(ayahId).first<Ayah>(),
     db
       .prepare("SELECT * FROM ayah_words WHERE ayah_id = ? ORDER BY word_position ASC")
@@ -398,7 +421,12 @@ async function loadSingleAyahWithDetails(db: D1Database, ayahId: number): Promis
          ORDER BY ts.language ASC, ts.sort_order ASC`
       )
       .bind(ayahId)
-      .all<AyahTranslation>(),
+      .all<AyahTranslation>()
+      .then((r) => r.results)
+      .catch((err) => {
+        if (isMissingTableError(err)) return [] as AyahTranslation[];
+        throw err;
+      }),
     loadActiveTranslationSources(db),
   ]);
 
@@ -406,7 +434,7 @@ async function loadSingleAyahWithDetails(db: D1Database, ayahId: number): Promis
   return {
     ...ayah,
     words: wordsRes.results,
-    translations: buildFallbackTranslationsForAyah(ayah, transRes.results, sources),
+    translations: buildFallbackTranslationsForAyah(ayah, transRows, sources),
   };
 }
 

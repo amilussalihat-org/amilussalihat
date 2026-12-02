@@ -37,19 +37,29 @@ interface RawAyahTranslationRow extends AyahTranslation {
   ayah_number: number;
 }
 
+export function isMissingTableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.toLowerCase().includes("no such table");
+}
+
 export async function loadActiveTranslationSources(
   db: D1Database
 ): Promise<TranslationSource[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT slug, external_resource_id, language, name_bn, name_en,
-              author_bn, author_en, is_default, is_active, sort_order
-       FROM translation_sources
-       WHERE is_active = 1
-       ORDER BY language ASC, sort_order ASC, slug ASC`
-    )
-    .all<TranslationSource>();
-  return results;
+  try {
+    const { results } = await db
+      .prepare(
+        `SELECT slug, external_resource_id, language, name_bn, name_en,
+                author_bn, author_en, is_default, is_active, sort_order
+         FROM translation_sources
+         WHERE is_active = 1
+         ORDER BY language ASC, sort_order ASC, slug ASC`
+      )
+      .all<TranslationSource>();
+    return results;
+  } catch (err) {
+    if (isMissingTableError(err)) return [];
+    throw err;
+  }
 }
 
 export function buildFallbackTranslationsForAyah(
@@ -60,8 +70,18 @@ export function buildFallbackTranslationsForAyah(
   const bySlug = new Map(existing.map((t) => [t.source_slug, t]));
 
   const primaryBn = sources.find((s) => s.language === "bn" && s.is_default === 1) ??
-    sources.find((s) => s.language === "bn");
-  if (primaryBn && ayah.translation_bn && !bySlug.has(primaryBn.slug)) {
+    sources.find((s) => s.language === "bn") ?? {
+      slug: "taisirul",
+      language: "bn" as const,
+      name_bn: "তায়সীরুল কুরআন",
+      name_en: "Taisirul Quran",
+      author_bn: "তাওহীদ পাবলিকেশন",
+      author_en: "Tawheed Publication",
+      is_default: 1,
+      is_active: 1,
+      sort_order: 1,
+    };
+  if (ayah.translation_bn && !bySlug.has(primaryBn.slug)) {
     bySlug.set(primaryBn.slug, {
       source_slug: primaryBn.slug,
       language: "bn",
@@ -74,8 +94,18 @@ export function buildFallbackTranslationsForAyah(
   }
 
   const primaryEn = sources.find((s) => s.language === "en" && s.is_default === 1) ??
-    sources.find((s) => s.language === "en");
-  if (primaryEn && ayah.translation_en && !bySlug.has(primaryEn.slug)) {
+    sources.find((s) => s.language === "en") ?? {
+      slug: "saheeh",
+      language: "en" as const,
+      name_bn: "সহীহ ইন্টারন্যাশনাল",
+      name_en: "Saheeh International",
+      author_bn: "সহীহ ইন্টারন্যাশনাল",
+      author_en: "Saheeh International",
+      is_default: 1,
+      is_active: 1,
+      sort_order: 1,
+    };
+  if (ayah.translation_en && !bySlug.has(primaryEn.slug)) {
     bySlug.set(primaryEn.slug, {
       source_slug: primaryEn.slug,
       language: "en",
@@ -113,7 +143,7 @@ export async function loadSurahWithAyahs(
     return { surah: null, ayahs: [], translation_sources: translationSources };
   }
 
-  const [{ results: ayahRows }, { results: wordRows }, { results: translationRows }] =
+  const [{ results: ayahRows }, { results: wordRows }, translationRows] =
     await Promise.all([
       db
         .prepare(
@@ -147,7 +177,12 @@ export async function loadSurahWithAyahs(
            ORDER BY at.ayah_number ASC, ts.language ASC, ts.sort_order ASC`
         )
         .bind(surahNumber)
-        .all<RawAyahTranslationRow>(),
+        .all<RawAyahTranslationRow>()
+        .then((r) => r.results)
+        .catch((err) => {
+          if (isMissingTableError(err)) return [] as RawAyahTranslationRow[];
+          throw err;
+        }),
     ]);
 
   const wordsByAyahNumber = new Map<number, AyahWord[]>();

@@ -1,19 +1,29 @@
 import { Hono } from "hono";
 import type { Surah, TranslationSource } from "../../shared/types";
 import type { AppEnv } from "../lib/auth";
-import { loadActiveTranslationSources, loadSurahWithAyahs } from "../lib/quran-hydrator";
+import {
+  isMissingTableError,
+  loadActiveTranslationSources,
+  loadSurahWithAyahs,
+} from "../lib/quran-hydrator";
 
 export const quranRoutes = new Hono<AppEnv>();
 
 // GET /api/translations - List active Bengali & English Quran translation sources stored in D1
 quranRoutes.get("/translations", async (c) => {
-  const [sources, { results: counts }] = await Promise.all([
+  const [sources, counts] = await Promise.all([
     loadActiveTranslationSources(c.env.DB),
     c.env.DB.prepare(
       `SELECT source_slug, COUNT(*) AS ayah_count
        FROM ayah_translations
        GROUP BY source_slug`
-    ).all<{ source_slug: string; ayah_count: number }>(),
+    )
+      .all<{ source_slug: string; ayah_count: number }>()
+      .then((r) => r.results)
+      .catch((err) => {
+        if (isMissingTableError(err)) return [] as Array<{ source_slug: string; ayah_count: number }>;
+        throw err;
+      }),
   ]);
 
   const countBySlug = new Map(counts.map((r) => [r.source_slug, r.ayah_count]));
@@ -146,7 +156,30 @@ quranRoutes.get("/search", async (c) => {
        LIMIT 30`
     )
       .bind(q, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, q)
-      .all(),
+      .all()
+      .catch(async (err) => {
+        if (!isMissingTableError(err)) throw err;
+        return c.env.DB.prepare(
+          `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
+           FROM ayahs a
+           JOIN surahs s ON s.surah_number = a.surah_number
+           WHERE a.verse_key = ?
+              OR a.arabic_text LIKE ?
+              OR a.transliteration LIKE ?
+              OR a.transliteration_bn LIKE ?
+              OR a.translation_bn LIKE ?
+              OR a.translation_en LIKE ?
+              OR EXISTS (
+                SELECT 1 FROM ayah_words w
+                WHERE w.ayah_id = a.id
+                  AND (w.meaning_bn LIKE ? OR w.meaning_en LIKE ? OR w.arabic_word LIKE ?)
+              )
+           ORDER BY CASE WHEN a.verse_key = ? THEN 0 ELSE 1 END, a.surah_number ASC, a.ayah_number ASC
+           LIMIT 30`
+        )
+          .bind(q, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, q)
+          .all();
+      }),
 
     c.env.DB.prepare(
       `SELECT id, slug, title, title_bn, excerpt, category, published_at
