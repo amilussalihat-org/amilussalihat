@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Bookmark,
   CheckCircle2,
@@ -86,7 +86,8 @@ const TIERS: Array<{
 ];
 
 export function MembershipPage() {
-  const { user, lang, t, refreshAuth, logout } = useApp();
+  const { user, lang, t, setUser, refreshAuth, logout } = useApp();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeSection = searchParams.get("tab") === "volunteer" ? "volunteer" : "member";
 
@@ -177,26 +178,34 @@ export function MembershipPage() {
     setAuthSubmitting(true);
     setAuthError(null);
     try {
-      if (authTab === "register") {
-        await apiFetch<{ user: MemberProfile }>("/api/auth/register", {
-          method: "POST",
-          body: JSON.stringify({
-            email,
-            full_name: fullName,
-            password,
-            membership_tier: selectedTier,
-            subscribe_newsletter: subscribeToo,
-          }),
-        });
-      } else {
-        await apiFetch<{ user: MemberProfile }>("/api/auth/login", {
-          method: "POST",
-          body: JSON.stringify({ email, password }),
-        });
-      }
+      const res =
+        authTab === "register"
+          ? await apiFetch<{ user: MemberProfile }>("/api/auth/register", {
+              method: "POST",
+              body: JSON.stringify({
+                email,
+                full_name: fullName,
+                password,
+                membership_tier: selectedTier,
+                subscribe_newsletter: subscribeToo,
+              }),
+            })
+          : await apiFetch<{ user: MemberProfile }>("/api/auth/login", {
+              method: "POST",
+              body: JSON.stringify({ email, password }),
+            });
+      setUser(res.user);
       await refreshAuth();
+      const nextTarget = getSafeNextPath(searchParams.get("next"));
+      if (nextTarget) {
+        navigate(nextTarget, { replace: true });
+      }
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "Authentication failed.");
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : t("সাইন-ইন সম্পন্ন করা যায়নি।", "Authentication failed.")
+      );
     } finally {
       setAuthSubmitting(false);
     }
@@ -906,4 +915,16 @@ export function MembershipPage() {
       </section>
     </div>
   );
+}
+
+function getSafeNextPath(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    return null;
+  }
+  if (trimmed === "/get-involved" || trimmed.startsWith("/get-involved?")) {
+    return null;
+  }
+  return trimmed;
 }

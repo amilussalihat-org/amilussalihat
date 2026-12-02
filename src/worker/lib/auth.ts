@@ -1,7 +1,14 @@
 import type { Context, Next } from "hono";
-import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { getCookie, setCookie } from "hono/cookie";
 import type { MemberProfile, MemberRole } from "../../shared/types";
-import { generateOpaqueToken, sha256Hex } from "./crypto";
+import {
+  base64UrlToUtf8,
+  generateOpaqueToken,
+  sha256Hex,
+  signHmacSha256,
+  utf8ToBase64Url,
+  verifyHmacSha256,
+} from "./crypto";
 
 export const SESSION_COOKIE_NAME = "amilus_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14; // 14 days
@@ -21,40 +28,155 @@ export interface AppEnv {
   };
 }
 
+interface SignedSessionPayload {
+  sid: string;
+  mid: number | null;
+  em: string;
+  fn: string;
+  rl: MemberRole;
+  exp: number;
+}
+
+function resolveSessionSecret(env: Env): string {
+  const configured = (env.SESSION_SECRET ?? "").trim();
+  if (configured) return configured;
+  const fallback = (env.ADMIN_PASSWORD ?? "").trim();
+  return fallback ? `amilus-derived-${fallback}` : "amilus-dev-fallback-secret-key";
+}
+
+function resolveCookieSecurity(c: Context<AppEnv>): boolean {
+  try {
+    const url = new URL(c.req.url);
+    return url.protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
+  } catch {
+    return false;
+  }
+}
+
+export function setNoStoreAuthHeaders(c: Context<AppEnv>): void {
+  c.header("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  c.header("Pragma", "no-cache");
+  c.header("Vary", "Cookie");
+}
+
+function clearSessionCookie(c: Context<AppEnv>): void {
+  const isHttps = resolveCookieSecurity(c);
+  setCookie(c, SESSION_COOKIE_NAME, "", {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: "Lax",
+    path: "/",
+    maxAge: 0,
+    expires: new Date(0),
+  });
+}
+
+async function encodeSignedToken(
+  secret: string,
+  payload: SignedSessionPayload
+): Promise<string> {
+  const encodedBody = utf8ToBase64Url(JSON.stringify(payload));
+  const signingInput = `v1.${encodedBody}`;
+  const sig = await signHmacSha256(signingInput, secret);
+  return `${signingInput}.${sig}`;
+}
+
+async function decodeSignedToken(
+  token: string,
+  secret: string
+): Promise<SignedSessionPayload | null> {
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts[0] !== "v1") return null;
+  const signingInput = `${parts[0]}.${parts[1]}`;
+  const valid = await verifyHmacSha256(signingInput, parts[2], secret);
+  if (!valid) return null;
+
+  try {
+    const parsed = JSON.parse(base64UrlToUtf8(parts[1])) as Partial<SignedSessionPayload>;
+    if (
+      typeof parsed.sid !== "string" ||
+      typeof parsed.em !== "string" ||
+      typeof parsed.exp !== "number" ||
+      (parsed.rl !== "member" && parsed.rl !== "admin") ||
+      parsed.exp <= Date.now()
+    ) {
+      return null;
+    }
+    return {
+      sid: parsed.sid,
+      mid: typeof parsed.mid === "number" ? parsed.mid : null,
+      em: parsed.em,
+      fn: typeof parsed.fn === "string" ? parsed.fn : "",
+      rl: parsed.rl,
+      exp: parsed.exp,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function createSession(
   c: Context<AppEnv>,
   user: { memberId: number | null; email: string; fullName: string; role: MemberRole }
 ): Promise<void> {
-  const rawToken = generateOpaqueToken(32);
-  const secretSalt = c.env.SESSION_SECRET ?? "";
-  const sessionIdHash = await sha256Hex(`${rawToken}:${secretSalt}`);
-  const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
+  const sid = generateOpaqueToken(16);
+  const secret = resolveSessionSecret(c.env);
+  const expiresMs = Date.now() + SESSION_TTL_SECONDS * 1000;
+  const signedToken = await encodeSignedToken(secret, {
+    sid,
+    mid: user.memberId,
+    em: user.email,
+    fn: user.fullName,
+    rl: user.role,
+    exp: expiresMs,
+  });
 
-  await c.env.DB.prepare(
-    `INSERT INTO sessions (id, member_id, email, full_name, role, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  )
-    .bind(sessionIdHash, user.memberId, user.email, user.fullName, user.role, expiresAt)
-    .run();
-
-  const isHttps = new URL(c.req.url).protocol === "https:";
-  setCookie(c, SESSION_COOKIE_NAME, rawToken, {
+  const isHttps = resolveCookieSecurity(c);
+  setCookie(c, SESSION_COOKIE_NAME, signedToken, {
     httpOnly: true,
     secure: isHttps,
     sameSite: "Lax",
     path: "/",
     maxAge: SESSION_TTL_SECONDS,
   });
+
+  // Best-effort D1 session audit log (never block sign-in if D1 daily write quota is exhausted)
+  try {
+    const sessionIdHash = await sha256Hex(`${sid}:${secret}`);
+    await c.env.DB.prepare(
+      `INSERT INTO sessions (id, member_id, email, full_name, role, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        sessionIdHash,
+        user.memberId,
+        user.email,
+        user.fullName,
+        user.role,
+        new Date(expiresMs).toISOString()
+      )
+      .run();
+  } catch {
+    // Stateless HMAC cookie already authenticates user cleanly without D1 row write
+  }
 }
 
 export async function destroySession(c: Context<AppEnv>): Promise<void> {
   const rawToken = getCookie(c, SESSION_COOKIE_NAME);
+  clearSessionCookie(c);
+  setNoStoreAuthHeaders(c);
+
   if (rawToken) {
-    const secretSalt = c.env.SESSION_SECRET ?? "";
-    const sessionIdHash = await sha256Hex(`${rawToken}:${secretSalt}`);
-    await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(sessionIdHash).run();
+    try {
+      const secret = resolveSessionSecret(c.env);
+      const signed = await decodeSignedToken(rawToken, secret);
+      const sessionKey = signed ? signed.sid : rawToken;
+      const sessionIdHash = await sha256Hex(`${sessionKey}:${secret}`);
+      await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(sessionIdHash).run();
+    } catch {
+      // Ignore D1 quota/network failures so cookie revocation always returns 200 OK
+    }
   }
-  deleteCookie(c, SESSION_COOKIE_NAME, { path: "/" });
 }
 
 export async function attachSessionMiddleware(c: Context<AppEnv>, next: Next): Promise<void> {
@@ -62,34 +184,57 @@ export async function attachSessionMiddleware(c: Context<AppEnv>, next: Next): P
   const rawToken = getCookie(c, SESSION_COOKIE_NAME);
 
   if (rawToken) {
-    const secretSalt = c.env.SESSION_SECRET ?? "";
-    const sessionIdHash = await sha256Hex(`${rawToken}:${secretSalt}`);
-    const row = await c.env.DB.prepare(
-      `SELECT id, member_id, email, full_name, role, expires_at
-       FROM sessions
-       WHERE id = ?`
-    )
-      .bind(sessionIdHash)
-      .first<{
-        id: string;
-        member_id: number | null;
-        email: string;
-        full_name: string;
-        role: MemberRole;
-        expires_at: string;
-      }>();
+    const secret = resolveSessionSecret(c.env);
 
-    if (row && Date.parse(row.expires_at) > Date.now()) {
-      c.set("authUser", {
-        sessionIdHash: row.id,
-        memberId: row.member_id,
-        email: row.email,
-        fullName: row.full_name,
-        role: row.role,
-      });
-    } else if (row) {
-      await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(row.id).run();
-      deleteCookie(c, SESSION_COOKIE_NAME, { path: "/" });
+    // 1. Primary path: verify HMAC-SHA256 signed stateless token (zero D1 writes needed)
+    if (rawToken.startsWith("v1.")) {
+      const decoded = await decodeSignedToken(rawToken, secret);
+      if (decoded) {
+        c.set("authUser", {
+          sessionIdHash: decoded.sid,
+          memberId: decoded.mid,
+          email: decoded.em,
+          fullName: decoded.fn,
+          role: decoded.rl,
+        });
+      } else {
+        clearSessionCookie(c);
+      }
+    } else {
+      // 2. Legacy opaque cookie fallback (read-only lookup in D1 sessions)
+      const legacySecret = c.env.SESSION_SECRET ?? "";
+      const sessionIdHash = await sha256Hex(`${rawToken}:${legacySecret}`);
+      const row = await c.env.DB.prepare(
+        `SELECT id, member_id, email, full_name, role, expires_at
+         FROM sessions
+         WHERE id = ?`
+      )
+        .bind(sessionIdHash)
+        .first<{
+          id: string;
+          member_id: number | null;
+          email: string;
+          full_name: string;
+          role: MemberRole;
+          expires_at: string;
+        }>();
+
+      if (row && Date.parse(row.expires_at) > Date.now()) {
+        c.set("authUser", {
+          sessionIdHash: row.id,
+          memberId: row.member_id,
+          email: row.email,
+          fullName: row.full_name,
+          role: row.role,
+        });
+      } else if (row) {
+        clearSessionCookie(c);
+        try {
+          await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(row.id).run();
+        } catch {
+          // Non-fatal cleanup
+        }
+      }
     }
   }
 

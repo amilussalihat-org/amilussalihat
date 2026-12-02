@@ -11,6 +11,7 @@ export async function apiFetch<T>(
     ...init,
     headers,
     credentials: "same-origin",
+    cache: init.cache ?? "no-store",
   });
 
   const data = await res.json().catch(() => ({}));

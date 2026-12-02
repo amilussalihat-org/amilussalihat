@@ -7,6 +7,7 @@ import {
   destroySession,
   getMemberProfileForSession,
   requireAuth,
+  setNoStoreAuthHeaders,
 } from "../lib/auth";
 import { hashPassword, timingSafeStringEqual, verifyPassword } from "../lib/crypto";
 
@@ -95,6 +96,7 @@ communityRoutes.post("/subscribers/unsubscribe", async (c) => {
 
 // POST /api/auth/register - Register a new member account in D1
 communityRoutes.post("/auth/register", async (c) => {
+  setNoStoreAuthHeaders(c);
   const body = await c.req.json().catch(() => null);
   const parsed = registerSchema.safeParse(body);
   if (!parsed.success) {
@@ -114,23 +116,41 @@ communityRoutes.post("/auth/register", async (c) => {
   // Extensible billing readiness: free activates immediately; paid tiers start as 'pending' unless upgraded via billing/admin
   const initialStatus = parsed.data.membership_tier === "free" ? "active" : "pending";
 
-  const insertRes = await c.env.DB.prepare(
-    `INSERT INTO members (email, full_name, password_hash, role, membership_tier, membership_status, last_login_at)
-     VALUES (?, ?, ?, 'member', ?, ?, datetime('now'))`
-  )
-    .bind(email, parsed.data.full_name, passwordHash, parsed.data.membership_tier, initialStatus)
-    .run();
-
-  const memberId = Number(insertRes.meta.last_row_id);
+  let memberId: number;
+  try {
+    const insertRes = await c.env.DB.prepare(
+      `INSERT INTO members (email, full_name, password_hash, role, membership_tier, membership_status, last_login_at)
+       VALUES (?, ?, ?, 'member', ?, ?, datetime('now'))`
+    )
+      .bind(email, parsed.data.full_name, passwordHash, parsed.data.membership_tier, initialStatus)
+      .run();
+    memberId = Number(insertRes.meta.last_row_id);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("limit") || msg.includes("D1_ERROR")) {
+      return c.json(
+        {
+          error:
+            "নতুন নিবন্ধন সাময়িকভাবে সীমাবদ্ধ (D1 daily write limit reached — resets at 00:00 UTC). বিদ্যমান অ্যাকাউন্ট দিয়ে সাইন-ইন সচল রয়েছে।",
+        },
+        503
+      );
+    }
+    throw err;
+  }
 
   if (parsed.data.subscribe_newsletter) {
-    await c.env.DB.prepare(
-      `INSERT INTO subscribers (email, name, preferred_language, status, source)
-       VALUES (?, ?, 'bn', 'active', 'membership_signup')
-       ON CONFLICT(email) DO UPDATE SET status = 'active', updated_at = datetime('now')`
-    )
-      .bind(email, parsed.data.full_name)
-      .run();
+    try {
+      await c.env.DB.prepare(
+        `INSERT INTO subscribers (email, name, preferred_language, status, source)
+         VALUES (?, ?, 'bn', 'active', 'membership_signup')
+         ON CONFLICT(email) DO UPDATE SET status = 'active', updated_at = datetime('now')`
+      )
+        .bind(email, parsed.data.full_name)
+        .run();
+    } catch {
+      // Non-fatal newsletter sync if write limit hit
+    }
   }
 
   await createSession(c, {
@@ -153,6 +173,7 @@ communityRoutes.post("/auth/register", async (c) => {
 
 // POST /api/auth/login - Sign in as Member or Admin
 communityRoutes.post("/auth/login", async (c) => {
+  setNoStoreAuthHeaders(c);
   const body = await c.req.json().catch(() => null);
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) {
@@ -180,11 +201,15 @@ communityRoutes.post("/auth/login", async (c) => {
         .first<{ id: number; full_name: string }>();
 
       if (dbAdmin) {
-        await c.env.DB.prepare(
-          "UPDATE members SET last_login_at = datetime('now') WHERE id = ?"
-        )
-          .bind(dbAdmin.id)
-          .run();
+        try {
+          await c.env.DB.prepare(
+            "UPDATE members SET last_login_at = datetime('now') WHERE id = ?"
+          )
+            .bind(dbAdmin.id)
+            .run();
+        } catch {
+          // Non-fatal when D1 daily write quota is exhausted
+        }
       }
 
       await createSession(c, {
@@ -235,9 +260,13 @@ communityRoutes.post("/auth/login", async (c) => {
     return c.json({ error: "This account is currently suspended." }, 403);
   }
 
-  await c.env.DB.prepare("UPDATE members SET last_login_at = datetime('now') WHERE id = ?")
-    .bind(memberRow.id)
-    .run();
+  try {
+    await c.env.DB.prepare("UPDATE members SET last_login_at = datetime('now') WHERE id = ?")
+      .bind(memberRow.id)
+      .run();
+  } catch {
+    // Non-fatal when D1 daily write quota is exhausted
+  }
 
   await createSession(c, {
     memberId: memberRow.id,
@@ -265,6 +294,7 @@ communityRoutes.post("/auth/logout", async (c) => {
 
 // GET /api/auth/me - Return current authenticated member/admin or null
 communityRoutes.get("/auth/me", async (c) => {
+  setNoStoreAuthHeaders(c);
   const authUser = c.get("authUser");
   if (!authUser) {
     return c.json({ user: null });

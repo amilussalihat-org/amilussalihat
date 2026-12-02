@@ -26,6 +26,7 @@ interface AppContextValue {
   toggleLang: () => void;
   t: (bn: string, en: string) => string;
   user: MemberProfile | null;
+  setUser: (user: MemberProfile | null) => void;
   authLoading: boolean;
   refreshAuth: () => Promise<void>;
   logout: () => Promise<void>;
@@ -149,8 +150,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    await apiFetch("/api/auth/logout", { method: "POST" });
-    setUser(null);
+    try {
+      await apiFetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      setUser(null);
+      setAuthLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -184,6 +189,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         toggleLang,
         t,
         user,
+        setUser,
         authLoading,
         refreshAuth,
         logout,

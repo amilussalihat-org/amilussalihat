@@ -13,6 +13,65 @@ function bytesToHex(bytes: Uint8Array): string {
     .join("");
 }
 
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(input: string): Uint8Array {
+  const padded =
+    input.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((input.length + 3) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+export function utf8ToBase64Url(value: string): string {
+  return toBase64Url(encoder.encode(value));
+}
+
+export function base64UrlToUtf8(input: string): string {
+  return new TextDecoder().decode(fromBase64Url(input));
+}
+
+export async function signHmacSha256(message: string, secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(message));
+  return toBase64Url(new Uint8Array(sig));
+}
+
+export async function verifyHmacSha256(
+  message: string,
+  sigBase64Url: string,
+  secret: string
+): Promise<boolean> {
+  try {
+    const sigBytes = fromBase64Url(sigBase64Url);
+    const key = await crypto.subtle.importKey(
+      "raw",
+      encoder.encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"]
+    );
+    return await crypto.subtle.verify("HMAC", key, sigBytes, encoder.encode(message));
+  } catch {
+    return false;
+  }
+}
+
 function hexToBytes(hex: string): Uint8Array {
   const clean = hex.trim();
   const out = new Uint8Array(clean.length / 2);

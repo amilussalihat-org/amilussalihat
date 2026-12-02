@@ -256,7 +256,7 @@ export function Header() {
               <span>{t("দান করুন", "Donate")}</span>
             </Link>
 
-            {user && (
+            {user ? (
               <div ref={userMenuRef} className="relative shrink-0">
                 <button
                   type="button"
@@ -330,6 +330,17 @@ export function Header() {
                   </div>
                 )}
               </div>
+            ) : (
+              <Link
+                to={getAuthLoginTarget(location.pathname, location.search)}
+                aria-label={t("লগইন করুন", "Sign In")}
+                title={t("লগইন করুন", "Sign In")}
+                data-testid="desktop-topbar-auth"
+                className="btn-logo-outline inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+              >
+                <LogIn className="h-3.5 w-3.5 shrink-0" />
+                <span>{t("লগইন", "Sign In")}</span>
+              </Link>
             )}
           </div>
 
@@ -359,7 +370,7 @@ export function Header() {
               </div>
             ) : (
               <Link
-                to="/get-involved?auth=login"
+                to={getAuthLoginTarget(location.pathname, location.search)}
                 aria-label={t("লগইন করুন", "Sign In")}
                 title={t("লগইন করুন", "Sign In")}
                 data-testid="mobile-topbar-auth"
@@ -446,7 +457,7 @@ export function Header() {
       >
         <div className="mx-auto flex h-full w-full max-w-md items-center justify-around">
           <Link
-            to={user ? "/get-involved" : "/get-involved?auth=login"}
+            to={user ? "/get-involved" : getAuthLoginTarget(location.pathname, location.search)}
             onClick={() => {
               setMobileOpen(false);
               setMobileSettingsOpen(false);
@@ -619,7 +630,7 @@ export function Header() {
                 </div>
               ) : (
                 <Link
-                  to="/get-involved?auth=login"
+                  to={getAuthLoginTarget(location.pathname, location.search)}
                   onClick={() => setMobileOpen(false)}
                   className="btn-logo w-full inline-flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold"
                 >
@@ -947,4 +958,12 @@ export function Header() {
       )}
     </>
   );
+}
+
+function getAuthLoginTarget(pathname: string, search: string): string {
+  if (pathname === "/get-involved" || pathname === "/membership") {
+    return "/get-involved?auth=login";
+  }
+  const currentPath = `${pathname}${search}`;
+  return `/get-involved?auth=login&next=${encodeURIComponent(currentPath)}`;
 }

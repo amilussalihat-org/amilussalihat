@@ -80,7 +80,7 @@ function triggerCsvDownload(filename: string, header: string, matrix: unknown[][
 }
 
 export function AdminPage() {
-  const { user, lang, t, authLoading, refreshAuth, logout } = useApp();
+  const { user, lang, t, authLoading, setUser, refreshAuth, logout } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const initialTab = (searchParams.get("tab") as AdminTab) || "overview";
@@ -364,12 +364,22 @@ export function AdminPage() {
         method: "POST",
         body: JSON.stringify({ email: loginEmail, password: loginPassword }),
       });
+      setUser(res.user);
       await refreshAuth();
       if (res.user.role !== "admin") {
-        setLoginError("Signed in account does not have admin privileges.");
+        setLoginError(
+          t(
+            "সাইন-ইন করা অ্যাকাউন্টটিতে অ্যাডমিন অনুমোদন নেই।",
+            "Signed in account does not have admin privileges."
+          )
+        );
       }
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : "Invalid admin credentials.");
+      setLoginError(
+        err instanceof Error
+          ? err.message
+          : t("সাইন-ইন তথ্য সঠিক নয়।", "Invalid admin credentials.")
+      );
     } finally {
       setLoggingIn(false);
     }

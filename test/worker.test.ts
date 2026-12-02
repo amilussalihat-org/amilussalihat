@@ -469,4 +469,61 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     }
     expect(Date.now() - start).toBeLessThan(100);
   });
+
+  it("issues stateless HMAC v1 session cookies, rejects tampered tokens, and clears cookies on logout with no-store", async () => {
+    const loginRes = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    expect(loginRes.status).toBe(200);
+    expect(loginRes.headers.get("cache-control")).toContain("no-store");
+
+    const loginSetCookie = loginRes.headers.get("set-cookie") ?? "";
+    const cookie = extractSessionCookie(loginRes);
+    expect(cookie.startsWith("amilus_session=v1.")).toBe(true);
+    expect(cookie.split(".")).toHaveLength(3);
+    expect(loginSetCookie.toLowerCase()).toContain("httponly");
+    expect(loginSetCookie.toLowerCase()).toContain("samesite=lax");
+
+    // Simulate missing D1 session rows (e.g. D1 write limit reached during login);
+    // stateless signed v1 cookie still authenticates via HMAC + single D1 member read.
+    await testEnv.DB.prepare("DELETE FROM sessions").run();
+
+    const meRes = await exports.default.fetch("http://example.com/api/auth/me", {
+      headers: { Cookie: cookie },
+    });
+    expect(meRes.status).toBe(200);
+    expect(meRes.headers.get("cache-control")).toContain("no-store");
+    const meData = (await meRes.json()) as {
+      user: { email: string; role: string } | null;
+    };
+    expect(meData.user?.email).toBe(testEnv.ADMIN_EMAIL);
+    expect(meData.user?.role).toBe("admin");
+
+    // Tampered token must be rejected cleanly
+    const tamperedCookie = `${cookie.slice(0, -4)}xxxx`;
+    const tamperedRes = await exports.default.fetch("http://example.com/api/auth/me", {
+      headers: { Cookie: tamperedCookie },
+    });
+    expect(tamperedRes.status).toBe(200);
+    const tamperedData = (await tamperedRes.json()) as { user: null | object };
+    expect(tamperedData.user).toBeNull();
+
+    // Logout must always return 200 no-store and expire cookie immediately
+    const logoutRes = await exports.default.fetch("http://example.com/api/auth/logout", {
+      method: "POST",
+      headers: { Cookie: cookie },
+    });
+    expect(logoutRes.status).toBe(200);
+    expect(logoutRes.headers.get("cache-control")).toContain("no-store");
+    const logoutSetCookie = (logoutRes.headers.get("set-cookie") ?? "").toLowerCase();
+    expect(logoutSetCookie).toContain("amilus_session=;");
+    expect(logoutSetCookie).toContain("max-age=0");
+    expect(logoutSetCookie).toContain("httponly");
+    expect(logoutSetCookie).toContain("samesite=lax");
+  });
 });
