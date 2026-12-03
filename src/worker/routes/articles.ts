@@ -1,8 +1,14 @@
 import { Hono } from "hono";
 import type { Article } from "../../shared/types";
+import { buildAutoExcerpt } from "../../shared/post-html";
 import type { AppEnv } from "../lib/auth";
 
 export const articleRoutes = new Hono<AppEnv>();
+
+function withAutoExcerpt(article: Article): Article {
+  if (article.excerpt?.trim()) return article;
+  return { ...article, excerpt: buildAutoExcerpt(article.content) };
+}
 
 // GET /api/articles - List published articles (supports category & query filtering)
 articleRoutes.get("/articles", async (c) => {
@@ -41,7 +47,7 @@ articleRoutes.get("/articles", async (c) => {
   ]);
 
   return c.json({
-    articles: articlesRes.results,
+    articles: articlesRes.results.map(withAutoExcerpt),
     categories: categoriesRes.results.map((r) => r.category),
   });
 });
@@ -62,5 +68,5 @@ articleRoutes.get("/articles/:slug", async (c) => {
     return c.json({ error: "Article not found." }, 404);
   }
 
-  return c.json({ article });
+  return c.json({ article: withAutoExcerpt(article) });
 });

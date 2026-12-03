@@ -73,6 +73,28 @@ export function stripHtmlToText(input: string): string {
     .trim();
 }
 
+/**
+ * Generates a clean plain-text summary excerpt from editorial HTML or Markdown.
+ */
+export function buildAutoExcerpt(rawContent: string, maxLength = 220): string {
+  if (!rawContent || !rawContent.trim()) return "";
+  const asHtml = looksLikeHtml(rawContent) ? rawContent : markdownToHtml(rawContent);
+  const plain = stripHtmlToText(asHtml)
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!plain) return "";
+  if (plain.length <= maxLength) return plain;
+  const slice = plain.slice(0, maxLength);
+  const lastSpace = slice.lastIndexOf(" ");
+  const clipped = lastSpace > Math.floor(maxLength * 0.6) ? slice.slice(0, lastSpace) : slice;
+  return `${clipped.trim()}...`;
+}
+
 function convertInlineMarkdown(raw: string): string {
   // Preserve already valid inline HTML tags like <strong> or <em> if mixed
   const escaped = looksLikeHtml(raw) ? raw : escapeHtml(raw);

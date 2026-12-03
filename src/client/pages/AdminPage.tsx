@@ -33,7 +33,7 @@ import type {
   VolunteerApplication,
   VolunteerStatus,
 } from "../../shared/types";
-import { ensureEditorHtml, stripHtmlToText } from "../../shared/post-html";
+import { buildAutoExcerpt, ensureEditorHtml, stripHtmlToText } from "../../shared/post-html";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { RichTextEditor } from "../components/RichTextEditor";
 import { useApp } from "../context/AppContext";
@@ -142,6 +142,7 @@ export function AdminPage() {
     is_published: true,
   });
   const [previewMarkdown, setPreviewMarkdown] = useState(false);
+  const [excerptAutoSynced, setExcerptAutoSynced] = useState(true);
   const [articleStatus, setArticleStatus] = useState<{
     type: "success" | "error";
     text: string;
@@ -330,15 +331,19 @@ export function AdminPage() {
   }
 
   function loadArticleIntoForm(art: Article) {
+    const cleanHtml = ensureEditorHtml(art.content);
+    const existingExcerpt = art.excerpt.trim();
+    const autoExcerpt = buildAutoExcerpt(cleanHtml || art.content);
     setEditingArticleId(art.id);
+    setExcerptAutoSynced(!existingExcerpt || existingExcerpt === autoExcerpt);
     setArticleForm({
       slug: art.slug,
       title: art.title !== art.title_bn ? art.title : "",
       title_bn: art.title_bn || art.title,
       category: art.category,
       author_name: art.author_name,
-      excerpt: art.excerpt,
-      content: ensureEditorHtml(art.content),
+      excerpt: existingExcerpt || autoExcerpt,
+      content: cleanHtml,
       is_published: art.is_published === 1,
     });
     setArticleStatus(null);
@@ -351,6 +356,7 @@ export function AdminPage() {
       setSearchParams(next, { replace: true });
     }
     setEditingArticleId("new");
+    setExcerptAutoSynced(true);
     setArticleForm({
       slug: "",
       title: "",
@@ -522,6 +528,7 @@ export function AdminPage() {
         ...articleForm,
         title: keepLegacyEnTitle,
         title_bn: titleBn,
+        excerpt: articleForm.excerpt.trim() || buildAutoExcerpt(articleForm.content),
         category: articleForm.category.trim() || "Quranic Reflections",
         author_name: articleForm.author_name.trim() || "আমিলুস সালিহাত সম্পাদকীয়",
         slug: articleForm.slug.trim(),
@@ -1589,14 +1596,42 @@ export function AdminPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold mb-1">
-                  {t("সংক্ষিপ্ত সারসংক্ষেপ (Excerpt)", "Short Excerpt")}
-                </label>
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-bengali block text-xs font-semibold">
+                    {t("সংক্ষিপ্ত সারসংক্ষেপ (Excerpt — স্বয়ংক্রিয়)", "Short Excerpt (Auto-generated)")}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExcerptAutoSynced(true);
+                      setArticleForm((prev) => ({
+                        ...prev,
+                        excerpt: buildAutoExcerpt(prev.content),
+                      }));
+                    }}
+                    className="font-bengali inline-flex items-center gap-1 rounded-lg border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] font-medium text-emerald-800 hover:bg-emerald-700/10 dark:text-[#E0CEBA] dark:hover:bg-white/10 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>
+                      {excerptAutoSynced
+                        ? t("অটো-সিঙ্ক চালু", "Auto-sync On")
+                        : t("লেখা থেকে অটো তৈরি করুন", "Auto-generate from Body")}
+                    </span>
+                  </button>
+                </div>
                 <textarea
                   rows={2}
                   value={articleForm.excerpt}
-                  onChange={(e) => setArticleForm({ ...articleForm, excerpt: e.target.value })}
-                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setExcerptAutoSynced(nextVal.trim() === "");
+                    setArticleForm({ ...articleForm, excerpt: nextVal });
+                  }}
+                  placeholder={t(
+                    "মূল প্রবন্ধ লিখলে সারসংক্ষেপ স্বয়ংক্রিয়ভাবে তৈরি হবে (চাইলে সম্পাদনাও করতে পারেন)...",
+                    "Auto-generated as you write the article body (editable if needed)..."
+                  )}
+                  className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
                 />
               </div>
 
@@ -1615,7 +1650,11 @@ export function AdminPage() {
                   <RichTextEditor
                     value={articleForm.content}
                     onChange={(nextContent) =>
-                      setArticleForm((prev) => ({ ...prev, content: nextContent }))
+                      setArticleForm((prev) => ({
+                        ...prev,
+                        content: nextContent,
+                        excerpt: excerptAutoSynced ? buildAutoExcerpt(nextContent) : prev.excerpt,
+                      }))
                     }
                     editorKey={editingArticleId}
                     placeholder={t(

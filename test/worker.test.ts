@@ -1,7 +1,12 @@
 import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { autoFormatCleanHtml, markdownToHtml, sanitizePostHtml } from "../src/shared/post-html";
+import {
+  autoFormatCleanHtml,
+  buildAutoExcerpt,
+  markdownToHtml,
+  sanitizePostHtml,
+} from "../src/shared/post-html";
 import { latinToBengaliPronunciation } from "../src/shared/transliteration";
 import {
   instantTranslateBnToEn,
@@ -559,12 +564,14 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
         slug: string;
         title: string;
         title_bn: string;
+        excerpt: string;
         category: string;
         author_name: string;
       };
     };
     expect(created.article.title_bn).toBe("আখলাক ও ধৈর্যের অনুশীলন");
     expect(created.article.title).toBe("আখলাক ও ধৈর্যের অনুশীলন");
+    expect(created.article.excerpt).toBe("সবর ও তাকওয়া মুমিনের পাথেয়।");
     expect(created.article.slug).toMatch(/^article-[a-z0-9]+$/);
     expect(created.article.category).toBe("Quranic Reflections");
     expect(created.article.author_name).toBe("আমিলুস সালিহাত সম্পাদকীয়");
@@ -587,11 +594,19 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     );
     expect(updateRes.status).toBe(200);
     const updated = (await updateRes.json()) as {
-      article: { slug: string; title: string; title_bn: string };
+      article: { slug: string; title: string; title_bn: string; excerpt: string };
     };
     expect(updated.article.slug).toBe("my-custom-slug");
     expect(updated.article.title_bn).toBe("পরিবর্তিত বাংলা শিরোনাম");
     expect(updated.article.title).toBe("পরিবর্তিত বাংলা শিরোনাম");
+    expect(updated.article.excerpt).toBe("আপডেট করা প্রবন্ধের অংশ।");
+
+    const longSummary = buildAutoExcerpt(
+      `<div class="article-card-box"><h3>ভূমিকা &amp; সারমর্ম</h3><p>${"সৎকর্ম ".repeat(45)}</p></div>`
+    );
+    expect(longSummary).toContain("ভূমিকা & সারমর্ম");
+    expect(longSummary.endsWith("...")).toBe(true);
+    expect(longSummary.length).toBeLessThanOrEqual(224);
 
     const delRes = await exports.default.fetch(
       `http://example.com/api/admin/articles/${created.article.id}`,

@@ -13,7 +13,12 @@ import type {
   VolunteerApplication,
 } from "../../shared/types";
 import { type AppEnv, requireAdmin } from "../lib/auth";
-import { looksLikeHtml, sanitizePostHtml, stripHtmlToText } from "../../shared/post-html";
+import {
+  buildAutoExcerpt,
+  looksLikeHtml,
+  sanitizePostHtml,
+  stripHtmlToText,
+} from "../../shared/post-html";
 import {
   buildFallbackTranslationsForAyah,
   hydrateSurahIntoDb,
@@ -609,6 +614,7 @@ adminRoutes.post("/articles", async (c) => {
   }
 
   const cleanContent = cleanArticleBody(d.content);
+  const finalExcerpt = d.excerpt || buildAutoExcerpt(cleanContent);
   const readingTime = d.reading_time_minutes ?? estimateReadingMinutes(cleanContent);
   const publishedAt = d.is_published ? new Date().toISOString() : null;
 
@@ -623,7 +629,7 @@ adminRoutes.post("/articles", async (c) => {
         slug,
         title,
         titleBn,
-        d.excerpt,
+        finalExcerpt,
         cleanContent,
         category,
         d.cover_image,
@@ -690,6 +696,7 @@ adminRoutes.put("/articles/:id", async (c) => {
   }
 
   const cleanContent = cleanArticleBody(d.content);
+  const finalExcerpt = d.excerpt || buildAutoExcerpt(cleanContent);
   const readingTime = d.reading_time_minutes ?? estimateReadingMinutes(cleanContent);
   const isPublishedInt = d.is_published ? 1 : 0;
   const publishedAt =
@@ -716,7 +723,7 @@ adminRoutes.put("/articles/:id", async (c) => {
         nextSlug,
         title,
         titleBn,
-        d.excerpt,
+        finalExcerpt,
         cleanContent,
         category,
         d.cover_image,
