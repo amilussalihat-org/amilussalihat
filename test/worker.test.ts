@@ -759,4 +759,53 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     );
     expect(delCommentRes.status).toBe(200);
   });
+
+  it("serves Edge-cached public Surah reads cleanly and invalidates cache on Admin edits", async () => {
+    const res1 = await exports.default.fetch("http://example.com/api/surahs?place=makkah");
+    expect(res1.status).toBe(200);
+    expect(res1.headers.get("cache-control")).toContain("s-maxage=3600");
+    expect(res1.headers.get("x-edge-cache")).toBe("MISS");
+
+    const res2 = await exports.default.fetch("http://example.com/api/surahs?place=makkah");
+    expect(res2.status).toBe(200);
+    expect(res2.headers.get("x-edge-cache")).toBe("HIT");
+
+    const loginRes = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    const adminCookie = extractSessionCookie(loginRes);
+
+    // Update Surah 1 summary and verify Edge Cache is invalidated cleanly
+    const s1 = (await (
+      await exports.default.fetch("http://example.com/api/surahs/1")
+    ).json()) as {
+      surah: {
+        name_arabic: string;
+        name_simple: string;
+        name_english: string;
+        name_bengali: string;
+        revelation_place: string;
+        bismillah_pre: number;
+      };
+    };
+    const putSurah = await exports.default.fetch("http://example.com/api/admin/surahs/1", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        ...s1.surah,
+        summary_bn: "ক্যাশ রিফ্রেশ পরীক্ষা",
+      }),
+    });
+    expect(putSurah.status).toBe(200);
+
+    const res3 = await exports.default.fetch("http://example.com/api/surahs/1");
+    expect(res3.status).toBe(200);
+    const updatedS1 = (await res3.json()) as { surah: { summary_bn: string } };
+    expect(updatedS1.surah.summary_bn).toBe("ক্যাশ রিফ্রেশ পরীক্ষা");
+  });
 });

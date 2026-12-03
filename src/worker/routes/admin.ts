@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type {
   Article,
@@ -13,6 +13,7 @@ import type {
   VolunteerApplication,
 } from "../../shared/types";
 import { type AppEnv, requireAdmin } from "../lib/auth";
+import { purgeEdgeCache } from "../lib/cache";
 import { isD1QuotaError, runWithCommentsTable } from "../lib/comments";
 import {
   buildAutoExcerpt,
@@ -31,6 +32,36 @@ export const adminRoutes = new Hono<AppEnv>();
 
 // Protect every /api/admin/* route
 adminRoutes.use("*", requireAdmin);
+
+async function purgeQuranCache(c: Context<AppEnv>, surahNumber?: number): Promise<void> {
+  const paths = [
+    "/api/surahs",
+    "/api/surahs?place=makkah",
+    "/api/surahs?place=madinah",
+    "/api/translations",
+    "/api/health",
+  ];
+  if (surahNumber) paths.push(`/api/surahs/${surahNumber}`);
+  await purgeEdgeCache(c, paths);
+}
+
+async function purgeArticlesCache(c: Context<AppEnv>, slug?: string): Promise<void> {
+  const paths = ["/api/articles", "/api/articles?limit=3", "/api/health"];
+  if (slug) paths.push(`/api/articles/${encodeURIComponent(slug)}`);
+  await purgeEdgeCache(c, paths);
+}
+
+async function purgeWelfareCache(c: Context<AppEnv>, fundSlug?: string): Promise<void> {
+  const paths = [
+    "/api/funds",
+    "/api/funds?featured=1",
+    "/api/activities",
+    "/api/activities?featured=1",
+    "/api/health",
+  ];
+  if (fundSlug) paths.push(`/api/funds/${encodeURIComponent(fundSlug)}`);
+  await purgeEdgeCache(c, paths);
+}
 
 const updateSurahSchema = z.object({
   name_arabic: z.string().trim().min(1),
@@ -225,6 +256,7 @@ adminRoutes.put("/surahs/:number", async (c) => {
     .bind(surahNumber)
     .first();
 
+  await purgeQuranCache(c, surahNumber);
   return c.json({ surah });
 });
 
@@ -238,6 +270,7 @@ adminRoutes.post("/surahs/:number/sync", async (c) => {
   const overwrite = Boolean(body?.overwrite);
 
   const result = await hydrateSurahIntoDb(c.env.DB, surahNumber, { overwrite });
+  await purgeQuranCache(c, surahNumber);
   return c.json({ surahNumber, overwrite, ...result });
 });
 
@@ -305,6 +338,7 @@ adminRoutes.post("/ayahs", async (c) => {
     });
   }
 
+  await purgeQuranCache(c, d.surah_number);
   return c.json({ ayah: savedAyah ? await loadSingleAyahWithDetails(c.env.DB, savedAyah.id) : null }, 201);
 });
 
@@ -523,6 +557,7 @@ adminRoutes.put("/ayahs/:id", async (c) => {
     translations: d.translations,
   });
 
+  await purgeQuranCache(c, existing.surah_number);
   return c.json({ ayah: await loadSingleAyahWithDetails(c.env.DB, ayahId) });
 });
 
@@ -532,7 +567,11 @@ adminRoutes.delete("/ayahs/:id", async (c) => {
   if (!Number.isInteger(ayahId) || ayahId <= 0) {
     return c.json({ error: "Invalid Ayah ID." }, 400);
   }
+  const row = await c.env.DB.prepare("SELECT surah_number FROM ayahs WHERE id = ?")
+    .bind(ayahId)
+    .first<{ surah_number: number }>();
   await c.env.DB.prepare("DELETE FROM ayahs WHERE id = ?").bind(ayahId).run();
+  await purgeQuranCache(c, row?.surah_number);
   return c.json({ ok: true });
 });
 
@@ -576,6 +615,7 @@ adminRoutes.put("/words/:id", async (c) => {
     .bind(wordId)
     .first<AyahWord>();
 
+  await purgeQuranCache(c, word?.surah_number);
   return c.json({ word });
 });
 
@@ -640,6 +680,7 @@ adminRoutes.post("/articles", async (c) => {
       .bind(Number(res.meta.last_row_id))
       .first<Article>();
 
+    await purgeArticlesCache(c, article?.slug);
     return c.json({ article }, 201);
   } catch (err) {
     if (isD1QuotaError(err)) {
@@ -735,6 +776,10 @@ adminRoutes.put("/articles/:id", async (c) => {
       .bind(articleId)
       .first<Article>();
 
+    await purgeArticlesCache(c, existing.slug);
+    if (nextSlug !== existing.slug) {
+      await purgeArticlesCache(c, nextSlug);
+    }
     return c.json({ article });
   } catch (err) {
     if (isD1QuotaError(err)) {
@@ -777,6 +822,7 @@ adminRoutes.patch("/articles/:id/publish", async (c) => {
     return c.json({ error: "Article not found." }, 404);
   }
 
+  await purgeArticlesCache(c, article.slug);
   return c.json({ article });
 });
 
@@ -785,7 +831,11 @@ adminRoutes.delete("/articles/:id", async (c) => {
   if (!Number.isInteger(articleId) || articleId <= 0) {
     return c.json({ error: "Invalid Article ID." }, 400);
   }
+  const existing = await c.env.DB.prepare("SELECT slug FROM articles WHERE id = ?")
+    .bind(articleId)
+    .first<{ slug: string }>();
   await c.env.DB.prepare("DELETE FROM articles WHERE id = ?").bind(articleId).run();
+  await purgeArticlesCache(c, existing?.slug);
   return c.json({ ok: true });
 });
 
@@ -961,6 +1011,7 @@ adminRoutes.post("/funds", async (c) => {
     .bind(Number(res.meta.last_row_id))
     .first<DonationFund>();
 
+  await purgeWelfareCache(c, fund?.slug);
   return c.json({ fund }, 201);
 });
 
@@ -1019,6 +1070,7 @@ adminRoutes.put("/funds/:id", async (c) => {
   if (!fund) {
     return c.json({ error: "Fund not found." }, 404);
   }
+  await purgeWelfareCache(c, fund.slug);
   return c.json({ fund });
 });
 
@@ -1072,6 +1124,7 @@ adminRoutes.post("/activities", async (c) => {
   const activity = await c.env.DB.prepare("SELECT * FROM social_activities WHERE id = ?")
     .bind(Number(res.meta.last_row_id))
     .first<SocialActivity>();
+  await purgeWelfareCache(c, activity?.fund_slug);
   return c.json({ activity }, 201);
 });
 
@@ -1129,6 +1182,7 @@ adminRoutes.put("/activities/:id", async (c) => {
   if (!activity) {
     return c.json({ error: "Activity not found." }, 404);
   }
+  await purgeWelfareCache(c, activity.fund_slug);
   return c.json({ activity });
 });
 
@@ -1138,6 +1192,7 @@ adminRoutes.delete("/activities/:id", async (c) => {
     return c.json({ error: "Invalid Activity ID." }, 400);
   }
   await c.env.DB.prepare("DELETE FROM social_activities WHERE id = ?").bind(activityId).run();
+  await purgeWelfareCache(c);
   return c.json({ ok: true });
 });
 
@@ -1226,6 +1281,7 @@ adminRoutes.patch("/donations/:id", async (c) => {
     .bind(donationId)
     .first<DonationRecord>();
 
+  await purgeWelfareCache(c);
   return c.json({ donation });
 });
 

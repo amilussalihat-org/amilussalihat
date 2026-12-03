@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { type AppEnv, attachSessionMiddleware } from "./lib/auth";
+import { withEdgeCache } from "./lib/cache";
 import { isD1QuotaError } from "./lib/comments";
 import { adminRoutes } from "./routes/admin";
 import { articleRoutes } from "./routes/articles";
@@ -29,23 +30,25 @@ app.use("/api/*", async (c, next) => {
 app.use("/api/*", attachSessionMiddleware);
 
 // Health & diagnostics endpoint
-app.get("/api/health", async (c) => {
-  const counts = await c.env.DB.prepare(
-    `SELECT
-       (SELECT COUNT(*) FROM surahs) AS surahs,
-       (SELECT COUNT(*) FROM ayahs) AS ayahs,
-       (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
-       (SELECT COUNT(*) FROM donation_funds WHERE is_active = 1) AS active_funds,
-       (SELECT COUNT(*) FROM social_activities) AS social_activities`
-  ).first();
+app.get("/api/health", (c) =>
+  withEdgeCache(c, 120, async () => {
+    const counts = await c.env.DB.prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM surahs) AS surahs,
+         (SELECT COUNT(*) FROM ayahs) AS ayahs,
+         (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
+         (SELECT COUNT(*) FROM donation_funds WHERE is_active = 1) AS active_funds,
+         (SELECT COUNT(*) FROM social_activities) AS social_activities`
+    ).first();
 
-  return c.json({
-    ok: true,
-    app: c.env.APP_NAME,
-    database: "connected",
-    counts,
-  });
-});
+    return c.json({
+      ok: true,
+      app: c.env.APP_NAME,
+      database: "connected",
+      counts,
+    });
+  })
+);
 
 // Register API route groups
 app.route("/api", quranRoutes);

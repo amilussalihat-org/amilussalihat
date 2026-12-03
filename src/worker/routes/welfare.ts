@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { DonationFund, DonationRecord, SocialActivity } from "../../shared/types";
 import type { AppEnv } from "../lib/auth";
+import { withEdgeCache } from "../lib/cache";
 
 export const welfareRoutes = new Hono<AppEnv>();
 
@@ -59,97 +60,103 @@ function generateReceiptNumber(): string {
 }
 
 // GET /api/funds - List all active Quran-grounded donation funds + live totals
-welfareRoutes.get("/funds", async (c) => {
-  const featured = c.req.query("featured") === "1";
-  const category = c.req.query("category");
+welfareRoutes.get("/funds", (c) =>
+  withEdgeCache(c, 300, async () => {
+    const featured = c.req.query("featured") === "1";
+    const category = c.req.query("category");
 
-  const conditions = ["is_active = 1"];
-  const params: Array<string | number> = [];
+    const conditions = ["is_active = 1"];
+    const params: Array<string | number> = [];
 
-  if (featured) {
-    conditions.push("is_featured = 1");
-  }
-  if (category && category !== "all") {
-    conditions.push("category = ?");
-    params.push(category);
-  }
+    if (featured) {
+      conditions.push("is_featured = 1");
+    }
+    if (category && category !== "all") {
+      conditions.push("category = ?");
+      params.push(category);
+    }
 
-  const [fundsRes, summaryRow] = await Promise.all([
-    c.env.DB.prepare(
-      `SELECT * FROM donation_funds WHERE ${conditions.join(" AND ")} ORDER BY sort_order ASC, id ASC`
-    )
-      .bind(...params)
-      .all<DonationFund>(),
-    c.env.DB.prepare(
-      `SELECT
-         COALESCE(SUM(raised_amount), 0) AS total_raised,
-         COUNT(*) AS active_funds_count,
-         (SELECT COUNT(*) FROM donations WHERE payment_status = 'verified') AS verified_donations_count
-       FROM donation_funds
-       WHERE is_active = 1`
-    ).first<{
-      total_raised: number;
-      active_funds_count: number;
-      verified_donations_count: number;
-    }>(),
-  ]);
+    const [fundsRes, summaryRow] = await Promise.all([
+      c.env.DB.prepare(
+        `SELECT * FROM donation_funds WHERE ${conditions.join(" AND ")} ORDER BY sort_order ASC, id ASC`
+      )
+        .bind(...params)
+        .all<DonationFund>(),
+      c.env.DB.prepare(
+        `SELECT
+           COALESCE(SUM(raised_amount), 0) AS total_raised,
+           COUNT(*) AS active_funds_count,
+           (SELECT COUNT(*) FROM donations WHERE payment_status = 'verified') AS verified_donations_count
+         FROM donation_funds
+         WHERE is_active = 1`
+      ).first<{
+        total_raised: number;
+        active_funds_count: number;
+        verified_donations_count: number;
+      }>(),
+    ]);
 
-  return c.json({
-    funds: fundsRes.results,
-    summary: summaryRow ?? {
-      total_raised: 0,
-      active_funds_count: 0,
-      verified_donations_count: 0,
-    },
-  });
-});
+    return c.json({
+      funds: fundsRes.results,
+      summary: summaryRow ?? {
+        total_raised: 0,
+        active_funds_count: 0,
+        verified_donations_count: 0,
+      },
+    });
+  })
+);
 
 // GET /api/funds/:slug - Fund details with related social activities
-welfareRoutes.get("/funds/:slug", async (c) => {
-  const slug = c.req.param("slug");
-  const fund = await c.env.DB.prepare(
-    "SELECT * FROM donation_funds WHERE slug = ? AND is_active = 1"
-  )
-    .bind(slug)
-    .first<DonationFund>();
+welfareRoutes.get("/funds/:slug", (c) =>
+  withEdgeCache(c, 300, async () => {
+    const slug = c.req.param("slug");
+    const fund = await c.env.DB.prepare(
+      "SELECT * FROM donation_funds WHERE slug = ? AND is_active = 1"
+    )
+      .bind(slug)
+      .first<DonationFund>();
 
-  if (!fund) {
-    return c.json({ error: "তহবিলটি পাওয়া যায়নি।" }, 404);
-  }
+    if (!fund) {
+      return c.json({ error: "তহবিলটি পাওয়া যায়নি।" }, 404);
+    }
 
-  const { results: relatedActivities } = await c.env.DB.prepare(
-    "SELECT * FROM social_activities WHERE fund_slug = ? ORDER BY sort_order ASC, id ASC"
-  )
-    .bind(slug)
-    .all<SocialActivity>();
+    const { results: relatedActivities } = await c.env.DB.prepare(
+      "SELECT * FROM social_activities WHERE fund_slug = ? ORDER BY sort_order ASC, id ASC"
+    )
+      .bind(slug)
+      .all<SocialActivity>();
 
-  return c.json({ fund, relatedActivities });
-});
+    return c.json({ fund, relatedActivities });
+  })
+);
 
 // GET /api/activities - List Quran-guided social activities
-welfareRoutes.get("/activities", async (c) => {
-  const pillar = c.req.query("pillar");
-  const featured = c.req.query("featured") === "1";
+welfareRoutes.get("/activities", (c) =>
+  withEdgeCache(c, 300, async () => {
+    const pillar = c.req.query("pillar");
+    const featured = c.req.query("featured") === "1";
 
-  const conditions: string[] = ["1 = 1"];
-  const params: Array<string | number> = [];
+    const conditions: string[] = ["1 = 1"];
+    const params: Array<string | number> = [];
 
-  if (pillar && pillar !== "all") {
-    conditions.push("pillar = ?");
-    params.push(pillar);
-  }
-  if (featured) {
-    conditions.push("is_featured = 1");
-  }
+    if (pillar && pillar !== "all") {
+      conditions.push("pillar = ?");
+      params.push(pillar);
+    }
+    if (featured) {
+      conditions.push("is_featured = 1");
+    }
 
-  const { results } = await c.env.DB.prepare(
-    `SELECT * FROM social_activities WHERE ${conditions.join(" AND ")} ORDER BY sort_order ASC, id ASC`
-  )
-    .bind(...params)
-    .all<SocialActivity>();
+    const { results } = await c.env.DB.prepare(
+      `SELECT * FROM social_activities WHERE ${conditions.join(" AND ")} ORDER BY sort_order ASC, id ASC`
+    )
+      .bind(...params)
+      .all<SocialActivity>();
 
-  return c.json({ activities: results });
-});
+    return c.json({ activities: results });
+  })
+);
 
 // POST /api/donations - Record a donation or recurring sadaqah pledge in D1
 welfareRoutes.post("/donations", async (c) => {
