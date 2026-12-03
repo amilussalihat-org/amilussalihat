@@ -2,14 +2,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bold,
   Code2,
+  CornerDownLeft,
   Eye,
   Italic,
   LayoutGrid,
   List,
   ListOrdered,
+  Plus,
   Quote,
   Redo2,
   Sparkles,
+  Trash2,
   Undo2,
 } from "lucide-react";
 import {
@@ -28,6 +31,15 @@ interface RichTextEditorProps {
   placeholder?: string;
 }
 
+interface ActiveBlockOverlay {
+  kind: "blockquote" | "card";
+  top: number;
+  right: number;
+  boxTop: number;
+  boxLeft: number;
+  boxWidth: number;
+  boxHeight: number;
+}
 interface ActiveFormats {
   bold: boolean;
   italic: boolean;
@@ -60,11 +72,14 @@ export function RichTextEditor({
   const effectivePlaceholder =
     placeholder ?? t("এখানে আপনার পোস্ট বা প্রবন্ধ লিখুন...", "Write your post or article here...");
   const editorRef = useRef<HTMLDivElement | null>(null);
+  const editorBodyRef = useRef<HTMLDivElement | null>(null);
+  const activeBlockElRef = useRef<HTMLElement | null>(null);
   const lastEmittedRef = useRef<string>("");
   const debounceTimerRef = useRef<number | null>(null);
 
   const [htmlMode, setHtmlMode] = useState(false);
   const [formats, setFormats] = useState<ActiveFormats>(EMPTY_FORMATS);
+  const [activeBlock, setActiveBlock] = useState<ActiveBlockOverlay | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [isEmpty, setIsEmpty] = useState(() => !value.trim());
 
@@ -106,6 +121,8 @@ export function RichTextEditor({
     if (editorRef.current && !htmlMode) {
       editorRef.current.innerHTML = normalized;
     }
+    activeBlockElRef.current = null;
+    setActiveBlock(null);
     setIsEmpty(!normalized.replace(/<[^>]+>/g, "").trim());
     historyRef.current = { items: [normalized], index: 0 };
     syncHistoryMeta();
@@ -124,9 +141,79 @@ export function RichTextEditor({
     window.setTimeout(() => setStatusNote(null), 2200);
   };
 
+  const resolveSpecialBlock = useCallback((node: Node | null): HTMLElement | null => {
+    const editorEl = editorRef.current;
+    if (!editorEl || !node) return null;
+    const baseEl = node instanceof Element ? node : node.parentElement;
+    if (!baseEl || !editorEl.contains(baseEl)) return null;
+    const card = baseEl.closest(".article-card-box");
+    if (card instanceof HTMLElement && editorEl.contains(card)) return card;
+    const quote = baseEl.closest("blockquote");
+    if (quote instanceof HTMLElement && editorEl.contains(quote)) return quote;
+    return null;
+  }, []);
+
+  const syncActiveBlockPosition = useCallback((targetEl: HTMLElement | null) => {
+    const editorEl = editorRef.current;
+    const bodyEl = editorBodyRef.current;
+    if (!targetEl || !editorEl || !bodyEl || !editorEl.contains(targetEl)) {
+      activeBlockElRef.current = null;
+      setActiveBlock(null);
+      return;
+    }
+
+    activeBlockElRef.current = targetEl;
+    const bodyRect = bodyEl.getBoundingClientRect();
+    const blockRect = targetEl.getBoundingClientRect();
+    const rawTop = blockRect.top - bodyRect.top;
+    const rawBottom = blockRect.bottom - bodyRect.top;
+
+    if (rawBottom < 12 || rawTop > bodyRect.height - 12) {
+      setActiveBlock(null);
+      return;
+    }
+
+    const kind: "blockquote" | "card" = targetEl.classList.contains("article-card-box")
+      ? "card"
+      : "blockquote";
+    const clampedPillTop = Math.max(6, Math.min(bodyRect.height - 46, rawTop - 16));
+    const rightOffset = Math.max(8, bodyRect.right - blockRect.right + 6);
+
+    setActiveBlock({
+      kind,
+      top: clampedPillTop,
+      right: rightOffset,
+      boxTop: Math.max(0, rawTop),
+      boxLeft: Math.max(0, blockRect.left - bodyRect.left),
+      boxWidth: Math.min(blockRect.width, bodyRect.width),
+      boxHeight: Math.max(0, Math.min(rawBottom, bodyRect.height) - Math.max(0, rawTop)),
+    });
+  }, []);
+
+  const syncActiveBlockFromSelection = useCallback(() => {
+    if (htmlMode || typeof document === "undefined") {
+      activeBlockElRef.current = null;
+      setActiveBlock(null);
+      return;
+    }
+    const sel = window.getSelection();
+    if (!sel || !sel.anchorNode) {
+      return;
+    }
+    const found = resolveSpecialBlock(sel.anchorNode);
+    if (found) {
+      syncActiveBlockPosition(found);
+    } else if (editorRef.current?.contains(sel.anchorNode)) {
+      activeBlockElRef.current = null;
+      setActiveBlock(null);
+    }
+  }, [htmlMode, resolveSpecialBlock, syncActiveBlockPosition]);
+
   const refreshActiveFormats = useCallback(() => {
     if (htmlMode || typeof document === "undefined") {
       setFormats(EMPTY_FORMATS);
+      activeBlockElRef.current = null;
+      setActiveBlock(null);
       return;
     }
     try {
@@ -147,10 +234,11 @@ export function RichTextEditor({
         ol: document.queryCommandState("insertOrderedList"),
         blockquote: blockTag === "blockquote",
       });
+      syncActiveBlockFromSelection();
     } catch {
       // Ignore browser selection query quirks
     }
-  }, [htmlMode]);
+  }, [htmlMode, syncActiveBlockFromSelection]);
 
   useEffect(() => {
     const onSelectionChange = () => refreshActiveFormats();
@@ -186,6 +274,34 @@ export function RichTextEditor({
     [onChange, pushSnapshot]
   );
 
+  const moveCaretToElement = useCallback((el: HTMLElement, selectContents = false) => {
+    const editorEl = editorRef.current;
+    if (!editorEl) return;
+    editorEl.focus();
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    if (selectContents) {
+      range.selectNodeContents(el);
+    } else {
+      range.setStart(el, 0);
+      range.collapse(true);
+    }
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }, []);
+
+  const ensureSpacerAfter = (target: HTMLElement): HTMLParagraphElement => {
+    const next = target.nextElementSibling;
+    if (next instanceof HTMLParagraphElement && !next.textContent?.trim()) {
+      return next;
+    }
+    const spacer = document.createElement("p");
+    spacer.appendChild(document.createElement("br"));
+    target.insertAdjacentElement("afterend", spacer);
+    return spacer;
+  };
+
   const runCommand = (cmd: string, arg?: string) => {
     if (htmlMode || !editorRef.current) return;
     editorRef.current.focus();
@@ -204,46 +320,176 @@ export function RichTextEditor({
     runCommand("formatBlock", isCurrentlyActive ? "<p>" : `<${tag}>`);
   };
 
+  const insertSpecialBlock = useCallback(
+    (kind: "card" | "blockquote", afterEl?: HTMLElement | null) => {
+      if (htmlMode) {
+        const snippet =
+          kind === "card"
+            ? `\n<div class="article-card-box">\n  <h3>কার্ড শিরোনাম</h3>\n  <p>এখানে মূল পয়েন্ট বা কুরআনের আয়াতের উদ্ধৃতি লিখুন...</p>\n</div>\n<p><br></p>`
+            : `\n<blockquote>\n  <p>এখানে গুরুত্বপূর্ণ উদ্ধৃতি বা আয়াত লিখুন...</p>\n</blockquote>\n<p><br></p>`;
+        const next = sanitizePostHtml(`${value}${snippet}`);
+        lastEmittedRef.current = next;
+        onChange(next);
+        pushSnapshot(next);
+        showTempNote(
+          kind === "card"
+            ? t("কার্ড বক্স যুক্ত হয়েছে", "Card box inserted")
+            : t("উদ্ধৃতি যুক্ত হয়েছে", "Blockquote inserted")
+        );
+        return;
+      }
+
+      const editorEl = editorRef.current;
+      if (!editorEl) return;
+      editorEl.focus();
+
+      const sel = window.getSelection();
+      const selectedText = afterEl ? "" : sel?.toString().trim() ?? "";
+
+      const blockEl = document.createElement(kind === "card" ? "div" : "blockquote");
+      let focusTarget: HTMLElement;
+      if (kind === "card") {
+        blockEl.className = "article-card-box";
+        const h3 = document.createElement("h3");
+        h3.textContent = selectedText ? "গুরুত্বপূর্ণ পয়েন্ট" : "কার্ড শিরোনাম";
+        const p = document.createElement("p");
+        p.textContent = selectedText || "এখানে কুরআনের আয়াত, মূল বক্তব্য বা নোট লিখুন...";
+        blockEl.append(h3, p);
+        focusTarget = p;
+      } else {
+        const p = document.createElement("p");
+        p.textContent = selectedText || "এখানে গুরুত্বপূর্ণ উদ্ধৃতি বা আয়াত লিখুন...";
+        blockEl.append(p);
+        focusTarget = p;
+      }
+
+      const outerBlock = afterEl ?? resolveSpecialBlock(sel?.anchorNode ?? null);
+      if (outerBlock && editorEl.contains(outerBlock)) {
+        outerBlock.insertAdjacentElement("afterend", blockEl);
+        ensureSpacerAfter(blockEl);
+      } else if (sel && sel.rangeCount > 0 && editorEl.contains(sel.anchorNode)) {
+        const range = sel.getRangeAt(0);
+        if (!range.collapsed) {
+          range.deleteContents();
+        }
+        const topNode = Array.from(editorEl.children).find((child) =>
+          child.contains(range.startContainer)
+        );
+        if (topNode instanceof HTMLElement && !topNode.textContent?.trim()) {
+          topNode.replaceWith(blockEl);
+          ensureSpacerAfter(blockEl);
+        } else if (topNode instanceof HTMLElement) {
+          topNode.insertAdjacentElement("afterend", blockEl);
+          ensureSpacerAfter(blockEl);
+        } else {
+          editorEl.appendChild(blockEl);
+          ensureSpacerAfter(blockEl);
+        }
+      } else {
+        editorEl.appendChild(blockEl);
+        ensureSpacerAfter(blockEl);
+      }
+
+      moveCaretToElement(focusTarget, !selectedText);
+      emitFromDom(true);
+      refreshActiveFormats();
+      window.requestAnimationFrame(() => syncActiveBlockPosition(blockEl));
+      showTempNote(
+        kind === "card"
+          ? t("কার্ড বক্স যুক্ত হয়েছে", "Card box inserted")
+          : t("উদ্ধৃতি যুক্ত হয়েছে", "Blockquote inserted")
+      );
+    },
+    [
+      emitFromDom,
+      htmlMode,
+      moveCaretToElement,
+      onChange,
+      pushSnapshot,
+      refreshActiveFormats,
+      resolveSpecialBlock,
+      syncActiveBlockPosition,
+      t,
+      value,
+    ]
+  );
+
   const toggleBlockquote = () => {
-    runCommand("formatBlock", formats.blockquote ? "<p>" : "<blockquote>");
+    if (formats.blockquote) {
+      runCommand("formatBlock", "<p>");
+      activeBlockElRef.current = null;
+      setActiveBlock(null);
+      return;
+    }
+    const sel = window.getSelection();
+    const editorEl = editorRef.current;
+    const anchorBlock = resolveSpecialBlock(sel?.anchorNode ?? null);
+    const hasSelectedText = Boolean(sel?.toString().trim());
+    if (
+      !htmlMode &&
+      editorEl &&
+      hasSelectedText &&
+      !anchorBlock &&
+      editorEl.contains(sel?.anchorNode ?? null)
+    ) {
+      runCommand("formatBlock", "<blockquote>");
+      window.requestAnimationFrame(() => syncActiveBlockFromSelection());
+      return;
+    }
+    insertSpecialBlock("blockquote");
   };
 
   const insertCardBox = () => {
-    if (htmlMode) {
-      const snippet = `\n<div class="article-card-box">\n  <h3>কার্ড শিরোনাম</h3>\n  <p>এখানে মূল পয়েন্ট বা কুরআনের আয়াতের উদ্ধৃতি লিখুন...</p>\n</div>\n<p><br></p>`;
-      const next = sanitizePostHtml(`${value}${snippet}`);
-      lastEmittedRef.current = next;
-      onChange(next);
-      pushSnapshot(next);
-      showTempNote(t("কার্ড বক্স যুক্ত হয়েছে", "Card box inserted"));
-      return;
+    insertSpecialBlock("card");
+  };
+
+  const handleDeleteActiveBlock = () => {
+    const editorEl = editorRef.current;
+    const target = activeBlockElRef.current;
+    if (!editorEl || !target || !editorEl.contains(target)) return;
+
+    const wasCard = target.classList.contains("article-card-box");
+    const nextFocusEl =
+      (target.nextElementSibling instanceof HTMLElement ? target.nextElementSibling : null) ??
+      (target.previousElementSibling instanceof HTMLElement ? target.previousElementSibling : null);
+
+    target.remove();
+
+    if (editorEl.children.length === 0) {
+      const p = document.createElement("p");
+      p.appendChild(document.createElement("br"));
+      editorEl.appendChild(p);
+      moveCaretToElement(p);
+    } else if (nextFocusEl) {
+      moveCaretToElement(nextFocusEl);
+    } else {
+      editorEl.focus();
     }
 
-    const el = editorRef.current;
-    if (!el) return;
-    el.focus();
-    const sel = window.getSelection();
-    const selectedText = sel?.toString().trim();
-    const anchorEl =
-      sel?.anchorNode instanceof Element ? sel.anchorNode : sel?.anchorNode?.parentElement;
-    const parentCard = anchorEl?.closest?.(".article-card-box");
-    if (parentCard && el.contains(parentCard)) {
-      const range = document.createRange();
-      range.setStartAfter(parentCard);
-      range.collapse(true);
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-    }
-    const cardHtml = `<div class="article-card-box"><h3>${
-      selectedText ? "গুরুত্বপূর্ণ পয়েন্ট" : "কার্ড শিরোনাম"
-    }</h3><p>${
-      selectedText || "এখানে কুরআনের আয়াত, মূল বক্তব্য বা নোট লিখুন..."
-    }</p></div><p><br></p>`;
-
-    document.execCommand("insertHTML", false, cardHtml);
+    activeBlockElRef.current = null;
+    setActiveBlock(null);
     emitFromDom(true);
     refreshActiveFormats();
-    showTempNote(t("কার্ড বক্স যুক্ত হয়েছে", "Card box inserted"));
+    showTempNote(
+      wasCard
+        ? t("কার্ড বক্স মুছে ফেলা হয়েছে", "Card box removed")
+        : t("উদ্ধৃতি মুছে ফেলা হয়েছে", "Blockquote removed")
+    );
+  };
+
+  const handleExitActiveBlock = () => {
+    const editorEl = editorRef.current;
+    const target = activeBlockElRef.current;
+    if (!editorEl || !target || !editorEl.contains(target)) return;
+
+    const next = target.nextElementSibling;
+    const targetPara =
+      next instanceof HTMLParagraphElement ? next : ensureSpacerAfter(target);
+    activeBlockElRef.current = null;
+    setActiveBlock(null);
+    moveCaretToElement(targetPara);
+    emitFromDom(true);
+    refreshActiveFormats();
   };
 
   const handleAutoFormatClean = () => {
@@ -253,6 +499,8 @@ export function RichTextEditor({
     if (editorRef.current && !htmlMode) {
       editorRef.current.innerHTML = cleaned;
     }
+    activeBlockElRef.current = null;
+    setActiveBlock(null);
     setIsEmpty(!cleaned.replace(/<[^>]+>/g, "").trim());
     onChange(cleaned);
     pushSnapshot(cleaned);
@@ -267,11 +515,13 @@ export function RichTextEditor({
     lastEmittedRef.current = snapshot;
     if (editorRef.current && !htmlMode) {
       editorRef.current.innerHTML = snapshot;
+      editorRef.current.focus();
     }
     setIsEmpty(!snapshot.replace(/<[^>]+>/g, "").trim());
     onChange(snapshot);
     syncHistoryMeta();
     refreshActiveFormats();
+    window.requestAnimationFrame(() => syncActiveBlockFromSelection());
   };
 
   const handleUndo = () => {
@@ -507,40 +757,253 @@ export function RichTextEditor({
       </div>
 
       {/* Editor Body */}
-      {htmlMode ? (
-        <textarea
-          rows={15}
-          value={value}
-          onChange={(e) => {
-            lastEmittedRef.current = e.target.value;
-            onChange(e.target.value);
-          }}
-          placeholder={t("<p>এখানে HTML লিখুন...</p>", "<p>Write HTML here...</p>")}
-          className="w-full min-h-[340px] bg-[var(--bg-canvas)] p-4 text-xs sm:text-sm font-mono text-[var(--text-primary)] focus:outline-none resize-y"
-        />
-      ) : (
-        <div className="relative bg-[var(--bg-canvas)]">
+      <div className="relative bg-[var(--bg-canvas)]">
+        {htmlMode ? (
+          <textarea
+            rows={15}
+            value={value}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              lastEmittedRef.current = nextVal;
+              onChange(nextVal);
+              if (debounceTimerRef.current !== null) {
+                window.clearTimeout(debounceTimerRef.current);
+              }
+              debounceTimerRef.current = window.setTimeout(() => {
+                pushSnapshot(nextVal);
+                debounceTimerRef.current = null;
+              }, 420);
+            }}
+            placeholder={t("<p>এখানে HTML লিখুন...</p>", "<p>Write HTML here...</p>")}
+            className="w-full min-h-[340px] bg-[var(--bg-canvas)] p-4 pb-16 text-xs sm:text-sm font-mono text-[var(--text-primary)] focus:outline-none resize-y"
+          />
+        ) : (
+          <div
+            ref={editorBodyRef}
+            onMouseLeave={() => {
+              const sel = window.getSelection();
+              const caretBlock = resolveSpecialBlock(sel?.anchorNode ?? null);
+              if (!caretBlock) {
+                activeBlockElRef.current = null;
+                setActiveBlock(null);
+              }
+            }}
+            className="relative bg-[var(--bg-canvas)]"
+          >
           {isEmpty && (
             <div className="font-bengali pointer-events-none absolute left-5 top-4 text-sm text-[var(--text-secondary)]/65">
               {effectivePlaceholder}
             </div>
           )}
+
           <div
             ref={editorRef}
             contentEditable
             suppressContentEditableWarning
-            onInput={() => emitFromDom(false)}
+            onInput={() => {
+              emitFromDom(false);
+              window.requestAnimationFrame(() =>
+                syncActiveBlockPosition(activeBlockElRef.current)
+              );
+            }}
             onCompositionEnd={() => emitFromDom(false)}
             onBlur={() => emitFromDom(true)}
             onPaste={handlePaste}
             onKeyDown={handleKeyDown}
             onKeyUp={refreshActiveFormats}
             onMouseUp={refreshActiveFormats}
+            onClick={() => refreshActiveFormats()}
+            onScroll={() => syncActiveBlockPosition(activeBlockElRef.current)}
+            onMouseMove={(e) => {
+              const sel = window.getSelection();
+              const caretBlock = resolveSpecialBlock(sel?.anchorNode ?? null);
+              if (caretBlock) return;
+              const hovered = resolveSpecialBlock(e.target as Node);
+              if (hovered && hovered !== activeBlockElRef.current) {
+                syncActiveBlockPosition(hovered);
+              }
+            }}
             aria-label="Article Rich Text Editor"
-            className="article-prose font-bengali min-h-[340px] max-h-[580px] overflow-y-auto px-5 py-4 text-base text-[var(--text-primary)] focus:outline-none"
+            className="article-prose font-bengali min-h-[340px] max-h-[580px] overflow-y-auto px-5 pt-4 pb-16 text-base text-[var(--text-primary)] focus:outline-none"
           />
+
+          {/* Highlight outline & contextual inline actions directly on active/hovered Blockquote or Card Box */}
+          {activeBlock && (
+            <>
+              <div
+                aria-hidden="true"
+                style={{
+                  top: `${activeBlock.boxTop}px`,
+                  left: `${activeBlock.boxLeft}px`,
+                  width: `${activeBlock.boxWidth}px`,
+                  height: `${activeBlock.boxHeight}px`,
+                }}
+                className={`pointer-events-none absolute z-10 rounded-xl border border-dashed ${
+                  activeBlock.kind === "card"
+                    ? "border-emerald-600/65 dark:border-[#E0CEBA]/55"
+                    : "border-amber-500/75 dark:border-[#E0CEBA]/55"
+                }`}
+              />
+              <div
+                data-testid="block-inline-actions"
+                style={{ top: `${activeBlock.top}px`, right: `${activeBlock.right}px` }}
+                onMouseDown={(e) => e.preventDefault()}
+                className="absolute z-20 flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 px-2 py-1 shadow-lg backdrop-blur-md"
+              >
+                <span
+                  className={`font-bengali mr-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                    activeBlock.kind === "card"
+                      ? "bg-emerald-700/12 text-emerald-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+                      : "bg-amber-500/15 text-amber-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+                  }`}
+                >
+                  {activeBlock.kind === "card" ? t("কার্ড বক্স", "Card Box") : t("উদ্ধৃতি", "Quote")}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  disabled={!historyMeta.canUndo}
+                  title="Undo (Ctrl+Z)"
+                  aria-label="Undo"
+                  data-testid="block-undo-btn"
+                  className={iconBtnClass(false, !historyMeta.canUndo)}
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRedo}
+                  disabled={!historyMeta.canRedo}
+                  title="Redo (Ctrl+Y)"
+                  aria-label="Redo"
+                  data-testid="block-redo-btn"
+                  className={iconBtnClass(false, !historyMeta.canRedo)}
+                >
+                  <Redo2 className="h-3.5 w-3.5" />
+                </button>
+
+                <span className="h-4 w-px bg-[var(--border-soft)]" />
+
+                <button
+                  type="button"
+                  onClick={() => insertSpecialBlock(activeBlock.kind, activeBlockElRef.current)}
+                  title={
+                    activeBlock.kind === "card"
+                      ? t("নিচে আরেকটি কার্ড বক্স যোগ করুন", "Add another Card Box below")
+                      : t("নিচে আরেকটি উদ্ধৃতি যোগ করুন", "Add another Blockquote below")
+                  }
+                  data-testid="block-add-another-btn"
+                  className="font-bengali inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-700/10 px-2 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-700/20 dark:bg-white/15 dark:text-[#E0CEBA] dark:hover:bg-white/25 cursor-pointer transition-colors"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>
+                    {activeBlock.kind === "card"
+                      ? t("আরেকটা কার্ড", "Add Card")
+                      : t("আরেকটা উদ্ধৃতি", "Add Quote")}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExitActiveBlock}
+                  title={t("বক্সের বাইরে নিচে সাধারণ লাইন লিখুন", "Write normal paragraph below")}
+                  aria-label={t("বক্সের নিচে লিখুন", "Exit to paragraph below")}
+                  data-testid="block-exit-after-btn"
+                  className="font-bengali inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10 cursor-pointer transition-colors"
+                >
+                  <CornerDownLeft className="h-3 w-3" />
+                  <span className="hidden sm:inline">{t("বাইরে লিখুন", "Below")}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDeleteActiveBlock}
+                  title={
+                    activeBlock.kind === "card"
+                      ? t("এই কার্ড বক্সটি মুছে ফেলুন", "Delete this Card Box")
+                      : t("এই উদ্ধৃতিটি মুছে ফেলুন", "Delete this Blockquote")
+                  }
+                  aria-label={t("মুছে ফেলুন", "Delete block")}
+                  data-testid="block-delete-btn"
+                  className="font-bengali inline-flex h-7 items-center gap-1 rounded-lg bg-rose-500/10 px-2 text-[11px] font-semibold text-rose-700 hover:bg-rose-500/20 dark:bg-rose-950/50 dark:text-rose-200 dark:hover:bg-rose-900/60 cursor-pointer transition-colors"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{t("মুছুন", "Delete")}</span>
+                </button>
+              </div>
+            </>
+          )}
+          </div>
+        )}
+
+          {/* Persistent In-Box Floating Quick Symbols (Undo / Redo / + Quote / + Card / Delete Active) */}
+          <div
+            data-testid="editor-canvas-quick-actions"
+            onMouseDown={(e) => e.preventDefault()}
+            className="absolute bottom-3 right-3 z-20 flex items-center gap-1 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 px-2 py-1 shadow-lg backdrop-blur-md"
+          >
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={!historyMeta.canUndo}
+              title="Undo (Ctrl+Z)"
+              aria-label="Undo"
+              data-testid="editor-box-undo"
+              className={iconBtnClass(false, !historyMeta.canUndo)}
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={!historyMeta.canRedo}
+              title="Redo (Ctrl+Y)"
+              aria-label="Redo"
+              data-testid="editor-box-redo"
+              className={iconBtnClass(false, !historyMeta.canRedo)}
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
+            <span className="h-4 w-px bg-[var(--border-soft)]" />
+            <button
+              type="button"
+              onClick={() => insertSpecialBlock("blockquote")}
+              title={t("উদ্ধৃতি (Blockquote) যোগ করুন", "Add Blockquote")}
+              data-testid="editor-box-add-quote"
+              className="font-bengali inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-amber-800 hover:bg-amber-500/15 dark:text-[#E0CEBA] dark:hover:bg-white/10 cursor-pointer"
+            >
+              <Quote className="h-3 w-3" />
+              <span>+ {t("উদ্ধৃতি", "Quote")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => insertSpecialBlock("card")}
+              title={t("কার্ড বক্স যোগ করুন", "Add Card Box")}
+              data-testid="editor-box-add-card"
+              className="font-bengali inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-700/15 dark:text-[#E0CEBA] dark:hover:bg-white/10 cursor-pointer"
+            >
+              <LayoutGrid className="h-3 w-3" />
+              <span>+ {t("কার্ড", "Card")}</span>
+            </button>
+            {!htmlMode && activeBlock && (
+              <>
+                <span className="h-4 w-px bg-[var(--border-soft)]" />
+                <button
+                  type="button"
+                  onClick={handleDeleteActiveBlock}
+                  title={t("সক্রিয় বক্সটি মুছে ফেলুন", "Delete active block")}
+                  aria-label={t("বক্স মুছুন", "Delete block")}
+                  data-testid="editor-box-delete-block"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:bg-rose-950/50 dark:text-rose-200 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </>
+            )}
+          </div>
         </div>
-      )}
 
       {/* Footer Status Bar */}
       <div className="flex items-center justify-between border-t border-[var(--border-soft)]/70 bg-[var(--bg-subtle)]/40 px-3.5 py-1.5 text-[11px] text-[var(--text-secondary)]">
