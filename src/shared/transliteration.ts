@@ -10,6 +10,12 @@ export function toBengaliDigits(value: number | string): string {
   return String(value).replace(/\d/g, (d) => BENGALI_DIGITS[Number(d)] ?? d);
 }
 
+export function bengaliDigitsToAscii(value: number | string): string {
+  return String(value)
+    .replace(/[০-৯]/g, (d) => String(BENGALI_DIGITS.indexOf(d as (typeof BENGALI_DIGITS)[number])))
+    .replace(/[٠-٩]/g, (d) => String(ARABIC_DIGITS.indexOf(d as (typeof ARABIC_DIGITS)[number])));
+}
+
 export function toArabicIndicDigits(value: number | string): string {
   return String(value).replace(/\d/g, (d) => ARABIC_DIGITS[Number(d)] ?? d);
 }

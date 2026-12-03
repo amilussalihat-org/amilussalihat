@@ -37,7 +37,7 @@ interface SignedSessionPayload {
   exp: number;
 }
 
-function resolveSessionSecret(env: Env): string {
+export function resolveSessionSecret(env: Env): string {
   const configured = (env.SESSION_SECRET ?? "").trim();
   if (configured) return configured;
   const fallback = (env.ADMIN_PASSWORD ?? "").trim();

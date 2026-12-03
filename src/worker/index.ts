@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { type AppEnv, attachSessionMiddleware } from "./lib/auth";
+import { isD1QuotaError } from "./lib/comments";
 import { adminRoutes } from "./routes/admin";
 import { articleRoutes } from "./routes/articles";
 import { communityRoutes } from "./routes/community";
@@ -71,6 +72,15 @@ app.onError((err, c) => {
       error: message,
     })
   );
+  if (isD1QuotaError(err)) {
+    return c.json(
+      {
+        error:
+          "ডাটাবেজের দৈনিক সীমা সাময়িকভাবে পূর্ণ হয়েছে। অনুগ্রহ করে ০৬:০০ (00:00 UTC)-র পর আবার চেষ্টা করুন।",
+      },
+      503
+    );
+  }
   return c.json({ error: "Internal server error" }, 500);
 });
 

@@ -114,6 +114,22 @@ export interface Article {
   updated_at: string;
 }
 
+export interface ArticleComment {
+  id: number;
+  article_id: number;
+  author_name: string;
+  member_id: number | null;
+  body: string;
+  status: "approved" | "pending" | "hidden";
+  created_at: string;
+}
+
+export interface CommentMathChallenge {
+  a: number;
+  b: number;
+  token: string;
+}
+
 export interface Subscriber {
   id: number;
   email: string;

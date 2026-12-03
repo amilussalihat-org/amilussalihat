@@ -13,6 +13,7 @@ import type {
   VolunteerApplication,
 } from "../../shared/types";
 import { type AppEnv, requireAdmin } from "../lib/auth";
+import { isD1QuotaError, runWithCommentsTable } from "../lib/comments";
 import {
   buildAutoExcerpt,
   looksLikeHtml,
@@ -117,11 +118,6 @@ function toSlug(input: string): string {
     .replace(/-+/g, "-")
     .replace(/^-+|-+$/g, "");
   return base.length >= 2 ? base.slice(0, 140) : `article-${Date.now().toString(36)}`;
-}
-
-function isD1WriteLimitErr(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err ?? "");
-  return /daily\s+row\s+write\s+limit|write\s+limit|quota/i.test(msg);
 }
 
 function estimateReadingMinutes(content: string): number {
@@ -646,7 +642,7 @@ adminRoutes.post("/articles", async (c) => {
 
     return c.json({ article }, 201);
   } catch (err) {
-    if (isD1WriteLimitErr(err)) {
+    if (isD1QuotaError(err)) {
       return c.json(
         {
           error:
@@ -741,7 +737,7 @@ adminRoutes.put("/articles/:id", async (c) => {
 
     return c.json({ article });
   } catch (err) {
-    if (isD1WriteLimitErr(err)) {
+    if (isD1QuotaError(err)) {
       return c.json(
         {
           error:
@@ -1270,4 +1266,32 @@ adminRoutes.patch("/volunteers/:id", async (c) => {
   }
 
   return c.json({ volunteer });
+});
+
+adminRoutes.get("/comments", async (c) => {
+  const comments = await runWithCommentsTable(c.env.DB, async () => {
+    const { results } = await c.env.DB.prepare(
+      `SELECT c.id, c.article_id, c.author_name, c.author_email, c.member_id,
+              c.body, c.status, c.created_at,
+              a.slug AS article_slug, a.title AS article_title, a.title_bn AS article_title_bn
+       FROM article_comments c
+       LEFT JOIN articles a ON a.id = c.article_id
+       ORDER BY c.created_at DESC, c.id DESC
+       LIMIT 100`
+    ).all();
+    return results;
+  });
+
+  return c.json({ comments });
+});
+
+adminRoutes.delete("/comments/:id", async (c) => {
+  const commentId = Number.parseInt(c.req.param("id"), 10);
+  if (!Number.isInteger(commentId) || commentId <= 0) {
+    return c.json({ error: "Invalid Comment ID." }, 400);
+  }
+  await runWithCommentsTable(c.env.DB, async () => {
+    await c.env.DB.prepare("DELETE FROM article_comments WHERE id = ?").bind(commentId).run();
+  });
+  return c.json({ ok: true });
 });

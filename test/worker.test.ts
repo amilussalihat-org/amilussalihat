@@ -7,7 +7,10 @@ import {
   markdownToHtml,
   sanitizePostHtml,
 } from "../src/shared/post-html";
-import { latinToBengaliPronunciation } from "../src/shared/transliteration";
+import {
+  latinToBengaliPronunciation,
+  toBengaliDigits,
+} from "../src/shared/transliteration";
 import {
   instantTranslateBnToEn,
   instantTranslateHtmlToEn,
@@ -616,5 +619,144 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       }
     );
     expect(delRes.status).toBe(200);
+  });
+
+  it("allows visitors to comment with 1-9 addition spam verification, blocks wrong/replayed challenges, and lets admins moderate", async () => {
+    const slug = "meaning-of-amilus-salihat-in-the-quran";
+    const listRes = await exports.default.fetch(`http://example.com/api/articles/${slug}/comments`);
+    expect(listRes.status).toBe(200);
+    expect(listRes.headers.get("cache-control")).toContain("no-store");
+    const listData = (await listRes.json()) as {
+      comments: Array<{ id: number; author_name: string; body: string }>;
+      challenge: { a: number; b: number; token: string };
+    };
+    expect(listData.challenge.a).toBeGreaterThanOrEqual(1);
+    expect(listData.challenge.a).toBeLessThanOrEqual(9);
+    expect(listData.challenge.b).toBeGreaterThanOrEqual(1);
+    expect(listData.challenge.b).toBeLessThanOrEqual(9);
+    expect(listData.challenge.token.startsWith("mc1.")).toBe(true);
+
+    // Wrong math answer rejected with fresh challenge
+    const wrongRes = await exports.default.fetch(`http://example.com/api/articles/${slug}/comments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        author_name: "আব্দুর রহমান",
+        author_email: "visitor@example.com",
+        body: "অসাধারণ ও হৃদয়স্পর্শী আলোচনা।",
+        challenge_token: listData.challenge.token,
+        challenge_answer: listData.challenge.a + listData.challenge.b + 1,
+      }),
+    });
+    expect(wrongRes.status).toBe(400);
+    const wrongData = (await wrongRes.json()) as {
+      error: string;
+      challenge: { a: number; b: number; token: string };
+    };
+    expect(wrongData.challenge.token.startsWith("mc1.")).toBe(true);
+
+    // Tampered token rejected
+    const tamperedRes = await exports.default.fetch(
+      `http://example.com/api/articles/${slug}/comments`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          author_name: "Test Visitor",
+          body: "Trying tampered token here.",
+          challenge_token: `${wrongData.challenge.token.slice(0, -4)}xxxx`,
+          challenge_answer: wrongData.challenge.a + wrongData.challenge.b,
+        }),
+      }
+    );
+    expect(tamperedRes.status).toBe(400);
+
+    // Honeypot bot submission rejected
+    const honeypotRes = await exports.default.fetch(
+      `http://example.com/api/articles/${slug}/comments`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          author_name: "Spam Bot",
+          body: "Buy cheap links now",
+          challenge_token: wrongData.challenge.token,
+          challenge_answer: wrongData.challenge.a + wrongData.challenge.b,
+          website: "https://spam.example",
+        }),
+      }
+    );
+    expect(honeypotRes.status).toBe(400);
+
+    // Valid answer using Bengali digits succeeds & returns comment without private author_email
+    const okRes = await exports.default.fetch(`http://example.com/api/articles/${slug}/comments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        author_name: "আব্দুর রহমান",
+        author_email: "reader@example.com",
+        body: "জাযাকাল্লাহু খাইরান, অত্যন্ত উপকারী প্রবন্ধ।",
+        challenge_token: wrongData.challenge.token,
+        challenge_answer: toBengaliDigits(wrongData.challenge.a + wrongData.challenge.b),
+      }),
+    });
+    expect(okRes.status).toBe(201);
+    const okData = (await okRes.json()) as {
+      comment: Record<string, unknown> & { id: number; author_name: string; body: string };
+      challenge: { token: string };
+    };
+    expect(okData.comment.author_name).toBe("আব্দুর রহমান");
+    expect("author_email" in okData.comment).toBe(false);
+    expect("challenge_nonce" in okData.comment).toBe(false);
+
+    // Replaying the same challenge token fails (single-use anti-spam protection)
+    const replayRes = await exports.default.fetch(
+      `http://example.com/api/articles/${slug}/comments`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          author_name: "Replay Bot",
+          body: "Flooding with same token!",
+          challenge_token: wrongData.challenge.token,
+          challenge_answer: wrongData.challenge.a + wrongData.challenge.b,
+        }),
+      }
+    );
+    expect(replayRes.status).toBe(400);
+
+    // Public GET exposes comment without email
+    const afterList = (await (
+      await exports.default.fetch(`http://example.com/api/articles/${slug}/comments`)
+    ).json()) as { comments: Array<Record<string, unknown>> };
+    expect(afterList.comments).toHaveLength(1);
+    expect("author_email" in afterList.comments[0]).toBe(false);
+
+    // Admin can view & delete comment
+    const loginRes = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    const adminCookie = extractSessionCookie(loginRes);
+
+    const adminList = (await (
+      await exports.default.fetch("http://example.com/api/admin/comments", {
+        headers: { Cookie: adminCookie },
+      })
+    ).json()) as { comments: Array<{ id: number; author_email: string }> };
+    expect(adminList.comments.some((c) => c.id === okData.comment.id)).toBe(true);
+
+    const delCommentRes = await exports.default.fetch(
+      `http://example.com/api/admin/comments/${okData.comment.id}`,
+      {
+        method: "DELETE",
+        headers: { Cookie: adminCookie },
+      }
+    );
+    expect(delCommentRes.status).toBe(200);
   });
 });

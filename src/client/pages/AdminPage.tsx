@@ -19,6 +19,7 @@ import {
 import type {
   ActivityPillar,
   Article,
+  ArticleComment,
   Ayah,
   AyahWord,
   DonationFund,
@@ -46,6 +47,13 @@ import {
   getPaymentStatusLabel,
   getPillarLabel,
 } from "../lib/format";
+
+interface AdminArticleComment extends ArticleComment {
+  author_email?: string;
+  article_slug?: string | null;
+  article_title?: string | null;
+  article_title_bn?: string | null;
+}
 
 interface AdminStats {
   total_surahs: number;
@@ -130,6 +138,7 @@ export function AdminPage() {
 
   // Articles Manager
   const [articles, setArticles] = useState<Article[]>([]);
+  const [adminComments, setAdminComments] = useState<AdminArticleComment[]>([]);
   const [editingArticleId, setEditingArticleId] = useState<number | "new">("new");
   const [articleForm, setArticleForm] = useState({
     slug: "",
@@ -221,8 +230,14 @@ export function AdminPage() {
 
   const loadArticles = useCallback(async () => {
     if (!isAdmin) return;
-    const res = await apiFetch<{ articles: Article[] }>("/api/admin/articles");
+    const [res, commentsRes] = await Promise.all([
+      apiFetch<{ articles: Article[] }>("/api/admin/articles"),
+      apiFetch<{ comments: AdminArticleComment[] }>("/api/admin/comments").catch(() => ({
+        comments: [],
+      })),
+    ]);
     setArticles(res.articles);
+    setAdminComments(commentsRes.comments);
     const paramArticleId = Number.parseInt(searchParams.get("articleId") ?? "0", 10);
     if (paramArticleId > 0) {
       const target = res.articles.find((a) => a.id === paramArticleId);
@@ -584,6 +599,14 @@ export function AdminPage() {
     await apiFetch(`/api/admin/articles/${art.id}`, { method: "DELETE" });
     if (editingArticleId === art.id) resetArticleForm();
     await loadArticles();
+  }
+
+  async function handleDeleteAdminComment(commentId: number) {
+    if (!window.confirm(t("এই মন্তব্যটি মুছে ফেলতে চান?", "Delete this comment permanently?"))) {
+      return;
+    }
+    await apiFetch(`/api/admin/comments/${commentId}`, { method: "DELETE" });
+    setAdminComments((prev) => prev.filter((c) => c.id !== commentId));
   }
 
   async function handleMemberUpdate(
@@ -1706,6 +1729,60 @@ export function AdminPage() {
                 </button>
               </div>
             </form>
+          </div>
+
+          {/* Visitor Comments Moderation */}
+          <div className="lg:col-span-12 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-3">
+              <h3 className="font-bengali text-base font-bold">
+                {t("পাঠকদের সাম্প্রতিক মন্তব্য", "Recent Visitor Comments")} (
+                {localizeDigits(adminComments.length, lang)})
+              </h3>
+            </div>
+            {adminComments.length === 0 ? (
+              <p className="font-bengali text-xs text-[var(--text-secondary)]">
+                {t("এখনো কোনো মন্তব্য নেই।", "No visitor comments yet.")}
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-soft)]/70">
+                {adminComments.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:justify-between"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-bengali font-bold text-[var(--text-primary)]">
+                          {c.author_name}
+                        </span>
+                        {c.author_email && (
+                          <span className="text-[var(--text-secondary)]">({c.author_email})</span>
+                        )}
+                        {c.article_slug && (
+                          <Link
+                            to={`/articles/${c.article_slug}`}
+                            className="font-bengali text-emerald-700 hover:underline dark:text-[#E0CEBA]"
+                          >
+                            → {c.article_title_bn || c.article_title}
+                          </Link>
+                        )}
+                      </div>
+                      <p className="font-bengali text-sm text-[var(--text-secondary)] whitespace-pre-wrap break-words">
+                        {c.body}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteAdminComment(c.id)}
+                      className="shrink-0 inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-500/10 dark:text-rose-200 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{t("মুছুন", "Delete")}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
