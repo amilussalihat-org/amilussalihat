@@ -854,7 +854,9 @@ export function HomePage() {
                     </span>
                   </div>
                   <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)] line-clamp-2">
-                    {lang === "en" ? article.title : article.title_bn || article.title}
+                    {lang === "en"
+                      ? instantTranslateBnToEn(article.title || article.title_bn)
+                      : article.title_bn || article.title}
                   </h3>
                   <p className="font-bengali text-sm text-[var(--text-secondary)] line-clamp-3">
                     {lang === "en" ? instantTranslateBnToEn(article.excerpt) : article.excerpt}

@@ -131,12 +131,25 @@ export function ArticlesPage() {
                   </span>
                 </div>
 
-                <h2 className="font-bengali text-xl font-bold text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors">
-                  {lang === "en" ? article.title : article.title_bn || article.title}
-                </h2>
-                <p className="text-xs font-medium text-[var(--text-secondary)]">
-                  {lang === "en" ? article.title_bn || "" : article.title}
-                </p>
+                {(() => {
+                  const primaryTitle =
+                    lang === "en"
+                      ? instantTranslateBnToEn(article.title || article.title_bn)
+                      : article.title_bn || article.title;
+                  const altTitle = lang === "en" ? article.title_bn : article.title;
+                  return (
+                    <>
+                      <h2 className="font-bengali text-xl font-bold text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors">
+                        {primaryTitle}
+                      </h2>
+                      {altTitle && altTitle !== primaryTitle && (
+                        <p className="text-xs font-medium text-[var(--text-secondary)]">
+                          {altTitle}
+                        </p>
+                      )}
+                    </>
+                  );
+                })()}
                 <p className="font-bengali text-sm text-[var(--text-secondary)] leading-relaxed line-clamp-3">
                   {lang === "en" ? instantTranslateBnToEn(article.excerpt) : article.excerpt}
                 </p>

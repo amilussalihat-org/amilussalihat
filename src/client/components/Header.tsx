@@ -26,6 +26,7 @@ import type { QuranSearchResult } from "../../shared/types";
 import { toBengaliDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
+import { instantTranslateBnToEn } from "../lib/auto-translate";
 
 export function Header() {
   const {
@@ -929,10 +930,17 @@ export function Header() {
                             className="w-full rounded-xl border border-[var(--border-soft)] p-3 text-left hover:border-emerald-600/50 dark:hover:border-white/45 transition-colors cursor-pointer"
                           >
                             <div className="text-sm font-semibold text-[var(--text-primary)]">
-                              {lang === "en" ? art.title : art.title_bn || art.title}
+                              {lang === "en"
+                                ? instantTranslateBnToEn(art.title || art.title_bn)
+                                : art.title_bn || art.title}
                             </div>
-                            <div className="text-xs text-[var(--text-secondary)]">
-                              {art.category} — {lang === "en" ? art.title_bn || art.excerpt : art.title}
+                            <div className="text-xs text-[var(--text-secondary)] line-clamp-1">
+                              {lang === "en" ? instantTranslateBnToEn(art.category) : art.category}
+                              {art.title && art.title !== art.title_bn
+                                ? ` — ${lang === "en" ? art.title_bn : art.title}`
+                                : art.excerpt
+                                  ? ` — ${lang === "en" ? instantTranslateBnToEn(art.excerpt) : art.excerpt}`
+                                  : ""}
                             </div>
                           </button>
                         ))}

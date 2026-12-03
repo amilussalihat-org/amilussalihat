@@ -142,7 +142,11 @@ export function AdminPage() {
     is_published: true,
   });
   const [previewMarkdown, setPreviewMarkdown] = useState(false);
-  const [articleStatus, setArticleStatus] = useState<string | null>(null);
+  const [articleStatus, setArticleStatus] = useState<{
+    type: "success" | "error";
+    text: string;
+    slug?: string;
+  } | null>(null);
   const [articleSaving, setArticleSaving] = useState(false);
 
   // Community (Subscribers & Members)
@@ -329,8 +333,8 @@ export function AdminPage() {
     setEditingArticleId(art.id);
     setArticleForm({
       slug: art.slug,
-      title: art.title,
-      title_bn: art.title_bn,
+      title: art.title !== art.title_bn ? art.title : "",
+      title_bn: art.title_bn || art.title,
       category: art.category,
       author_name: art.author_name,
       excerpt: art.excerpt,
@@ -341,6 +345,11 @@ export function AdminPage() {
   }
 
   function resetArticleForm() {
+    if (searchParams.has("articleId")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("articleId");
+      setSearchParams(next, { replace: true });
+    }
     setEditingArticleId("new");
     setArticleForm({
       slug: "",
@@ -475,21 +484,47 @@ export function AdminPage() {
 
   async function handleSaveArticle(e: FormEvent) {
     e.preventDefault();
-    if (stripHtmlToText(articleForm.content).length < 10) {
-      setArticleStatus(
-        t(
-          "প্রবন্ধের মূল লেখা অন্তত ১০ অক্ষরের হতে হবে।",
-          "Article body must be at least 10 characters."
-        )
-      );
+    const titleBn = articleForm.title_bn.trim();
+    if (titleBn.length < 2) {
+      setArticleStatus({
+        type: "error",
+        text: t(
+          "প্রবন্ধের শিরোনাম কমপক্ষে ২ অক্ষরের হতে হবে।",
+          "Article title must be at least 2 characters."
+        ),
+      });
+      return;
+    }
+    if (stripHtmlToText(articleForm.content).length < 2) {
+      setArticleStatus({
+        type: "error",
+        text: t(
+          "প্রবন্ধের মূল লেখা ফাঁকা রাখা যাবে না।",
+          "Article body must be at least 2 characters."
+        ),
+      });
       return;
     }
     setArticleSaving(true);
     setArticleStatus(null);
     try {
+      const editingExisting =
+        typeof editingArticleId === "number"
+          ? articles.find((a) => a.id === editingArticleId)
+          : undefined;
+      const keepLegacyEnTitle =
+        editingExisting &&
+        editingExisting.title_bn === titleBn &&
+        editingExisting.title !== editingExisting.title_bn
+          ? editingExisting.title
+          : "";
       const body = {
         ...articleForm,
-        slug: articleForm.slug.trim() || undefined,
+        title: keepLegacyEnTitle,
+        title_bn: titleBn,
+        category: articleForm.category.trim() || "Quranic Reflections",
+        author_name: articleForm.author_name.trim() || "আমিলুস সালিহাত সম্পাদকীয়",
+        slug: articleForm.slug.trim(),
       };
       const res =
         editingArticleId === "new"
@@ -501,11 +536,29 @@ export function AdminPage() {
               method: "PUT",
               body: JSON.stringify(body),
             });
-      await loadArticles();
+      if (!res.article) {
+        throw new Error(t("সার্ভার থেকে প্রবন্ধের তথ্য পাওয়া যায়নি।", "Failed to save article."));
+      }
+      if (searchParams.has("articleId")) {
+        const next = new URLSearchParams(searchParams);
+        next.delete("articleId");
+        setSearchParams(next, { replace: true });
+      }
       loadArticleIntoForm(res.article);
-      setArticleStatus("Article saved to D1.");
+      setArticleStatus({
+        type: "success",
+        text: t("প্রবন্ধ সফলভাবে সেভ হয়েছে!", "Article saved to D1."),
+        slug: res.article.slug,
+      });
+      void loadArticles().catch(() => {});
     } catch (err) {
-      setArticleStatus(err instanceof Error ? err.message : "Failed to save article.");
+      setArticleStatus({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : t("প্রবন্ধ সেভ করা যায়নি।", "Failed to save article."),
+      });
     } finally {
       setArticleSaving(false);
     }
@@ -520,7 +573,7 @@ export function AdminPage() {
   }
 
   async function handleDeleteArticle(art: Article) {
-    if (!window.confirm(`Delete "${art.title}" permanently from D1?`)) return;
+    if (!window.confirm(`Delete "${art.title_bn || art.title}" permanently from D1?`)) return;
     await apiFetch(`/api/admin/articles/${art.id}`, { method: "DELETE" });
     if (editingArticleId === art.id) resetArticleForm();
     await loadArticles();
@@ -1386,9 +1439,11 @@ export function AdminPage() {
                       <div className="font-bengali text-sm font-bold text-[var(--text-primary)] line-clamp-1">
                         {art.title_bn || art.title}
                       </div>
-                      <div className="text-[11px] text-[var(--text-secondary)] line-clamp-1">
-                        {art.title}
-                      </div>
+                      {art.title && art.title !== art.title_bn && (
+                        <div className="text-[11px] text-[var(--text-secondary)] line-clamp-1">
+                          {art.title}
+                        </div>
+                      )}
                     </button>
                     <span
                       className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -1454,34 +1509,31 @@ export function AdminPage() {
                     </span>
                   </button>
                   {articleStatus && (
-                    <span className="text-xs font-semibold text-emerald-700 dark:text-[#E0CEBA]">
-                      ✓ {articleStatus}
+                    <span
+                      className={`text-xs font-semibold ${
+                        articleStatus.type === "error"
+                          ? "text-rose-700 dark:text-rose-300"
+                          : "text-emerald-700 dark:text-[#E0CEBA]"
+                      }`}
+                    >
+                      {articleStatus.type === "error" ? "⚠ " : "✓ "}
+                      {articleStatus.text}
                     </span>
                   )}
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-semibold mb-1">
-                    English / Primary Title *
+                <div className="sm:col-span-2">
+                  <label className="font-bengali block text-xs font-semibold mb-1">
+                    {t("প্রবন্ধের শিরোনাম (Title) *", "Article Title *")}
                   </label>
                   <input
                     type="text"
                     required
-                    value={articleForm.title}
-                    onChange={(e) => setArticleForm({ ...articleForm, title: e.target.value })}
-                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">
-                    {t("বাংলা শিরোনাম (Bengali Title)", "Bengali Title")}
-                  </label>
-                  <input
-                    type="text"
                     value={articleForm.title_bn}
                     onChange={(e) => setArticleForm({ ...articleForm, title_bn: e.target.value })}
+                    placeholder={t("এখানে প্রবন্ধের শিরোনাম লিখুন...", "Enter article title...")}
                     className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
                   />
                 </div>
@@ -1491,15 +1543,15 @@ export function AdminPage() {
                   </label>
                   <input
                     type="text"
-                    required
                     value={articleForm.category}
                     onChange={(e) => setArticleForm({ ...articleForm, category: e.target.value })}
+                    placeholder="Quranic Reflections"
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">
-                    Slug (optional auto-generated)
+                    {t("স্লাগ (ঐচ্ছিক - স্বয়ংক্রিয় তৈরি হবে)", "Slug (optional auto-generated)")}
                   </label>
                   <input
                     type="text"
@@ -1574,14 +1626,44 @@ export function AdminPage() {
                 )}
               </div>
 
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="min-h-[24px]">
+                  {articleStatus && (
+                    <div
+                      role="status"
+                      className={`inline-flex flex-wrap items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+                        articleStatus.type === "error"
+                          ? "border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-200"
+                          : "border-emerald-700/25 bg-emerald-700/10 text-emerald-800 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]"
+                      }`}
+                    >
+                      <span>
+                        {articleStatus.type === "error" ? "⚠ " : "✓ "}
+                        {articleStatus.text}
+                      </span>
+                      {articleStatus.type === "success" && articleStatus.slug && (
+                        <Link
+                          to={`/articles/${articleStatus.slug}`}
+                          className="inline-flex items-center gap-1 underline"
+                        >
+                          <span>{t("প্রবন্ধটি দেখুন", "View")}</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </Link>
+                      )}
+                    </div>
+                  )}
+                </div>
                 <button
                   type="submit"
                   disabled={articleSaving}
-                  className="btn-logo inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm disabled:opacity-60 cursor-pointer"
+                  className="btn-logo ml-auto inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm disabled:opacity-60 cursor-pointer"
                 >
                   <Save className="h-4 w-4" />
-                  <span>{articleSaving ? "Saving..." : "Save Article to D1"}</span>
+                  <span>
+                    {articleSaving
+                      ? t("সেভ হচ্ছে...", "Saving...")
+                      : t("প্রবন্ধ সেভ করুন", "Save Article to D1")}
+                  </span>
                 </button>
               </div>
             </form>

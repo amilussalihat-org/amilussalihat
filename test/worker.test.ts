@@ -526,4 +526,80 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(logoutSetCookie).toContain("httponly");
     expect(logoutSetCookie).toContain("samesite=lax");
   });
+
+  it("creates and updates Bengali-only articles without requiring an English title or strict slug", async () => {
+    const loginRes = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    const adminCookie = extractSessionCookie(loginRes);
+
+    const createRes = await exports.default.fetch("http://example.com/api/admin/articles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        title: "",
+        title_bn: "আখলাক ও ধৈর্যের অনুশীলন",
+        slug: "",
+        category: "",
+        author_name: "",
+        excerpt: "",
+        content: "<p>সবর ও তাকওয়া মুমিনের পাথেয়।</p>",
+        is_published: true,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      article: {
+        id: number;
+        slug: string;
+        title: string;
+        title_bn: string;
+        category: string;
+        author_name: string;
+      };
+    };
+    expect(created.article.title_bn).toBe("আখলাক ও ধৈর্যের অনুশীলন");
+    expect(created.article.title).toBe("আখলাক ও ধৈর্যের অনুশীলন");
+    expect(created.article.slug).toMatch(/^article-[a-z0-9]+$/);
+    expect(created.article.category).toBe("Quranic Reflections");
+    expect(created.article.author_name).toBe("আমিলুস সালিহাত সম্পাদকীয়");
+
+    const updateRes = await exports.default.fetch(
+      `http://example.com/api/admin/articles/${created.article.id}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          title: "",
+          title_bn: "পরিবর্তিত বাংলা শিরোনাম",
+          slug: "My Custom Slug",
+          category: "",
+          author_name: "",
+          content: "<p>আপডেট করা প্রবন্ধের অংশ।</p>",
+          is_published: true,
+        }),
+      }
+    );
+    expect(updateRes.status).toBe(200);
+    const updated = (await updateRes.json()) as {
+      article: { slug: string; title: string; title_bn: string };
+    };
+    expect(updated.article.slug).toBe("my-custom-slug");
+    expect(updated.article.title_bn).toBe("পরিবর্তিত বাংলা শিরোনাম");
+    expect(updated.article.title).toBe("পরিবর্তিত বাংলা শিরোনাম");
+
+    const delRes = await exports.default.fetch(
+      `http://example.com/api/admin/articles/${created.article.id}`,
+      {
+        method: "DELETE",
+        headers: { Cookie: adminCookie },
+      }
+    );
+    expect(delRes.status).toBe(200);
+  });
 });

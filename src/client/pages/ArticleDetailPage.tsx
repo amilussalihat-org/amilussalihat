@@ -83,15 +83,31 @@ export function ArticleDetailPage() {
           )}
         </div>
 
-        <h1 className="font-bengali text-3xl sm:text-4xl font-bold leading-snug text-[var(--text-primary)]">
-          {lang === "en" ? article.title : article.title_bn || article.title}
-        </h1>
-        {lang === "bn" && article.title_bn && (
-          <p className="text-base font-medium text-[var(--text-secondary)]">{article.title}</p>
-        )}
-        {lang === "en" && article.title_bn && (
-          <p className="text-sm font-bengali text-[var(--text-secondary)]">{article.title_bn}</p>
-        )}
+        {(() => {
+          const primaryTitle =
+            lang === "en"
+              ? instantTranslateBnToEn(article.title || article.title_bn)
+              : article.title_bn || article.title;
+          const altTitle = lang === "en" ? article.title_bn : article.title;
+          return (
+            <>
+              <h1 className="font-bengali text-3xl sm:text-4xl font-bold leading-snug text-[var(--text-primary)]">
+                {primaryTitle}
+              </h1>
+              {altTitle && altTitle !== primaryTitle && (
+                <p
+                  className={
+                    lang === "en"
+                      ? "text-sm font-bengali text-[var(--text-secondary)]"
+                      : "text-base font-medium text-[var(--text-secondary)]"
+                  }
+                >
+                  {altTitle}
+                </p>
+              )}
+            </>
+          );
+        })()}
 
         <div className="flex flex-wrap items-center gap-4 pt-2 text-xs text-[var(--text-secondary)]">
           <span className="inline-flex items-center gap-1.5">

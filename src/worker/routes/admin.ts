@@ -72,24 +72,36 @@ const createAyahSchema = updateAyahSchema.extend({
   page_number: z.number().int().min(1).max(604).optional().default(1),
 });
 
-const articleSchema = z.object({
-  slug: z
-    .string()
-    .trim()
-    .min(2)
-    .max(160)
-    .regex(/^[a-z0-9-]+$/, "Slug must contain only lowercase letters, numbers, and hyphens.")
-    .optional(),
-  title: z.string().trim().min(2, "English/Primary title is required.").max(240),
-  title_bn: z.string().trim().max(240).optional().default(""),
-  excerpt: z.string().trim().max(600).optional().default(""),
-  content: z.string().trim().min(10, "Article content is required."),
-  category: z.string().trim().min(2).max(80).optional().default("Quranic Reflections"),
-  cover_image: z.string().trim().max(500).optional().default(""),
-  author_name: z.string().trim().min(2).max(120).optional().default("আমিলুস সালিহাত সম্পাদকীয়"),
-  reading_time_minutes: z.number().int().min(1).max(120).optional(),
-  is_published: z.boolean().optional().default(false),
-});
+const articleSchema = z
+  .object({
+    slug: z.string().trim().max(160).optional().default(""),
+    title: z.string().trim().max(240).optional().default(""),
+    title_bn: z.string().trim().max(240).optional().default(""),
+    excerpt: z.string().trim().max(2000).optional().default(""),
+    content: z.string().trim().min(2, "প্রবন্ধের মূল লেখা অন্তত ২ অক্ষরের হতে হবে।"),
+    category: z.string().trim().max(80).optional().default("Quranic Reflections"),
+    cover_image: z.string().trim().max(500).optional().default(""),
+    author_name: z.string().trim().max(120).optional().default("আমিলুস সালিহাত সম্পাদকীয়"),
+    reading_time_minutes: z.number().int().min(1).max(120).optional(),
+    is_published: z.boolean().optional().default(false),
+  })
+  .superRefine((data, ctx) => {
+    const hasTitle = data.title_bn.trim().length >= 2 || data.title.trim().length >= 2;
+    if (!hasTitle) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["title_bn"],
+        message: "প্রবন্ধের শিরোনাম কমপক্ষে ২ অক্ষরের হতে হবে। (Article title is required.)",
+      });
+    }
+    if (stripHtmlToText(data.content).length < 2) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["content"],
+        message: "প্রবন্ধের মূল লেখা ফাঁকা রাখা যাবে না। (Article content is required.)",
+      });
+    }
+  });
 
 function toSlug(input: string): string {
   const base = input
@@ -97,8 +109,14 @@ function toSlug(input: string): string {
     .replace(/[^a-z0-9\s-]/g, "")
     .trim()
     .replace(/\s+/g, "-")
-    .replace(/-+/g, "-");
-  return base || `article-${Date.now()}`;
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return base.length >= 2 ? base.slice(0, 140) : `article-${Date.now().toString(36)}`;
+}
+
+function isD1WriteLimitErr(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /daily\s+row\s+write\s+limit|write\s+limit|quota/i.test(msg);
 }
 
 function estimateReadingMinutes(content: string): number {
@@ -576,7 +594,11 @@ adminRoutes.post("/articles", async (c) => {
   }
 
   const d = parsed.data;
-  let slug = d.slug ? d.slug : toSlug(d.title);
+  const titleBn = d.title_bn;
+  const title = d.title || titleBn;
+  const category = d.category || "Quranic Reflections";
+  const authorName = d.author_name || "আমিলুস সালিহাত সম্পাদকীয়";
+  let slug = d.slug ? toSlug(d.slug) : toSlug(title);
 
   // Ensure slug uniqueness
   const existingSlug = await c.env.DB.prepare("SELECT id FROM articles WHERE slug = ?")
@@ -590,32 +612,45 @@ adminRoutes.post("/articles", async (c) => {
   const readingTime = d.reading_time_minutes ?? estimateReadingMinutes(cleanContent);
   const publishedAt = d.is_published ? new Date().toISOString() : null;
 
-  const res = await c.env.DB.prepare(
-    `INSERT INTO articles (
-       slug, title, title_bn, excerpt, content, category, cover_image,
-       author_name, reading_time_minutes, is_published, published_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
-      slug,
-      d.title,
-      d.title_bn,
-      d.excerpt,
-      cleanContent,
-      d.category,
-      d.cover_image,
-      d.author_name,
-      readingTime,
-      d.is_published ? 1 : 0,
-      publishedAt
+  try {
+    const res = await c.env.DB.prepare(
+      `INSERT INTO articles (
+         slug, title, title_bn, excerpt, content, category, cover_image,
+         author_name, reading_time_minutes, is_published, published_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run();
+      .bind(
+        slug,
+        title,
+        titleBn,
+        d.excerpt,
+        cleanContent,
+        category,
+        d.cover_image,
+        authorName,
+        readingTime,
+        d.is_published ? 1 : 0,
+        publishedAt
+      )
+      .run();
 
-  const article = await c.env.DB.prepare("SELECT * FROM articles WHERE id = ?")
-    .bind(Number(res.meta.last_row_id))
-    .first<Article>();
+    const article = await c.env.DB.prepare("SELECT * FROM articles WHERE id = ?")
+      .bind(Number(res.meta.last_row_id))
+      .first<Article>();
 
-  return c.json({ article }, 201);
+    return c.json({ article }, 201);
+  } catch (err) {
+    if (isD1WriteLimitErr(err)) {
+      return c.json(
+        {
+          error:
+            "ডাটাবেজ দৈনিক রাইট সীমা সাময়িকভাবে পূর্ণ হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর বা ০৬:০০ (00:00 UTC)-র পর আবার চেষ্টা করুন।",
+        },
+        503
+      );
+    }
+    throw err;
+  }
 });
 
 adminRoutes.put("/articles/:id", async (c) => {
@@ -638,50 +673,78 @@ adminRoutes.put("/articles/:id", async (c) => {
   }
 
   const d = parsed.data;
-  const nextSlug = d.slug || existing.slug;
+  const titleBn = d.title_bn;
+  const title = d.title || titleBn || existing.title;
+  const category = d.category || "Quranic Reflections";
+  const authorName = d.author_name || "আমিলুস সালিহাত সম্পাদকীয়";
+  let nextSlug = d.slug ? toSlug(d.slug) : existing.slug;
+  if (nextSlug !== existing.slug) {
+    const slugConflict = await c.env.DB.prepare(
+      "SELECT id FROM articles WHERE slug = ? AND id != ?"
+    )
+      .bind(nextSlug, articleId)
+      .first();
+    if (slugConflict) {
+      nextSlug = `${nextSlug}-${articleId}`;
+    }
+  }
+
   const cleanContent = cleanArticleBody(d.content);
   const readingTime = d.reading_time_minutes ?? estimateReadingMinutes(cleanContent);
   const isPublishedInt = d.is_published ? 1 : 0;
   const publishedAt =
     isPublishedInt === 1 ? existing.published_at || new Date().toISOString() : existing.published_at;
 
-  await c.env.DB.prepare(
-    `UPDATE articles SET
-       slug = ?,
-       title = ?,
-       title_bn = ?,
-       excerpt = ?,
-       content = ?,
-       category = ?,
-       cover_image = ?,
-       author_name = ?,
-       reading_time_minutes = ?,
-       is_published = ?,
-       published_at = ?,
-       updated_at = datetime('now')
-     WHERE id = ?`
-  )
-    .bind(
-      nextSlug,
-      d.title,
-      d.title_bn,
-      d.excerpt,
-      cleanContent,
-      d.category,
-      d.cover_image,
-      d.author_name,
-      readingTime,
-      isPublishedInt,
-      publishedAt,
-      articleId
+  try {
+    await c.env.DB.prepare(
+      `UPDATE articles SET
+         slug = ?,
+         title = ?,
+         title_bn = ?,
+         excerpt = ?,
+         content = ?,
+         category = ?,
+         cover_image = ?,
+         author_name = ?,
+         reading_time_minutes = ?,
+         is_published = ?,
+         published_at = ?,
+         updated_at = datetime('now')
+       WHERE id = ?`
     )
-    .run();
+      .bind(
+        nextSlug,
+        title,
+        titleBn,
+        d.excerpt,
+        cleanContent,
+        category,
+        d.cover_image,
+        authorName,
+        readingTime,
+        isPublishedInt,
+        publishedAt,
+        articleId
+      )
+      .run();
 
-  const article = await c.env.DB.prepare("SELECT * FROM articles WHERE id = ?")
-    .bind(articleId)
-    .first<Article>();
+    const article = await c.env.DB.prepare("SELECT * FROM articles WHERE id = ?")
+      .bind(articleId)
+      .first<Article>();
 
-  return c.json({ article });
+    return c.json({ article });
+  } catch (err) {
+    if (isD1WriteLimitErr(err)) {
+      return c.json(
+        {
+          error:
+            "ডাটাবেজ দৈনিক রাইট সীমা সাময়িকভাবে পূর্ণ হয়েছে। অনুগ্রহ করে ০৬:০০ (00:00 UTC)-র পর আবার চেষ্টা করুন।",
+        },
+        503
+      );
+    }
+    throw err;
+  }
 });
 
 adminRoutes.patch("/articles/:id/publish", async (c) => {

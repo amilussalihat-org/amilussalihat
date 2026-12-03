@@ -520,6 +520,7 @@ export function RichTextEditor({
             contentEditable
             suppressContentEditableWarning
             onInput={() => emitFromDom(false)}
+            onCompositionEnd={() => emitFromDom(false)}
             onBlur={() => emitFromDom(true)}
             onPaste={handlePaste}
             onKeyDown={handleKeyDown}
