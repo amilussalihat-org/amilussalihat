@@ -224,6 +224,16 @@ export function RichTextEditor({
     el.focus();
     const sel = window.getSelection();
     const selectedText = sel?.toString().trim();
+    const anchorEl =
+      sel?.anchorNode instanceof Element ? sel.anchorNode : sel?.anchorNode?.parentElement;
+    const parentCard = anchorEl?.closest?.(".article-card-box");
+    if (parentCard && el.contains(parentCard)) {
+      const range = document.createRange();
+      range.setStartAfter(parentCard);
+      range.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
     const cardHtml = `<div class="article-card-box"><h3>${
       selectedText ? "গুরুত্বপূর্ণ পয়েন্ট" : "কার্ড শিরোনাম"
     }</h3><p>${

@@ -337,10 +337,10 @@ export function Header() {
                 aria-label={t("লগইন করুন", "Sign In")}
                 title={t("লগইন করুন", "Sign In")}
                 data-testid="desktop-topbar-auth"
-                className="btn-logo-outline inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                className="btn-logo-outline inline-flex h-9 w-9 xl:w-auto xl:px-3 items-center justify-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
               >
                 <LogIn className="h-3.5 w-3.5 shrink-0" />
-                <span>{t("লগইন", "Sign In")}</span>
+                <span className="hidden xl:inline">{t("লগইন", "Sign In")}</span>
               </Link>
             )}
           </div>
