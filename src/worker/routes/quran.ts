@@ -120,7 +120,7 @@ quranRoutes.get("/surahs/:number", (c) =>
 quranRoutes.get("/search", (c) =>
   withEdgeCache(c, 600, async () => {
     const q = (c.req.query("q") ?? "").trim();
-    if (!q) {
+    if (!q || (q.length < 2 && !/^\d+$/.test(q))) {
       return c.json({ surahs: [], ayahs: [], articles: [] });
     }
 

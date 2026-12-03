@@ -7,11 +7,15 @@ export async function apiFetch<T>(
     headers.set("Content-Type", "application/json");
   }
 
+  const method = (init.method ?? "GET").toUpperCase();
+  const isDynamicEndpoint =
+    /^\/api\/(?:auth|member|admin|comments|donations\/lookup)(?:\/|\?|$)/.test(input);
+
   const res = await fetch(input, {
     ...init,
     headers,
     credentials: "same-origin",
-    cache: init.cache ?? "no-store",
+    cache: init.cache ?? (method !== "GET" || isDynamicEndpoint ? "no-store" : "default"),
   });
 
   const data = await res.json().catch(() => ({}));

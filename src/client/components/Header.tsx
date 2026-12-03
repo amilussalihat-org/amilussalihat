@@ -107,7 +107,7 @@ export function Header() {
   useEffect(() => {
     if (!searchOpen) return;
     const trimmed = searchQuery.trim();
-    if (!trimmed) {
+    if (!trimmed || (trimmed.length < 2 && !/^\d+$/.test(trimmed))) {
       setSearchResult(null);
       return;
     }
