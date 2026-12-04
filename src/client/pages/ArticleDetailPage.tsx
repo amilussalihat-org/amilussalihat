@@ -253,7 +253,7 @@ export function ArticleDetailPage() {
             lang === "en"
               ? instantTranslateBnToEn(article.title || article.title_bn)
               : article.title_bn || article.title;
-          const altTitle = lang === "en" ? article.title_bn : article.title;
+          const altTitle = lang === "en" ? "" : article.title;
           return (
             <>
               <h1 className="font-bengali text-3xl sm:text-4xl font-bold leading-snug text-[var(--text-primary)]">
@@ -485,7 +485,12 @@ export function ArticleDetailPage() {
           </div>
         ) : (
           <div className="space-y-3" data-testid="comments-list">
-            {comments.map((c) => (
+            {comments.map((c) => {
+              const displayName =
+                lang === "en" ? instantTranslateBnToEn(c.author_name) : c.author_name;
+              const displayBody =
+                lang === "en" ? instantTranslateBnToEn(c.body) : c.body;
+              return (
               <div
                 key={c.id}
                 className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/60 p-4 space-y-2"
@@ -493,11 +498,11 @@ export function ArticleDetailPage() {
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-700/15 text-xs font-bold text-emerald-900 dark:bg-white/15 dark:text-[#E0CEBA]">
-                      {c.author_name.slice(0, 1).toUpperCase()}
+                      {displayName.slice(0, 1).toUpperCase()}
                     </span>
                     <div className="min-w-0">
                       <div className="font-bengali text-sm font-bold text-[var(--text-primary)] truncate">
-                        {c.author_name}
+                        {displayName}
                       </div>
                       <div className="text-[11px] text-[var(--text-secondary)]">
                         {formatCommentTimestamp(c.created_at)}
@@ -518,10 +523,11 @@ export function ArticleDetailPage() {
                   )}
                 </div>
                 <p className="font-bengali text-sm leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap break-words">
-                  {c.body}
+                  {displayBody}
                 </p>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

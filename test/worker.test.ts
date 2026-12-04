@@ -469,7 +469,23 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     const translatedHtml = instantTranslateHtmlToEn(htmlInput);
     expect(translatedHtml).toContain('class="article-card-box"');
     expect(translatedHtml).toContain("Quran education");
-    expect(translatedHtml).toContain("orphans and widows");
+    expect(translatedHtml).toContain("Orphans and widows");
+
+    // Word-boundary safety: short tokens like "ও" must never corrupt "তাকওয়া", "দেওয়া", "হওয়া",
+    // and inflections like "নফসে", "নফসের", "মানুষের" must never leave dangling Bengali suffixes.
+    const trickyInput = "তাকওয়া দেওয়া হওয়া ও মানুষের নফসে আম্মারা এবং নফসের আত্মশুদ্ধি";
+    const trickyOut = instantTranslateBnToEn(trickyInput);
+    expect(trickyOut).not.toMatch(/[\u0980-\u09FF]/);
+    expect(trickyOut).not.toContain("তাক and");
+    expect(trickyOut).toContain("Nafs al-Ammarah");
+    expect(trickyOut).toContain("self-purification");
+
+    const editorHtml =
+      '<div class="article-card-box"><h3>গুরুত্বপূর্ণ পয়েন্ট</h3><blockquote><p>ব্যক্তিসত্তা বা নিজে</p></blockquote></div>';
+    const editorEn = instantTranslateHtmlToEn(editorHtml);
+    expect(editorEn).toContain("Important Point");
+    expect(editorEn).toContain("Personality or Self");
+    expect(editorEn).not.toMatch(/[\u0980-\u09FF]/);
 
     const start = Date.now();
     for (let i = 0; i < 200; i++) {

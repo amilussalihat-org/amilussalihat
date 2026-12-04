@@ -325,8 +325,14 @@ export function RichTextEditor({
       if (htmlMode) {
         const snippet =
           kind === "card"
-            ? `\n<div class="article-card-box">\n  <h3>কার্ড শিরোনাম</h3>\n  <p>এখানে মূল পয়েন্ট বা কুরআনের আয়াতের উদ্ধৃতি লিখুন...</p>\n</div>\n<p><br></p>`
-            : `\n<blockquote>\n  <p>এখানে গুরুত্বপূর্ণ উদ্ধৃতি বা আয়াত লিখুন...</p>\n</blockquote>\n<p><br></p>`;
+            ? `\n<div class="article-card-box">\n  <h3>${t("কার্ড শিরোনাম", "Card Title")}</h3>\n  <p>${t(
+                "এখানে মূল পয়েন্ট বা কুরআনের আয়াতের উদ্ধৃতি লিখুন...",
+                "Write key points or a Quranic quote here..."
+              )}</p>\n</div>\n<p><br></p>`
+            : `\n<blockquote>\n  <p>${t(
+                "এখানে গুরুত্বপূর্ণ উদ্ধৃতি বা আয়াত লিখুন...",
+                "Write an important quote or verse here..."
+              )}</p>\n</blockquote>\n<p><br></p>`;
         const next = sanitizePostHtml(`${value}${snippet}`);
         lastEmittedRef.current = next;
         onChange(next);
@@ -351,14 +357,26 @@ export function RichTextEditor({
       if (kind === "card") {
         blockEl.className = "article-card-box";
         const h3 = document.createElement("h3");
-        h3.textContent = selectedText ? "গুরুত্বপূর্ণ পয়েন্ট" : "কার্ড শিরোনাম";
+        h3.textContent = selectedText
+          ? t("গুরুত্বপূর্ণ পয়েন্ট", "Important Point")
+          : t("কার্ড শিরোনাম", "Card Title");
         const p = document.createElement("p");
-        p.textContent = selectedText || "এখানে কুরআনের আয়াত, মূল বক্তব্য বা নোট লিখুন...";
+        p.textContent =
+          selectedText ||
+          t(
+            "এখানে কুরআনের আয়াত, মূল বক্তব্য বা নোট লিখুন...",
+            "Write a Quranic verse, key message, or note here..."
+          );
         blockEl.append(h3, p);
         focusTarget = p;
       } else {
         const p = document.createElement("p");
-        p.textContent = selectedText || "এখানে গুরুত্বপূর্ণ উদ্ধৃতি বা আয়াত লিখুন...";
+        p.textContent =
+          selectedText ||
+          t(
+            "এখানে গুরুত্বপূর্ণ উদ্ধৃতি বা আয়াত লিখুন...",
+            "Write an important quote or verse here..."
+          );
         blockEl.append(p);
         focusTarget = p;
       }

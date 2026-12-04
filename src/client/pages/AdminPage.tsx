@@ -906,7 +906,8 @@ export function AdminPage() {
               >
                 {surahs.map((s) => (
                   <option key={s.surah_number} value={s.surah_number}>
-                    {localizeDigits(s.surah_number, lang)}. {lang === "en" ? s.name_simple : s.name_bengali} ({lang === "en" ? s.name_bengali : s.name_simple})
+                    {localizeDigits(s.surah_number, lang)}. {lang === "en" ? s.name_simple : s.name_bengali} (
+                    {lang === "en" ? s.name_english : s.name_simple})
                   </option>
                 ))}
               </select>
@@ -932,7 +933,7 @@ export function AdminPage() {
 
             {syncMessage && (
               <p className="text-xs font-medium text-emerald-700 dark:text-[#E0CEBA]">
-                {syncMessage}
+                {lang === "en" ? instantTranslateBnToEn(syncMessage) : syncMessage}
               </p>
             )}
           </div>
@@ -947,7 +948,7 @@ export function AdminPage() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <label className="text-xs font-semibold text-[var(--text-secondary)]">
-                  সূরা নির্বাচন করুন:
+                  {t("সূরা নির্বাচন করুন:", "Select Surah:")}
                 </label>
                 <select
                   value={selectedSurahNum}
@@ -956,7 +957,10 @@ export function AdminPage() {
                 >
                   {surahs.map((s) => (
                     <option key={s.surah_number} value={s.surah_number}>
-                      {s.surah_number}. {s.name_bengali} ({s.name_simple})
+                      {localizeDigits(s.surah_number, lang)}.{" "}
+                      {lang === "en"
+                        ? `${s.name_simple} (${s.name_english})`
+                        : `${s.name_bengali} (${s.name_simple})`}
                     </option>
                   ))}
                 </select>
@@ -969,14 +973,14 @@ export function AdminPage() {
                   className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>Add New Ayah</span>
+                  <span>{t("নতুন আয়াত যোগ", "Add New Ayah")}</span>
                 </button>
                 <Link
                   to={`/surah/${selectedSurahNum}`}
                   className="btn-logo-outline inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
-                  <span>Open Reader</span>
+                  <span>{t("পাঠক পৃষ্ঠা খুলুন", "Open Reader")}</span>
                 </Link>
               </div>
             </div>
@@ -984,11 +988,16 @@ export function AdminPage() {
             {surahMeta && (
               <details className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-4">
                 <summary className="cursor-pointer text-xs font-bold text-[var(--text-primary)]">
-                  Edit Surah #{surahMeta.surah_number} Metadata ({surahMeta.name_bengali})
+                  {t(
+                    `সূরা #${localizeDigits(surahMeta.surah_number, "bn")} তথ্য সম্পাদনা (${surahMeta.name_bengali})`,
+                    `Edit Surah #${surahMeta.surah_number} Metadata (${surahMeta.name_simple})`
+                  )}
                 </summary>
                 <form onSubmit={handleSaveSurahMeta} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="block text-[11px] font-semibold mb-1">Bengali Name</label>
+                    <label className="block text-[11px] font-semibold mb-1">
+                      {t("বাংলা নাম", "Bengali Name")}
+                    </label>
                     <input
                       type="text"
                       value={surahMeta.name_bengali}
@@ -999,7 +1008,9 @@ export function AdminPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold mb-1">English Meaning</label>
+                    <label className="block text-[11px] font-semibold mb-1">
+                      {t("ইংরেজি অর্থ", "English Meaning")}
+                    </label>
                     <input
                       type="text"
                       value={surahMeta.name_english}
@@ -1010,7 +1021,9 @@ export function AdminPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold mb-1">Summary (Bengali)</label>
+                    <label className="block text-[11px] font-semibold mb-1">
+                      {t("সারসংক্ষেপ (বাংলা)", "Summary (Bengali)")}
+                    </label>
                     <textarea
                       rows={2}
                       value={surahMeta.summary_bn}
@@ -1019,7 +1032,9 @@ export function AdminPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold mb-1">Summary (English)</label>
+                    <label className="block text-[11px] font-semibold mb-1">
+                      {t("সারসংক্ষেপ (ইংরেজি)", "Summary (English)")}
+                    </label>
                     <textarea
                       rows={2}
                       value={surahMeta.summary_en}
@@ -1034,7 +1049,7 @@ export function AdminPage() {
                       className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs cursor-pointer"
                     >
                       <Save className="h-3.5 w-3.5" />
-                      <span>Save Surah Metadata</span>
+                      <span>{t("সূরা তথ্য সংরক্ষণ", "Save Surah Metadata")}</span>
                     </button>
                   </div>
                 </form>
@@ -1047,7 +1062,7 @@ export function AdminPage() {
             {/* Ayah List */}
             <div className="lg:col-span-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] overflow-hidden self-start">
               <div className="border-b border-[var(--border-soft)] px-4 py-3 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                Ayahs ({ayahs.length})
+                {t(`আয়াতসমূহ (${localizeDigits(ayahs.length, "bn")})`, `Ayahs (${ayahs.length})`)}
               </div>
               <div className="max-h-[65vh] overflow-y-auto divide-y divide-[var(--border-soft)]/60">
                 {ayahs.map((a) => (
@@ -1074,7 +1089,10 @@ export function AdminPage() {
             <div className="lg:col-span-9">
               {!ayahDraft ? (
                 <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-10 text-center text-sm text-[var(--text-secondary)]">
-                  Select an Ayah on the left or click “Add New Ayah” to edit directly in D1.
+                  {t(
+                    "বাম পাশ থেকে একটি আয়াত নির্বাচন করুন অথবা “নতুন আয়াত যোগ” বাটনে ক্লিক করুন।",
+                    'Select an Ayah on the left or click "Add New Ayah" to edit directly in D1.'
+                  )}
                 </div>
               ) : (
                 <form
@@ -1084,20 +1102,28 @@ export function AdminPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-3">
                     <h3 className="font-bengali text-lg font-bold">
                       {selectedAyahId === "new"
-                        ? `New Ayah (${ayahDraft.surah_number}:${ayahDraft.ayah_number})`
-                        : `Editing Ayah ${ayahDraft.surah_number}:${ayahDraft.ayah_number}`}
+                        ? t(
+                            `নতুন আয়াত (${localizeDigits(ayahDraft.surah_number, "bn")}:${localizeDigits(ayahDraft.ayah_number, "bn")})`,
+                            `New Ayah (${ayahDraft.surah_number}:${ayahDraft.ayah_number})`
+                          )
+                        : t(
+                            `আয়াত সম্পাদনা ${localizeDigits(ayahDraft.surah_number, "bn")}:${localizeDigits(ayahDraft.ayah_number, "bn")}`,
+                            `Editing Ayah ${ayahDraft.surah_number}:${ayahDraft.ayah_number}`
+                          )}
                     </h3>
                     {quranStatus && (
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-[#E0CEBA]">
                         <CheckCircle2 className="h-4 w-4" />
-                        {quranStatus}
+                        {lang === "en" ? instantTranslateBnToEn(quranStatus) : quranStatus}
                       </span>
                     )}
                   </div>
 
                   {selectedAyahId === "new" && (
                     <div className="w-40">
-                      <label className="block text-xs font-semibold mb-1">Ayah Number</label>
+                      <label className="block text-xs font-semibold mb-1">
+                        {t("আয়াত নম্বর", "Ayah Number")}
+                      </label>
                       <input
                         type="number"
                         min={1}
@@ -1115,7 +1141,9 @@ export function AdminPage() {
                   )}
 
                   <div>
-                    <label className="block text-xs font-semibold mb-1">Arabic Text (Uthmani)</label>
+                    <label className="block text-xs font-semibold mb-1">
+                      {t("আরবি টেক্সট (উসমানি)", "Arabic Text (Uthmani)")}
+                    </label>
                     <textarea
                       rows={2}
                       required
@@ -1129,7 +1157,7 @@ export function AdminPage() {
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <label className="block text-xs font-semibold mb-1">
-                        বাংলা উচ্চারণ (Bengali Transliteration)
+                        {t("বাংলা উচ্চারণ", "Bengali Transliteration")}
                       </label>
                       <textarea
                         rows={2}
@@ -1142,7 +1170,7 @@ export function AdminPage() {
                     </div>
                     <div>
                       <label className="block text-xs font-semibold mb-1">
-                        Latin Transliteration
+                        {t("ইংরেজি উচ্চারণ (Latin)", "Latin Transliteration")}
                       </label>
                       <textarea
                         rows={2}
@@ -1159,7 +1187,7 @@ export function AdminPage() {
                     <div className="space-y-4">
                       <div>
                         <div className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-[#E0CEBA] mb-2">
-                          বাংলা অনুবাদসমূহ (Bengali Translations in D1)
+                          {t("বাংলা অনুবাদসমূহ (D1)", "Bengali Translations (D1)")}
                         </div>
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           {translationSources
@@ -1167,9 +1195,9 @@ export function AdminPage() {
                             .map((src) => (
                               <div key={src.slug}>
                                 <label className="block text-xs font-semibold mb-1">
-                                  {src.name_bn}{" "}
+                                  {lang === "en" ? src.name_en : src.name_bn}{" "}
                                   <span className="font-normal text-[var(--text-secondary)]">
-                                    ({src.author_bn})
+                                    ({lang === "en" ? src.author_en : src.author_bn})
                                   </span>
                                 </label>
                                 <textarea
@@ -1196,7 +1224,7 @@ export function AdminPage() {
 
                       <div>
                         <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-2">
-                          English Translations in D1
+                          {t("ইংরেজি অনুবাদসমূহ (D1)", "English Translations in D1")}
                         </div>
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           {translationSources
@@ -1232,7 +1260,7 @@ export function AdminPage() {
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div>
                         <label className="block text-xs font-semibold mb-1">
-                          বাংলা অনুবাদ (Bengali Translation)
+                          {t("বাংলা অনুবাদ", "Bengali Translation")}
                         </label>
                         <textarea
                           rows={3}
@@ -1245,7 +1273,7 @@ export function AdminPage() {
                       </div>
                       <div>
                         <label className="block text-xs font-semibold mb-1">
-                          English Translation
+                          {t("ইংরেজি অনুবাদ", "English Translation")}
                         </label>
                         <textarea
                           rows={3}
@@ -1262,7 +1290,7 @@ export function AdminPage() {
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <label className="block text-xs font-semibold mb-1">
-                        Tafsir / Editorial Note (Bengali)
+                        {t("তাফসীর / সম্পাদকীয় নোট (বাংলা)", "Tafsir / Editorial Note (Bengali)")}
                       </label>
                       <textarea
                         rows={2}
@@ -1275,7 +1303,7 @@ export function AdminPage() {
                     </div>
                     <div>
                       <label className="block text-xs font-semibold mb-1">
-                        Tafsir / Editorial Note (English)
+                        {t("তাফসীর / সম্পাদকীয় নোট (ইংরেজি)", "Tafsir / Editorial Note (English)")}
                       </label>
                       <textarea
                         rows={2}
@@ -1292,7 +1320,10 @@ export function AdminPage() {
                   <div className="space-y-3 pt-3 border-t border-[var(--border-soft)]">
                     <div className="flex items-center justify-between">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                        Word-by-Word Editor ({ayahDraft.words.length} words)
+                        {t(
+                          `শব্দে-শব্দে সম্পাদক (${localizeDigits(ayahDraft.words.length, "bn")}টি শব্দ)`,
+                          `Word-by-Word Editor (${ayahDraft.words.length} words)`
+                        )}
                       </h4>
                       <button
                         type="button"
@@ -1316,7 +1347,7 @@ export function AdminPage() {
                         className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-soft)] px-2.5 py-1 text-xs font-semibold hover:bg-[var(--bg-subtle)] cursor-pointer"
                       >
                         <Plus className="h-3.5 w-3.5" />
-                        <span>Add Word</span>
+                        <span>{t("শব্দ যোগ করুন", "Add Word")}</span>
                       </button>
                     </div>
 
@@ -1328,7 +1359,7 @@ export function AdminPage() {
                         >
                           <div className="sm:col-span-2">
                             <label className="block text-[10px] text-[var(--text-secondary)]">
-                              Arabic #{idx + 1}
+                              {t(`আরবি #${localizeDigits(idx + 1, "bn")}`, `Arabic #${idx + 1}`)}
                             </label>
                             <input
                               type="text"
@@ -1345,7 +1376,7 @@ export function AdminPage() {
                           </div>
                           <div className="sm:col-span-2">
                             <label className="block text-[10px] text-[var(--text-secondary)]">
-                              উচ্চারণ (BN)
+                              {t("উচ্চারণ (বাংলা)", "Translit (BN)")}
                             </label>
                             <input
                               type="text"
@@ -1360,7 +1391,7 @@ export function AdminPage() {
                           </div>
                           <div className="sm:col-span-2">
                             <label className="block text-[10px] text-[var(--text-secondary)]">
-                              Translit (EN)
+                              {t("উচ্চারণ (EN)", "Translit (EN)")}
                             </label>
                             <input
                               type="text"
@@ -1375,7 +1406,7 @@ export function AdminPage() {
                           </div>
                           <div className="sm:col-span-3">
                             <label className="block text-[10px] text-[var(--text-secondary)]">
-                              শব্দার্থ (বাংলা)
+                              {t("শব্দার্থ (বাংলা)", "Meaning (BN)")}
                             </label>
                             <input
                               type="text"
@@ -1390,7 +1421,7 @@ export function AdminPage() {
                           </div>
                           <div className="sm:col-span-2">
                             <label className="block text-[10px] text-[var(--text-secondary)]">
-                              Meaning (EN)
+                              {t("শব্দার্থ (ইংরেজি)", "Meaning (EN)")}
                             </label>
                             <input
                               type="text"
@@ -1411,7 +1442,7 @@ export function AdminPage() {
                                 setAyahDraft({ ...ayahDraft, words: next });
                               }}
                               className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-500/10 dark:text-[#E0CEBA] dark:hover:bg-white/10 cursor-pointer"
-                              aria-label="Remove word"
+                              aria-label={t("শব্দ মুছুন", "Remove word")}
                             >
                               <Trash2 className="h-4 w-4" />
                             </button>
@@ -1428,7 +1459,11 @@ export function AdminPage() {
                       className="btn-logo inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm disabled:opacity-60 cursor-pointer"
                     >
                       <Save className="h-4 w-4" />
-                      <span>{quranSaving ? "Saving to D1..." : "Save Ayah & Words to D1"}</span>
+                      <span>
+                        {quranSaving
+                          ? t("D1-এ সংরক্ষণ হচ্ছে...", "Saving to D1...")
+                          : t("আয়াত ও শব্দ D1-এ সংরক্ষণ করুন", "Save Ayah & Words to D1")}
+                      </span>
                     </button>
                   </div>
                 </form>
@@ -1467,9 +1502,11 @@ export function AdminPage() {
                       className="text-left cursor-pointer"
                     >
                       <div className="font-bengali text-sm font-bold text-[var(--text-primary)] line-clamp-1">
-                        {art.title_bn || art.title}
+                        {lang === "en"
+                          ? instantTranslateBnToEn(art.title || art.title_bn)
+                          : art.title_bn || art.title}
                       </div>
-                      {art.title && art.title !== art.title_bn && (
+                      {lang !== "en" && art.title && art.title !== art.title_bn && (
                         <div className="text-[11px] text-[var(--text-secondary)] line-clamp-1">
                           {art.title}
                         </div>
@@ -1482,7 +1519,7 @@ export function AdminPage() {
                           : "bg-amber-500/15 text-amber-800 dark:border dark:border-white/15 dark:bg-white/5 dark:text-[#E0CEBA]"
                       }`}
                     >
-                      {art.is_published === 1 ? "Published" : "Draft"}
+                      {art.is_published === 1 ? t("প্রকাশিত", "Published") : t("খসড়া", "Draft")}
                     </span>
                   </div>
 
@@ -1492,20 +1529,22 @@ export function AdminPage() {
                       onClick={() => void handleToggleArticlePublish(art)}
                       className="rounded-lg border border-[var(--border-soft)] px-2 py-1 font-medium hover:bg-[var(--bg-subtle)] cursor-pointer"
                     >
-                      {art.is_published === 1 ? "Unpublish" : "Publish"}
+                      {art.is_published === 1
+                        ? t("অপ্রকাশিত করুন", "Unpublish")
+                        : t("প্রকাশ করুন", "Publish")}
                     </button>
                     <Link
                       to={`/articles/${art.slug}`}
                       className="rounded-lg border border-[var(--border-soft)] px-2 py-1 font-medium hover:bg-[var(--bg-subtle)]"
                     >
-                      View
+                      {t("দেখুন", "View")}
                     </Link>
                     <button
                       type="button"
                       onClick={() => void handleDeleteArticle(art)}
                       className="ml-auto text-rose-600 dark:text-[#E0CEBA] hover:underline cursor-pointer"
                     >
-                      Delete
+                      {t("মুছুন", "Delete")}
                     </button>
                   </div>
                 </div>
@@ -1753,7 +1792,7 @@ export function AdminPage() {
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span className="font-bengali font-bold text-[var(--text-primary)]">
-                          {c.author_name}
+                          {lang === "en" ? instantTranslateBnToEn(c.author_name) : c.author_name}
                         </span>
                         {c.author_email && (
                           <span className="text-[var(--text-secondary)]">({c.author_email})</span>
@@ -1763,12 +1802,15 @@ export function AdminPage() {
                             to={`/articles/${c.article_slug}`}
                             className="font-bengali text-emerald-700 hover:underline dark:text-[#E0CEBA]"
                           >
-                            → {c.article_title_bn || c.article_title}
+                            →{" "}
+                            {lang === "en"
+                              ? instantTranslateBnToEn(c.article_title || c.article_title_bn || "")
+                              : c.article_title_bn || c.article_title}
                           </Link>
                         )}
                       </div>
                       <p className="font-bengali text-sm text-[var(--text-secondary)] whitespace-pre-wrap break-words">
-                        {c.body}
+                        {lang === "en" ? instantTranslateBnToEn(c.body) : c.body}
                       </p>
                     </div>
                     <button
@@ -1808,20 +1850,22 @@ export function AdminPage() {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-[var(--border-soft)] text-[var(--text-secondary)]">
                   <tr>
-                    <th className="py-2 pr-4">Email</th>
-                    <th className="py-2 pr-4">Name</th>
-                    <th className="py-2 pr-4">Language</th>
-                    <th className="py-2 pr-4">Status</th>
-                    <th className="py-2 pr-4">Source</th>
+                    <th className="py-2 pr-4">{t("ইমেইল", "Email")}</th>
+                    <th className="py-2 pr-4">{t("নাম", "Name")}</th>
+                    <th className="py-2 pr-4">{t("ভাষা", "Language")}</th>
+                    <th className="py-2 pr-4">{t("অবস্থা", "Status")}</th>
+                    <th className="py-2 pr-4">{t("উৎস", "Source")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-soft)]/50">
                   {subscribers.map((s) => (
                     <tr key={s.id}>
                       <td className="py-2.5 pr-4 font-medium">{s.email}</td>
-                      <td className="py-2.5 pr-4">{s.name || "—"}</td>
+                      <td className="py-2.5 pr-4">
+                        {s.name ? (lang === "en" ? instantTranslateBnToEn(s.name) : s.name) : "—"}
+                      </td>
                       <td className="py-2.5 pr-4 uppercase">{s.preferred_language}</td>
-                      <td className="py-2.5 pr-4">{s.status}</td>
+                      <td className="py-2.5 pr-4">{lang === "en" ? s.status : t("সক্রিয়", s.status)}</td>
                       <td className="py-2.5 pr-4">{s.source}</td>
                     </tr>
                   ))}
@@ -1845,17 +1889,19 @@ export function AdminPage() {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-[var(--border-soft)] text-[var(--text-secondary)]">
                   <tr>
-                    <th className="py-2 pr-4">Name</th>
-                    <th className="py-2 pr-4">Email</th>
-                    <th className="py-2 pr-4">Role</th>
-                    <th className="py-2 pr-4">Tier</th>
-                    <th className="py-2 pr-4">Status</th>
+                    <th className="py-2 pr-4">{t("নাম", "Name")}</th>
+                    <th className="py-2 pr-4">{t("ইমেইল", "Email")}</th>
+                    <th className="py-2 pr-4">{t("ভূমিকা", "Role")}</th>
+                    <th className="py-2 pr-4">{t("স্তর", "Tier")}</th>
+                    <th className="py-2 pr-4">{t("অবস্থা", "Status")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-soft)]/50">
                   {members.map((m) => (
                     <tr key={m.email}>
-                      <td className="py-2.5 pr-4 font-medium">{m.full_name}</td>
+                      <td className="py-2.5 pr-4 font-medium">
+                        {lang === "en" ? instantTranslateBnToEn(m.full_name) : m.full_name}
+                      </td>
                       <td className="py-2.5 pr-4">{m.email}</td>
                       <td className="py-2.5 pr-4">
                         <select
@@ -1868,8 +1914,8 @@ export function AdminPage() {
                           }
                           className="rounded border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1"
                         >
-                          <option value="member">member</option>
-                          <option value="admin">admin</option>
+                          <option value="member">{t("সদস্য (member)", "member")}</option>
+                          <option value="admin">{t("অ্যাডমিন (admin)", "admin")}</option>
                         </select>
                       </td>
                       <td className="py-2.5 pr-4">
@@ -1883,9 +1929,9 @@ export function AdminPage() {
                           }
                           className="rounded border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1"
                         >
-                          <option value="free">free</option>
-                          <option value="supporter">supporter</option>
-                          <option value="patron">patron</option>
+                          <option value="free">{t("সাধারণ (free)", "free")}</option>
+                          <option value="supporter">{t("সহযোগী (supporter)", "supporter")}</option>
+                          <option value="patron">{t("পৃষ্ঠপোষক (patron)", "patron")}</option>
                         </select>
                       </td>
                       <td className="py-2.5 pr-4">
@@ -1900,10 +1946,10 @@ export function AdminPage() {
                           }
                           className="rounded border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1"
                         >
-                          <option value="active">active</option>
-                          <option value="pending">pending</option>
-                          <option value="cancelled">cancelled</option>
-                          <option value="suspended">suspended</option>
+                          <option value="active">{t("সক্রিয় (active)", "active")}</option>
+                          <option value="pending">{t("অপেক্ষমাণ (pending)", "pending")}</option>
+                          <option value="cancelled">{t("বাতিল (cancelled)", "cancelled")}</option>
+                          <option value="suspended">{t("স্থগিত (suspended)", "suspended")}</option>
                         </select>
                       </td>
                     </tr>
@@ -1911,7 +1957,7 @@ export function AdminPage() {
                   {members.length === 0 && (
                     <tr>
                       <td colSpan={5} className="py-6 text-center text-[var(--text-secondary)]">
-                        No registered members yet.
+                        {t("এখনো কোনো নিবন্ধিত সদস্য নেই।", "No registered members yet.")}
                       </td>
                     </tr>
                   )}
@@ -1927,7 +1973,7 @@ export function AdminPage() {
         <div className="space-y-8">
           {welfareStatus && (
             <div className="rounded-xl bg-emerald-700/10 px-4 py-2.5 text-xs font-semibold text-emerald-800 dark:border dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
-              ✓ {welfareStatus}
+              ✓ {lang === "en" ? instantTranslateBnToEn(welfareStatus) : welfareStatus}
             </div>
           )}
 
@@ -1951,7 +1997,7 @@ export function AdminPage() {
                 className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Export Donations CSV</span>
+                <span>{t("অনুদান CSV ডাউনলোড", "Export Donations CSV")}</span>
               </button>
             </div>
 
@@ -1959,12 +2005,12 @@ export function AdminPage() {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-[var(--border-soft)] text-[var(--text-secondary)]">
                   <tr>
-                    <th className="py-2 pr-4">Receipt</th>
-                    <th className="py-2 pr-4">Fund</th>
-                    <th className="py-2 pr-4">Donor / Contact</th>
-                    <th className="py-2 pr-4">Amount</th>
-                    <th className="py-2 pr-4">Method / TrxID</th>
-                    <th className="py-2 pr-4">Status</th>
+                    <th className="py-2 pr-4">{t("রশিদ নং", "Receipt")}</th>
+                    <th className="py-2 pr-4">{t("তহবিল", "Fund")}</th>
+                    <th className="py-2 pr-4">{t("দাতা / যোগাযোগ", "Donor / Contact")}</th>
+                    <th className="py-2 pr-4">{t("পরিমাণ", "Amount")}</th>
+                    <th className="py-2 pr-4">{t("মাধ্যম / TrxID", "Method / TrxID")}</th>
+                    <th className="py-2 pr-4">{t("অবস্থা", "Status")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-soft)]/50">
@@ -2034,7 +2080,7 @@ export function AdminPage() {
                   >
                     <div className="min-w-0">
                       <div className="font-bold truncate">
-                        {lang === "en" ? f.title_en : f.title_bn}
+                        {lang === "en" ? f.title_en || instantTranslateBnToEn(f.title_bn) : f.title_bn}
                       </div>
                       <div className="text-[11px] text-[var(--text-secondary)]">
                         {t("সূরা", "Surah")} {localizeDigits(f.quran_ref, lang)} •{" "}
@@ -2060,7 +2106,7 @@ export function AdminPage() {
                   <input
                     type="text"
                     required
-                    placeholder="English Title *"
+                    placeholder={t("ইংরেজি শিরোনাম *", "English Title *")}
                     value={newFund.title_en}
                     onChange={(e) => setNewFund({ ...newFund, title_en: e.target.value })}
                     className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
@@ -2109,7 +2155,7 @@ export function AdminPage() {
                   >
                     <div className="min-w-0">
                       <div className="font-bold truncate">
-                        {lang === "en" ? a.title_en : a.title_bn}
+                        {lang === "en" ? a.title_en || instantTranslateBnToEn(a.title_bn) : a.title_bn}
                       </div>
                       <div className="text-[11px] text-[var(--text-secondary)]">
                         {getPillarLabel(a.pillar, lang)} • {t("আয়াত", "Ayah")}{" "}
@@ -2142,7 +2188,7 @@ export function AdminPage() {
                   <input
                     type="text"
                     required
-                    placeholder="English Title *"
+                    placeholder={t("ইংরেজি শিরোনাম *", "English Title *")}
                     value={newActivity.title_en}
                     onChange={(e) => setNewActivity({ ...newActivity, title_en: e.target.value })}
                     className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5"
@@ -2193,23 +2239,29 @@ export function AdminPage() {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-[var(--border-soft)] text-[var(--text-secondary)]">
                   <tr>
-                    <th className="py-2 pr-4">Name</th>
-                    <th className="py-2 pr-4">Phone / Email</th>
-                    <th className="py-2 pr-4">District</th>
-                    <th className="py-2 pr-4">Role</th>
-                    <th className="py-2 pr-4">Status</th>
+                    <th className="py-2 pr-4">{t("নাম", "Name")}</th>
+                    <th className="py-2 pr-4">{t("ফোন / ইমেইল", "Phone / Email")}</th>
+                    <th className="py-2 pr-4">{t("জেলা", "District")}</th>
+                    <th className="py-2 pr-4">{t("ভূমিকা", "Role")}</th>
+                    <th className="py-2 pr-4">{t("অবস্থা", "Status")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-soft)]/50">
                   {volunteers.map((v) => (
                     <tr key={v.id}>
-                      <td className="py-2.5 pr-4 font-medium">{v.full_name}</td>
+                      <td className="py-2.5 pr-4 font-medium">
+                        {lang === "en" ? instantTranslateBnToEn(v.full_name) : v.full_name}
+                      </td>
                       <td className="py-2.5 pr-4">
-                        <div>{v.phone}</div>
+                        <div>{localizeDigits(v.phone, lang)}</div>
                         <div className="text-[11px] text-[var(--text-secondary)]">{v.email}</div>
                       </td>
-                      <td className="py-2.5 pr-4">{v.district || "—"}</td>
-                      <td className="py-2.5 pr-4">{v.role_interest}</td>
+                      <td className="py-2.5 pr-4">
+                        {v.district ? (lang === "en" ? instantTranslateBnToEn(v.district) : v.district) : "—"}
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        {lang === "en" ? instantTranslateBnToEn(v.role_interest) : v.role_interest}
+                      </td>
                       <td className="py-2.5 pr-4">
                         <select
                           value={v.status}
@@ -2218,9 +2270,9 @@ export function AdminPage() {
                           }
                           className="rounded border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1"
                         >
-                          <option value="pending">pending</option>
-                          <option value="approved">approved</option>
-                          <option value="active">active</option>
+                          <option value="pending">{t("অপেক্ষমাণ (pending)", "pending")}</option>
+                          <option value="approved">{t("অনুমোদিত (approved)", "approved")}</option>
+                          <option value="active">{t("সক্রিয় (active)", "active")}</option>
                         </select>
                       </td>
                     </tr>

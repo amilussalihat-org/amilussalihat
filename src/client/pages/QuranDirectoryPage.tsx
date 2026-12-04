@@ -276,7 +276,7 @@ export function QuranDirectoryPage() {
                     </div>
                     <div className="text-xs font-medium text-[var(--text-secondary)] truncate">
                       {lang === "en"
-                        ? `${surah.name_english} • ${surah.name_bengali}`
+                        ? surah.name_english
                         : `${surah.name_simple} • ${surah.name_english}`}
                     </div>
                     <div className="mt-1 flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">

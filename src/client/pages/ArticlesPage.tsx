@@ -136,7 +136,7 @@ export function ArticlesPage() {
                     lang === "en"
                       ? instantTranslateBnToEn(article.title || article.title_bn)
                       : article.title_bn || article.title;
-                  const altTitle = lang === "en" ? article.title_bn : article.title;
+                  const altTitle = lang === "en" ? "" : article.title;
                   return (
                     <>
                       <h2 className="font-bengali text-xl font-bold text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors">

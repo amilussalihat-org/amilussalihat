@@ -27,7 +27,7 @@ import type {
 import { toArabicIndicDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
-import { localizeDigits } from "../lib/auto-translate";
+import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
 
 export function SurahPage() {
   const { number } = useParams();
@@ -754,7 +754,7 @@ export function SurahPage() {
               </div>
               <h1 className="font-bengali text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
                 {lang === "en"
-                  ? `Surah ${surah.name_simple} — ${surah.name_bengali}`
+                  ? `Surah ${surah.name_simple} (${surah.name_english})`
                   : `সূরা ${surah.name_bengali} — ${surah.name_simple}`}
               </h1>
               <p className="text-sm text-[var(--text-secondary)]">
@@ -767,7 +767,7 @@ export function SurahPage() {
               {(surah.summary_bn || surah.summary_en) && (
                 <p className="mx-auto max-w-2xl font-bengali text-sm text-[var(--text-secondary)] leading-relaxed pt-1">
                   {lang === "en"
-                    ? surah.summary_en || surah.summary_bn
+                    ? surah.summary_en || instantTranslateBnToEn(surah.summary_bn || "")
                     : surah.summary_bn || surah.summary_en}
                 </p>
               )}
@@ -1167,10 +1167,16 @@ export function SurahPage() {
                           <div className="text-[11px] font-bold text-emerald-800 dark:text-[#E0CEBA] mb-0.5">
                             {t("সংক্ষিপ্ত তাফসীর ও নোট (Editorial Note)", "Brief Tafsir & Note")}
                           </div>
-                          {ayah.tafsir_note_bn && (
-                            <p className="font-bengali">{ayah.tafsir_note_bn}</p>
+                          {lang === "en" ? (
+                            <p>{ayah.tafsir_note_en || instantTranslateBnToEn(ayah.tafsir_note_bn || "")}</p>
+                          ) : (
+                            <>
+                              {ayah.tafsir_note_bn && (
+                                <p className="font-bengali">{ayah.tafsir_note_bn}</p>
+                              )}
+                              {ayah.tafsir_note_en && <p className="mt-1">{ayah.tafsir_note_en}</p>}
+                            </>
                           )}
-                          {ayah.tafsir_note_en && <p className="mt-1">{ayah.tafsir_note_en}</p>}
                         </div>
                       )}
                     </div>

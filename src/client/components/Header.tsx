@@ -819,7 +819,10 @@ export function Header() {
                     {t("দ্রুত অনুসন্ধান টিপস:", "Quick Search Tips:")}
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    {["1:1", "2:255", "Al-Mulk", "আলো", "mercy", "সালিহাত"].map((chip) => (
+                    {(lang === "en"
+                      ? ["1:1", "2:255", "Al-Mulk", "light", "mercy", "righteous"]
+                      : ["1:1", "2:255", "Al-Mulk", "আলো", "দয়া", "সালিহাত"]
+                    ).map((chip) => (
                       <button
                         key={chip}
                         type="button"
@@ -865,7 +868,7 @@ export function Header() {
                               </div>
                               <div className="text-xs text-[var(--text-secondary)]">
                                 {lang === "en"
-                                  ? `${s.name_english} • ${s.name_bengali}`
+                                  ? s.name_english
                                   : `${s.name_simple} • ${s.name_english}`}
                               </div>
                             </div>
@@ -897,7 +900,7 @@ export function Header() {
                             <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-[#E0CEBA] font-semibold mb-1">
                               <span>
                                 {lang === "en"
-                                  ? `${a.surah_name_simple} (${a.surah_name_bengali}) — ${a.verse_key}`
+                                  ? `${a.surah_name_simple} — ${a.verse_key}`
                                   : `${a.surah_name_bengali} (${a.surah_name_simple}) — ${a.verse_key}`}
                               </span>
                             </div>

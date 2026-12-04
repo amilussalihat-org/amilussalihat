@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { ArrowUp } from "lucide-react";
+import { useApp } from "../context/AppContext";
 
 export function ScrollToTopButton() {
+  const { t } = useApp();
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -21,8 +23,8 @@ export function ScrollToTopButton() {
     <button
       type="button"
       onClick={scrollToTop}
-      aria-label="Scroll to top"
-      title="উপরে ফিরুন / Back to top"
+      aria-label={t("উপরে ফিরুন", "Scroll to top")}
+      title={t("উপরে ফিরুন", "Back to top")}
       className={`fixed bottom-20 right-4 sm:right-6 lg:bottom-6 z-30 flex h-11 w-11 items-center justify-center rounded-full btn-logo cursor-pointer transition-all duration-300 ${
         visible
           ? "translate-y-0 opacity-100 pointer-events-auto"

@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { ArrowRight, BookOpen, HeartHandshake } from "lucide-react";
 import type { DonationFund } from "../../shared/types";
 import { useApp } from "../context/AppContext";
-import { localizeDigits } from "../lib/auto-translate";
+import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
 import {
   formatBdt,
   getFundCategoryLabel,
@@ -51,14 +51,18 @@ export function FundCard({
         </div>
 
         <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)] leading-snug">
-          {lang === "en" ? fund.title_en : fund.title_bn}
+          {lang === "en" ? fund.title_en || instantTranslateBnToEn(fund.title_bn) : fund.title_bn}
         </h3>
-        <p className="text-[11px] font-medium text-[var(--text-secondary)]">
-          {lang === "en" ? fund.title_bn : fund.title_en}
-        </p>
+        {lang !== "en" && fund.title_en && (
+          <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+            {fund.title_en}
+          </p>
+        )}
 
         <p className="font-bengali text-sm text-[var(--text-secondary)] leading-relaxed line-clamp-3">
-          {lang === "en" ? fund.description_en || fund.description_bn : fund.description_bn}
+          {lang === "en"
+            ? fund.description_en || instantTranslateBnToEn(fund.description_bn)
+            : fund.description_bn}
         </p>
 
         {fund.target_amount > 0 && (
