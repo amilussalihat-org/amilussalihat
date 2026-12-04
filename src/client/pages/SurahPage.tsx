@@ -46,11 +46,35 @@ export function SurahPage() {
   const [error, setError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [controlsScrolledOut, setControlsScrolledOut] = useState(false);
+  const [floatingControlsOpen, setFloatingControlsOpen] = useState(false);
   const [sidebarQuery, setSidebarQuery] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<Set<string>>(new Set());
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const controlsCardRef = useRef<HTMLDivElement | null>(null);
   const lastNavScrollKeyRef = useRef<string>("");
+
+  useEffect(() => {
+    setFloatingControlsOpen(false);
+  }, [surahNum]);
+
+  useEffect(() => {
+    const el = controlsCardRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        const outAboveStickyBar = !entry.isIntersecting && entry.boundingClientRect.top < 170;
+        setControlsScrolledOut(outAboveStickyBar);
+        if (!outAboveStickyBar) {
+          setFloatingControlsOpen(false);
+        }
+      },
+      { rootMargin: "-145px 0px 0px 0px", threshold: 0 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [surahNum, loading]);
 
   // Load Surah index once
   useEffect(() => {
@@ -432,316 +456,364 @@ export function SurahPage() {
         )}
 
         {/* Main Reader Column */}
-        <div className="min-w-0 flex-1 space-y-6">
-          {/* Reader Toolbar */}
-          <div className="sticky top-[101px] lg:top-16 z-30 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 p-3 shadow-sm backdrop-blur-md space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSidebarOpen(true)}
-                  className="lg:hidden inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-soft)] px-3 py-1.5 text-xs font-semibold cursor-pointer"
-                >
-                  <List className="h-4 w-4" />
-                  <span>{t("সূরা", "Surahs")}</span>
-                </button>
-
-                {surah && (
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-lg bg-emerald-700/10 px-2.5 py-1 text-xs font-bold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
-                      {t("সূরা", "Surah")} {localizeDigits(surah.surah_number, lang)}
-                    </span>
-                    <span className="font-bengali text-sm font-bold text-[var(--text-primary)]">
-                      {lang === "en"
-                        ? `${surah.name_simple} (${surah.name_english})`
-                        : `${surah.name_bengali} (${surah.name_simple})`}
-                    </span>
-                  </div>
-                )}
-
-                {ayahs.length > 0 && (
-                  <select
-                    aria-label="Jump to Ayah"
-                    value={targetAyahParam > 0 ? String(targetAyahParam) : ""}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (!val) return;
-                      const el = document.getElementById(`ayah-${val}`);
-                      el?.scrollIntoView({ behavior: "smooth", block: "start" });
-                    }}
-                    className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+        <div className="min-w-0 flex-1 space-y-4">
+          {(() => {
+            const renderReaderControls = () => (
+              <>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateReadingPrefs({ showWordByWord: !readingPrefs.showWordByWord })
+                    }
+                    className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
+                      readingPrefs.showWordByWord
+                        ? "btn-logo"
+                        : "border-[var(--border-soft)] text-[var(--text-secondary)]"
+                    }`}
                   >
-                    <option value="">{t("আয়াতে যান (Jump)", "Jump to Ayah")}</option>
-                    {ayahs.map((a) => (
-                      <option key={a.verse_key} value={a.ayah_number}>
-                        {t("আয়াত", "Ayah")} {localizeDigits(a.ayah_number, lang)}
-                      </option>
-                    ))}
-                  </select>
+                    {t("শব্দে শব্দে (WBW)", "Word-by-Word")}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateReadingPrefs({
+                        showTransliteration: !readingPrefs.showTransliteration,
+                        showTransliterationBn: !readingPrefs.showTransliterationBn,
+                      })
+                    }
+                    className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
+                      readingPrefs.showTransliteration || readingPrefs.showTransliterationBn
+                        ? "btn-logo"
+                        : "border-[var(--border-soft)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {t("উচ্চারণ", "Transliteration")}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateReadingPrefs({
+                        showBengaliTranslation: !readingPrefs.showBengaliTranslation,
+                      })
+                    }
+                    className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
+                      readingPrefs.showBengaliTranslation
+                        ? "btn-logo"
+                        : "border-[var(--border-soft)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {t("বাংলা অনুবাদ", "Bengali")}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateReadingPrefs({
+                        showEnglishTranslation: !readingPrefs.showEnglishTranslation,
+                      })
+                    }
+                    className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
+                      readingPrefs.showEnglishTranslation
+                        ? "btn-logo"
+                        : "border-[var(--border-soft)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    English
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-soft)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                    aria-label="Toggle reading settings"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">{t("সেটিংস", "Settings")}</span>
+                  </button>
+                </div>
+
+                {/* Multiple Bengali & English Translator Selector Strip */}
+                {(readingPrefs.showBengaliTranslation || readingPrefs.showEnglishTranslation) &&
+                  translationSources.length > 0 && (
+                    <div className="flex flex-col gap-2 border-t border-[var(--border-soft)]/70 pt-2.5 text-[11px]">
+                      {readingPrefs.showBengaliTranslation && bnSources.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bengali font-semibold text-emerald-800 dark:text-[#E0CEBA] mr-1">
+                            {t("বাংলা অনুবাদসমূহ:", "Bengali Translations:")}
+                          </span>
+                          {bnSources.map((src) => {
+                            const active = selectedBnSlugs.has(src.slug);
+                            return (
+                              <button
+                                key={src.slug}
+                                type="button"
+                                onClick={() => toggleTranslator("bn", src.slug)}
+                                aria-pressed={active}
+                                title={lang === "en" ? src.author_en : src.author_bn || src.author_en}
+                                className={`font-bengali inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 border transition-colors cursor-pointer ${
+                                  active
+                                    ? "border-emerald-700/40 bg-emerald-700/12 text-emerald-900 font-semibold dark:border-white/40 dark:bg-white/15 dark:text-[#E0CEBA]"
+                                    : "border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/50"
+                                }`}
+                              >
+                                {active && <Check className="h-3 w-3 shrink-0" />}
+                                <span>{lang === "en" ? src.name_en : src.name_bn}</span>
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            onClick={() => toggleAllTranslators("bn")}
+                            className="font-bengali rounded-full border border-dashed border-[var(--border-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            {bnSources.every((s) => selectedBnSlugs.has(s.slug))
+                              ? t("ডিফল্ট", "Defaults")
+                              : `${t("সব", "All")} (${localizeDigits(bnSources.length, lang)})`}
+                          </button>
+                        </div>
+                      )}
+
+                      {readingPrefs.showEnglishTranslation && enSources.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-[var(--text-secondary)] mr-1">
+                            English Translations:
+                          </span>
+                          {enSources.map((src) => {
+                            const active = selectedEnSlugs.has(src.slug);
+                            return (
+                              <button
+                                key={src.slug}
+                                type="button"
+                                onClick={() => toggleTranslator("en", src.slug)}
+                                aria-pressed={active}
+                                title={src.author_en || src.name_en}
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 border transition-colors cursor-pointer ${
+                                  active
+                                    ? "border-emerald-700/40 bg-emerald-700/12 text-emerald-900 font-semibold dark:border-white/40 dark:bg-white/15 dark:text-[#E0CEBA]"
+                                    : "border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/50"
+                                }`}
+                              >
+                                {active && <Check className="h-3 w-3 shrink-0" />}
+                                <span>{src.name_en}</span>
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            onClick={() => toggleAllTranslators("en")}
+                            className="rounded-full border border-dashed border-[var(--border-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            {enSources.every((s) => selectedEnSlugs.has(s.slug))
+                              ? t("ডিফল্ট", "Defaults")
+                              : `${t("সব", "All")} (${localizeDigits(enSources.length, lang)})`}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                {/* Extended Display Options Drawer */}
+                {settingsOpen && (
+                  <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-soft)] pt-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={readingPrefs.showWordMeaningBn}
+                          onChange={(e) =>
+                            updateReadingPrefs({ showWordMeaningBn: e.target.checked })
+                          }
+                        />
+                        <span>{t("শব্দার্থ (বাংলা)", "Word Meaning (BN)")}</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={readingPrefs.showWordMeaningEn}
+                          onChange={(e) =>
+                            updateReadingPrefs({ showWordMeaningEn: e.target.checked })
+                          }
+                        />
+                        <span>{t("শব্দার্থ (English)", "Word Meaning (EN)")}</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={readingPrefs.showTransliterationBn}
+                          onChange={(e) =>
+                            updateReadingPrefs({ showTransliterationBn: e.target.checked })
+                          }
+                        />
+                        <span>{t("বাংলা উচ্চারণ", "Bengali Pronunciation")}</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={readingPrefs.showTransliteration}
+                          onChange={(e) =>
+                            updateReadingPrefs({ showTransliteration: e.target.checked })
+                          }
+                        />
+                        <span>{t("ইংরেজি উচ্চারণ (Latin)", "Latin Transliteration")}</span>
+                      </label>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <div className="inline-flex rounded-lg border border-[var(--border-soft)] p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => updateReadingPrefs({ readingMode: "verse-by-verse" })}
+                          className={`px-2 py-1 rounded-md cursor-pointer ${
+                            readingPrefs.readingMode === "verse-by-verse"
+                              ? "btn-logo"
+                              : ""
+                          }`}
+                        >
+                          {t("আয়াত ভিউ", "Translation View")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateReadingPrefs({ readingMode: "mushaf-clean" })}
+                          className={`px-2 py-1 rounded-md cursor-pointer ${
+                            readingPrefs.readingMode === "mushaf-clean"
+                              ? "btn-logo"
+                              : ""
+                          }`}
+                        >
+                          {t("মুসহাফ ভিউ", "Mushaf Flow")}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <span className="text-[var(--text-secondary)]">
+                          {t("আরবি ফন্ট:", "Arabic Font:")}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateReadingPrefs({
+                              arabicFontScale: Math.max(0.75, readingPrefs.arabicFontScale - 0.1),
+                            })
+                          }
+                          className="rounded border border-[var(--border-soft)] p-1 cursor-pointer"
+                          aria-label="Decrease Arabic font size"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateReadingPrefs({
+                              arabicFontScale: Math.min(1.6, readingPrefs.arabicFontScale + 0.1),
+                            })
+                          }
+                          className="rounded border border-[var(--border-soft)] p-1 cursor-pointer"
+                          aria-label="Increase Arabic font size"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 )}
-              </div>
+              </>
+            );
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateReadingPrefs({ showWordByWord: !readingPrefs.showWordByWord })
-                  }
-                  className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                    readingPrefs.showWordByWord
-                      ? "btn-logo"
-                      : "border-[var(--border-soft)] text-[var(--text-secondary)]"
-                  }`}
+            return (
+              <>
+                {/* Compact Sticky Surah Name Bar (remains sticky while reading) */}
+                <div
+                  data-testid="sticky-surah-bar"
+                  className="sticky top-[101px] lg:top-16 z-30 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 px-3 py-2 shadow-sm backdrop-blur-md"
                 >
-                  {t("শব্দে শব্দে (WBW)", "Word-by-Word")}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateReadingPrefs({
-                      showTransliteration: !readingPrefs.showTransliteration,
-                      showTransliterationBn: !readingPrefs.showTransliterationBn,
-                    })
-                  }
-                  className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                    readingPrefs.showTransliteration || readingPrefs.showTransliterationBn
-                      ? "btn-logo"
-                      : "border-[var(--border-soft)] text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {t("উচ্চারণ", "Transliteration")}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateReadingPrefs({
-                      showBengaliTranslation: !readingPrefs.showBengaliTranslation,
-                    })
-                  }
-                  className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                    readingPrefs.showBengaliTranslation
-                      ? "btn-logo"
-                      : "border-[var(--border-soft)] text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {t("বাংলা অনুবাদ", "Bengali")}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateReadingPrefs({
-                      showEnglishTranslation: !readingPrefs.showEnglishTranslation,
-                    })
-                  }
-                  className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                    readingPrefs.showEnglishTranslation
-                      ? "btn-logo"
-                      : "border-[var(--border-soft)] text-[var(--text-secondary)]"
-                  }`}
-                >
-                  English
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-soft)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-                  aria-label="Toggle reading settings"
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">{t("সেটিংস", "Settings")}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Multiple Bengali & English Translator Selector Strip */}
-            {(readingPrefs.showBengaliTranslation || readingPrefs.showEnglishTranslation) &&
-              translationSources.length > 0 && (
-                <div className="flex flex-col gap-2 border-t border-[var(--border-soft)]/70 pt-2.5 text-[11px]">
-                  {readingPrefs.showBengaliTranslation && bnSources.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-bengali font-semibold text-emerald-800 dark:text-[#E0CEBA] mr-1">
-                        {t("বাংলা অনুবাদসমূহ:", "Bengali Translations:")}
-                      </span>
-                      {bnSources.map((src) => {
-                        const active = selectedBnSlugs.has(src.slug);
-                        return (
-                          <button
-                            key={src.slug}
-                            type="button"
-                            onClick={() => toggleTranslator("bn", src.slug)}
-                            aria-pressed={active}
-                            title={lang === "en" ? src.author_en : src.author_bn || src.author_en}
-                            className={`font-bengali inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 border transition-colors cursor-pointer ${
-                              active
-                                ? "border-emerald-700/40 bg-emerald-700/12 text-emerald-900 font-semibold dark:border-white/40 dark:bg-white/15 dark:text-[#E0CEBA]"
-                                : "border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/50"
-                            }`}
-                          >
-                            {active && <Check className="h-3 w-3 shrink-0" />}
-                            <span>{lang === "en" ? src.name_en : src.name_bn}</span>
-                          </button>
-                        );
-                      })}
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
                       <button
                         type="button"
-                        onClick={() => toggleAllTranslators("bn")}
-                        className="font-bengali rounded-full border border-dashed border-[var(--border-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                        onClick={() => setSidebarOpen(true)}
+                        className="lg:hidden shrink-0 inline-flex items-center gap-1 rounded-xl border border-[var(--border-soft)] px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
                       >
-                        {bnSources.every((s) => selectedBnSlugs.has(s.slug))
-                          ? t("ডিফল্ট", "Defaults")
-                          : `${t("সব", "All")} (${localizeDigits(bnSources.length, lang)})`}
+                        <List className="h-4 w-4 shrink-0" />
+                        <span>{t("সূরা", "Surahs")}</span>
                       </button>
+
+                      {surah && (
+                        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                          <span className="shrink-0 rounded-lg bg-emerald-700/10 px-2 py-1 text-xs font-bold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
+                            {t("সূরা", "Surah")} {localizeDigits(surah.surah_number, lang)}
+                          </span>
+                          <span className="font-bengali text-sm font-bold text-[var(--text-primary)] truncate">
+                            {lang === "en"
+                              ? `${surah.name_simple} (${surah.name_english})`
+                              : `${surah.name_bengali} (${surah.name_simple})`}
+                          </span>
+                        </div>
+                      )}
                     </div>
-                  )}
 
-                  {readingPrefs.showEnglishTranslation && enSources.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-semibold text-[var(--text-secondary)] mr-1">
-                        English Translations:
-                      </span>
-                      {enSources.map((src) => {
-                        const active = selectedEnSlugs.has(src.slug);
-                        return (
-                          <button
-                            key={src.slug}
-                            type="button"
-                            onClick={() => toggleTranslator("en", src.slug)}
-                            aria-pressed={active}
-                            title={src.author_en || src.name_en}
-                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 border transition-colors cursor-pointer ${
-                              active
-                                ? "border-emerald-700/40 bg-emerald-700/12 text-emerald-900 font-semibold dark:border-white/40 dark:bg-white/15 dark:text-[#E0CEBA]"
-                                : "border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/50"
-                            }`}
-                          >
-                            {active && <Check className="h-3 w-3 shrink-0" />}
-                            <span>{src.name_en}</span>
-                          </button>
-                        );
-                      })}
-                      <button
-                        type="button"
-                        onClick={() => toggleAllTranslators("en")}
-                        className="rounded-full border border-dashed border-[var(--border-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                      >
-                        {enSources.every((s) => selectedEnSlugs.has(s.slug))
-                          ? t("ডিফল্ট", "Defaults")
-                          : `${t("সব", "All")} (${localizeDigits(enSources.length, lang)})`}
-                      </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {ayahs.length > 0 && (
+                        <select
+                          aria-label="Jump to Ayah"
+                          value={targetAyahParam > 0 ? String(targetAyahParam) : ""}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!val) return;
+                            const el = document.getElementById(`ayah-${val}`);
+                            el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                          }}
+                          className="max-w-[116px] sm:max-w-none rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1.5 text-xs text-[var(--text-primary)]"
+                        >
+                          <option value="">{t("আয়াতে যান (Jump)", "Jump to Ayah")}</option>
+                          {ayahs.map((a) => (
+                            <option key={a.verse_key} value={a.ayah_number}>
+                              {t("আয়াত", "Ayah")} {localizeDigits(a.ayah_number, lang)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      {controlsScrolledOut && (
+                        <button
+                          type="button"
+                          onClick={() => setFloatingControlsOpen((v) => !v)}
+                          aria-label={t("পঠন অপশন", "Reading Options")}
+                          title={t("পঠন ও অনুবাদ অপশন", "Reading & Translation Options")}
+                          aria-expanded={floatingControlsOpen}
+                          data-testid="sticky-controls-toggle"
+                          className={`inline-flex h-8 w-8 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                            floatingControlsOpen
+                              ? "btn-logo"
+                              : "border-[var(--border-soft)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                          }`}
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {controlsScrolledOut && floatingControlsOpen && (
+                    <div className="mt-2.5 max-h-[60vh] overflow-y-auto border-t border-[var(--border-soft)] pt-2.5 space-y-3">
+                      {renderReaderControls()}
                     </div>
                   )}
                 </div>
-              )}
 
-            {/* Extended Display Options Drawer */}
-            {settingsOpen && (
-              <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-soft)] pt-3 text-xs">
-                <div className="flex flex-wrap items-center gap-3">
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={readingPrefs.showWordMeaningBn}
-                      onChange={(e) =>
-                        updateReadingPrefs({ showWordMeaningBn: e.target.checked })
-                      }
-                    />
-                    <span>{t("শব্দার্থ (বাংলা)", "Word Meaning (BN)")}</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={readingPrefs.showWordMeaningEn}
-                      onChange={(e) =>
-                        updateReadingPrefs({ showWordMeaningEn: e.target.checked })
-                      }
-                    />
-                    <span>{t("শব্দার্থ (English)", "Word Meaning (EN)")}</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={readingPrefs.showTransliterationBn}
-                      onChange={(e) =>
-                        updateReadingPrefs({ showTransliterationBn: e.target.checked })
-                      }
-                    />
-                    <span>{t("বাংলা উচ্চারণ", "Bengali Pronunciation")}</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={readingPrefs.showTransliteration}
-                      onChange={(e) =>
-                        updateReadingPrefs({ showTransliteration: e.target.checked })
-                      }
-                    />
-                    <span>{t("ইংরেজি উচ্চারণ (Latin)", "Latin Transliteration")}</span>
-                  </label>
+                {/* Inline Reader Controls Card (scrolls naturally out of view when reading down) */}
+                <div
+                  ref={controlsCardRef}
+                  data-testid="reader-controls-card"
+                  className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 p-3 shadow-sm space-y-3"
+                >
+                  {renderReaderControls()}
                 </div>
-
-                <div className="flex items-center gap-3">
-                  <div className="inline-flex rounded-lg border border-[var(--border-soft)] p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => updateReadingPrefs({ readingMode: "verse-by-verse" })}
-                      className={`px-2 py-1 rounded-md cursor-pointer ${
-                        readingPrefs.readingMode === "verse-by-verse"
-                          ? "btn-logo"
-                          : ""
-                      }`}
-                    >
-                      {t("আয়াত ভিউ", "Translation View")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updateReadingPrefs({ readingMode: "mushaf-clean" })}
-                      className={`px-2 py-1 rounded-md cursor-pointer ${
-                        readingPrefs.readingMode === "mushaf-clean"
-                          ? "btn-logo"
-                          : ""
-                      }`}
-                    >
-                      {t("মুসহাফ ভিউ", "Mushaf Flow")}
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-1">
-                    <span className="text-[var(--text-secondary)]">
-                      {t("আরবি ফন্ট:", "Arabic Font:")}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateReadingPrefs({
-                          arabicFontScale: Math.max(0.75, readingPrefs.arabicFontScale - 0.1),
-                        })
-                      }
-                      className="rounded border border-[var(--border-soft)] p-1 cursor-pointer"
-                      aria-label="Decrease Arabic font size"
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateReadingPrefs({
-                          arabicFontScale: Math.min(1.6, readingPrefs.arabicFontScale + 0.1),
-                        })
-                      }
-                      className="rounded border border-[var(--border-soft)] p-1 cursor-pointer"
-                      aria-label="Increase Arabic font size"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
+              </>
+            );
+          })()}
 
           {/* Surah Header Card */}
           {surah && (
