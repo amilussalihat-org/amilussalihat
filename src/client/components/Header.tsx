@@ -531,6 +531,25 @@ export function Header() {
             <Home className="h-5 w-5" />
           </Link>
 
+          <Link
+            to="/donate"
+            onClick={() => {
+              setMobileOpen(false);
+              setMobileSettingsOpen(false);
+            }}
+            aria-label={t("দান করুন", "Donate")}
+            title={t("দান করুন ও তহবিল", "Donate & Funds")}
+            aria-current={location.pathname === "/donate" ? "page" : undefined}
+            data-testid="mobile-bottom-donate"
+            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 ${
+              location.pathname === "/donate" && !mobileOpen && !mobileSettingsOpen
+                ? "btn-logo shadow-sm"
+                : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
+            }`}
+          >
+            <HeartHandshake className="h-5 w-5" />
+          </Link>
+
           <button
             type="button"
             onClick={() => {
