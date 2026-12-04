@@ -12,7 +12,7 @@ export const quranRoutes = new Hono<AppEnv>();
 
 // GET /api/translations - List active Bengali & English Quran translation sources stored in D1
 quranRoutes.get("/translations", (c) =>
-  withEdgeCache(c, 3600, async () => {
+  withEdgeCache(c, 86400, async () => {
     const [sources, counts] = await Promise.all([
       loadActiveTranslationSources(c.env.DB),
       c.env.DB.prepare(
@@ -47,14 +47,14 @@ quranRoutes.get("/surahs", (c) =>
     const q = (c.req.query("q") ?? "").trim();
     const place = (c.req.query("place") ?? "").trim().toLowerCase();
 
+    // Use indexed EXISTS per Surah (114 index seeks) instead of scanning all 6,236 ayahs rows
     let sql = `
-      SELECT s.*, COALESCE(a.loaded_count, 0) AS loaded_ayahs
+      SELECT s.*,
+             CASE WHEN EXISTS (SELECT 1 FROM ayahs a WHERE a.surah_number = s.surah_number)
+                  THEN s.ayah_count
+                  ELSE 0
+             END AS loaded_ayahs
       FROM surahs s
-      LEFT JOIN (
-        SELECT surah_number, COUNT(*) AS loaded_count
-        FROM ayahs
-        GROUP BY surah_number
-      ) a ON a.surah_number = s.surah_number
       WHERE 1=1
     `;
     const params: Array<string | number> = [];
@@ -93,7 +93,7 @@ quranRoutes.get("/surahs", (c) =>
 
 // GET /api/surahs/:number - Fetch Surah + Ayahs + Multi-Translations + WBW strictly from D1
 quranRoutes.get("/surahs/:number", (c) =>
-  withEdgeCache(c, 3600, async () => {
+  withEdgeCache(c, 86400, async () => {
     const surahNumber = Number.parseInt(c.req.param("number"), 10);
     if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
       return c.json({ error: "Invalid Surah number. Expected 1 to 114." }, 400);
@@ -116,15 +116,15 @@ quranRoutes.get("/surahs/:number", (c) =>
   })
 );
 
-// GET /api/search?q=... - Unified search across Surahs, Ayahs, all DB translations, WBW & Articles
+// GET /api/search?q=... - Unified indexed search across Surahs, Ayahs (FTS5 trigram), & Articles
 quranRoutes.get("/search", (c) =>
-  withEdgeCache(c, 600, async () => {
+  withEdgeCache(c, 3600, async () => {
     const q = (c.req.query("q") ?? "").trim();
     if (!q || (q.length < 2 && !/^\d+$/.test(q))) {
       return c.json({ surahs: [], ayahs: [], articles: [] });
     }
 
-    // Fast indexed lookup for exact verse key queries (e.g. 2:255) avoids 130k+ row scan
+    // Fast indexed lookup for exact verse key queries (e.g. 2:255) avoids full-table scans
     if (/^\d{1,3}:\d{1,3}$/.test(q)) {
       const exactAyahs = await c.env.DB.prepare(
         `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
@@ -142,8 +142,46 @@ quranRoutes.get("/search", (c) =>
       });
     }
 
-    const pattern = `%${q}%`;
+    const cleanLikeInput = q.replace(/[%_]/g, " ").trim();
+    const pattern = `%${cleanLikeInput || q}%`;
     const num = Number.parseInt(q, 10);
+
+    // For short 1-2 character inputs, only scan compact surahs (114 rows) and articles (<50 rows)
+    // to prevent trigram misses or expensive scans while a visitor is still typing.
+    const canSearchAyahsFts = cleanLikeInput.length >= 3;
+
+    const ayahsPromise = !canSearchAyahsFts
+      ? Promise.resolve({ results: [] as unknown[] })
+      : c.env.DB.prepare(
+          `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
+           FROM ayah_search_fts f
+           JOIN ayahs a ON a.id = f.ayah_id
+           JOIN surahs s ON s.surah_number = a.surah_number
+           WHERE f.search_text LIKE ?
+           ORDER BY CASE WHEN a.verse_key = ? THEN 0 ELSE 1 END, a.surah_number ASC, a.ayah_number ASC
+           LIMIT 30`
+        )
+          .bind(pattern, q)
+          .all()
+          .catch(async (err) => {
+            if (!isMissingTableError(err)) throw err;
+            // Fallback only if FTS5 migration has not been applied yet (searches compact ayahs table)
+            return c.env.DB.prepare(
+              `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
+               FROM ayahs a
+               JOIN surahs s ON s.surah_number = a.surah_number
+               WHERE a.verse_key = ?
+                  OR a.arabic_text LIKE ?
+                  OR a.transliteration LIKE ?
+                  OR a.transliteration_bn LIKE ?
+                  OR a.translation_bn LIKE ?
+                  OR a.translation_en LIKE ?
+               ORDER BY CASE WHEN a.verse_key = ? THEN 0 ELSE 1 END, a.surah_number ASC, a.ayah_number ASC
+               LIMIT 30`
+            )
+              .bind(q, pattern, pattern, pattern, pattern, pattern, q)
+              .all();
+          });
 
     const [surahsRes, ayahsRes, articlesRes] = await Promise.all([
       c.env.DB.prepare(
@@ -159,54 +197,7 @@ quranRoutes.get("/search", (c) =>
         .bind(Number.isFinite(num) ? num : -1, pattern, pattern, pattern, pattern)
         .all<Surah>(),
 
-      c.env.DB.prepare(
-        `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
-         FROM ayahs a
-         JOIN surahs s ON s.surah_number = a.surah_number
-         WHERE a.verse_key = ?
-            OR a.arabic_text LIKE ?
-            OR a.transliteration LIKE ?
-            OR a.transliteration_bn LIKE ?
-            OR a.translation_bn LIKE ?
-            OR a.translation_en LIKE ?
-            OR EXISTS (
-              SELECT 1 FROM ayah_translations at2
-              WHERE at2.ayah_id = a.id
-                AND at2.translation_text LIKE ?
-            )
-            OR EXISTS (
-              SELECT 1 FROM ayah_words w
-              WHERE w.ayah_id = a.id
-                AND (w.meaning_bn LIKE ? OR w.meaning_en LIKE ? OR w.arabic_word LIKE ?)
-            )
-         ORDER BY CASE WHEN a.verse_key = ? THEN 0 ELSE 1 END, a.surah_number ASC, a.ayah_number ASC
-         LIMIT 30`
-      )
-        .bind(q, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, q)
-        .all()
-        .catch(async (err) => {
-          if (!isMissingTableError(err)) throw err;
-          return c.env.DB.prepare(
-            `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
-             FROM ayahs a
-             JOIN surahs s ON s.surah_number = a.surah_number
-             WHERE a.verse_key = ?
-                OR a.arabic_text LIKE ?
-                OR a.transliteration LIKE ?
-                OR a.transliteration_bn LIKE ?
-                OR a.translation_bn LIKE ?
-                OR a.translation_en LIKE ?
-                OR EXISTS (
-                  SELECT 1 FROM ayah_words w
-                  WHERE w.ayah_id = a.id
-                    AND (w.meaning_bn LIKE ? OR w.meaning_en LIKE ? OR w.arabic_word LIKE ?)
-                )
-             ORDER BY CASE WHEN a.verse_key = ? THEN 0 ELSE 1 END, a.surah_number ASC, a.ayah_number ASC
-             LIMIT 30`
-          )
-            .bind(q, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, q)
-            .all();
-        }),
+      ayahsPromise,
 
       c.env.DB.prepare(
         `SELECT id, slug, title, title_bn, excerpt, category, published_at

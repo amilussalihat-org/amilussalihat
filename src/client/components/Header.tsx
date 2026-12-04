@@ -111,20 +111,29 @@ export function Header() {
       setSearchResult(null);
       return;
     }
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
         const res = await apiFetch<QuranSearchResult>(
-          `/api/search?q=${encodeURIComponent(trimmed)}`
+          `/api/search?q=${encodeURIComponent(trimmed)}`,
+          { signal: controller.signal }
         );
         setSearchResult(res);
-      } catch {
-        setSearchResult(null);
+      } catch (err) {
+        if ((err as { name?: string })?.name !== "AbortError") {
+          setSearchResult(null);
+        }
       } finally {
-        setSearching(false);
+        if (!controller.signal.aborted) {
+          setSearching(false);
+        }
       }
-    }, 260);
-    return () => clearTimeout(timer);
+    }, 380);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [searchQuery, searchOpen]);
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>

@@ -49,21 +49,29 @@ export function QuranDirectoryPage() {
 
   useEffect(() => {
     const trimmed = query.trim();
-    if (trimmed.length < 2) {
+    const isExactKey = /^\d{1,3}:\d{1,3}$/.test(trimmed);
+    if (!isExactKey && trimmed.length < 3) {
       setVerseMatches([]);
       return;
     }
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
         const res = await apiFetch<QuranSearchResult>(
-          `/api/search?q=${encodeURIComponent(trimmed)}`
+          `/api/search?q=${encodeURIComponent(trimmed)}`,
+          { signal: controller.signal }
         );
         setVerseMatches(res.ayahs.slice(0, 5));
-      } catch {
-        setVerseMatches([]);
+      } catch (err) {
+        if ((err as { name?: string })?.name !== "AbortError") {
+          setVerseMatches([]);
+        }
       }
-    }, 280);
-    return () => clearTimeout(timer);
+    }, 420);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [query]);
 
   const filteredSurahs = useMemo(() => {

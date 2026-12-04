@@ -99,6 +99,30 @@ function main() {
       `D1 seed verification failed: expected >= 6236 ayahs, >= 49888 translations, and >= 6236 WBW ayahs, got ${JSON.stringify(after)}`
     );
   }
+
+  // Keep precomputed overview stats and FTS5 search index synced when seeding a fresh DB
+  const rebuildFile = path.join(rootDir, "migrations", "0010_d1_search_fts_and_stats.sql");
+  if (fs.existsSync(rebuildFile)) {
+    const tmpRebuild = path.join(rootDir, ".wrangler", "tmp-seed-rebuild.sql");
+    fs.writeFileSync(
+      tmpRebuild,
+      `DELETE FROM ayah_search_fts;\n` +
+        fs
+          .readFileSync(rebuildFile, "utf8")
+          .replace(/CREATE TABLE IF NOT EXISTS[\s\S]*?\);/gi, "")
+          .replace(/CREATE VIRTUAL TABLE IF NOT EXISTS[\s\S]*?\);/gi, ""),
+      "utf8"
+    );
+    try {
+      execFileSync(
+        process.execPath,
+        [wranglerEntry, "d1", "execute", "DB", targetFlag, "--yes", "--file", tmpRebuild],
+        { cwd: rootDir, stdio: "inherit" }
+      );
+    } finally {
+      fs.rmSync(tmpRebuild, { force: true });
+    }
+  }
 }
 
 main();

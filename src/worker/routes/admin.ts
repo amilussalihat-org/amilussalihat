@@ -26,6 +26,10 @@ import {
   hydrateSurahIntoDb,
   isMissingTableError,
   loadActiveTranslationSources,
+  loadQuranStats,
+  refreshAyahSearchEntry,
+  refreshQuranStatsCache,
+  refreshSurahSearchEntries,
 } from "../lib/quran-hydrator";
 
 export const adminRoutes = new Hono<AppEnv>();
@@ -42,13 +46,13 @@ async function purgeQuranCache(c: Context<AppEnv>, surahNumber?: number): Promis
     "/api/health",
   ];
   if (surahNumber) paths.push(`/api/surahs/${surahNumber}`);
-  await purgeEdgeCache(c, paths);
+  await purgeEdgeCache(c, paths, ["/api/search", "/api/surahs"]);
 }
 
 async function purgeArticlesCache(c: Context<AppEnv>, slug?: string): Promise<void> {
   const paths = ["/api/articles", "/api/articles?limit=3", "/api/health"];
   if (slug) paths.push(`/api/articles/${encodeURIComponent(slug)}`);
-  await purgeEdgeCache(c, paths);
+  await purgeEdgeCache(c, paths, ["/api/articles", "/api/search"]);
 }
 
 async function purgeWelfareCache(c: Context<AppEnv>, fundSlug?: string): Promise<void> {
@@ -60,7 +64,7 @@ async function purgeWelfareCache(c: Context<AppEnv>, fundSlug?: string): Promise
     "/api/health",
   ];
   if (fundSlug) paths.push(`/api/funds/${encodeURIComponent(fundSlug)}`);
-  await purgeEdgeCache(c, paths);
+  await purgeEdgeCache(c, paths, ["/api/funds", "/api/activities"]);
 }
 
 const updateSurahSchema = z.object({
@@ -160,50 +164,31 @@ function cleanArticleBody(raw: string): string {
   return looksLikeHtml(raw) ? sanitizePostHtml(raw) : raw;
 }
 
-// GET /api/admin/overview - Dashboard summary stats
+// GET /api/admin/overview - Dashboard summary stats (uses 1-row precomputed Quran snapshot)
 adminRoutes.get("/overview", async (c) => {
-  const row = await c.env.DB.prepare(
-    `SELECT
-       (SELECT COUNT(*) FROM surahs) AS total_surahs,
-       (SELECT COUNT(DISTINCT surah_number) FROM ayahs) AS loaded_surahs,
-       (SELECT COUNT(*) FROM ayahs) AS total_ayahs,
-       (SELECT COUNT(*) FROM ayah_translations) AS total_translations,
-       (SELECT COUNT(*) FROM ayah_words) AS total_words,
-       (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
-       (SELECT COUNT(*) FROM articles WHERE is_published = 0) AS draft_articles,
-       (SELECT COUNT(*) FROM subscribers WHERE status = 'active') AS active_subscribers,
-       (SELECT COUNT(*) FROM members) AS total_members,
-       (SELECT COUNT(*) FROM donation_funds WHERE is_active = 1) AS active_funds,
-       (SELECT COUNT(*) FROM social_activities) AS total_activities,
-       (SELECT COUNT(*) FROM donations WHERE payment_status = 'pending') AS pending_donations,
-       (SELECT COALESCE(SUM(amount), 0) FROM donations WHERE payment_status = 'verified') AS verified_donations_amount,
-       (SELECT COALESCE(SUM(raised_amount), 0) FROM donation_funds WHERE is_active = 1) AS total_funds_raised,
-       (SELECT COUNT(*) FROM volunteers) AS total_volunteers`
-  )
-    .first()
-    .catch(async (err) => {
-      if (!isMissingTableError(err)) throw err;
-      return c.env.DB.prepare(
-        `SELECT
-           (SELECT COUNT(*) FROM surahs) AS total_surahs,
-           (SELECT COUNT(DISTINCT surah_number) FROM ayahs) AS loaded_surahs,
-           (SELECT COUNT(*) FROM ayahs) AS total_ayahs,
-           0 AS total_translations,
-           (SELECT COUNT(*) FROM ayah_words) AS total_words,
-           (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
-           (SELECT COUNT(*) FROM articles WHERE is_published = 0) AS draft_articles,
-           (SELECT COUNT(*) FROM subscribers WHERE status = 'active') AS active_subscribers,
-           (SELECT COUNT(*) FROM members) AS total_members,
-           (SELECT COUNT(*) FROM donation_funds WHERE is_active = 1) AS active_funds,
-           (SELECT COUNT(*) FROM social_activities) AS total_activities,
-           (SELECT COUNT(*) FROM donations WHERE payment_status = 'pending') AS pending_donations,
-           (SELECT COALESCE(SUM(amount), 0) FROM donations WHERE payment_status = 'verified') AS verified_donations_amount,
-           (SELECT COALESCE(SUM(raised_amount), 0) FROM donation_funds WHERE is_active = 1) AS total_funds_raised,
-           (SELECT COUNT(*) FROM volunteers) AS total_volunteers`
-      ).first();
-    });
+  const [quranStats, dynamicRow] = await Promise.all([
+    loadQuranStats(c.env.DB),
+    c.env.DB.prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
+         (SELECT COUNT(*) FROM articles WHERE is_published = 0) AS draft_articles,
+         (SELECT COUNT(*) FROM subscribers WHERE status = 'active') AS active_subscribers,
+         (SELECT COUNT(*) FROM members) AS total_members,
+         (SELECT COUNT(*) FROM donation_funds WHERE is_active = 1) AS active_funds,
+         (SELECT COUNT(*) FROM social_activities) AS total_activities,
+         (SELECT COUNT(*) FROM donations WHERE payment_status = 'pending') AS pending_donations,
+         (SELECT COALESCE(SUM(amount), 0) FROM donations WHERE payment_status = 'verified') AS verified_donations_amount,
+         (SELECT COALESCE(SUM(raised_amount), 0) FROM donation_funds WHERE is_active = 1) AS total_funds_raised,
+         (SELECT COUNT(*) FROM volunteers) AS total_volunteers`
+    ).first<Record<string, number>>(),
+  ]);
 
-  return c.json({ stats: row });
+  return c.json({
+    stats: {
+      ...quranStats,
+      ...(dynamicRow ?? {}),
+    },
+  });
 });
 
 // PUT /api/admin/surahs/:number - Edit Surah metadata
@@ -270,7 +255,11 @@ adminRoutes.post("/surahs/:number/sync", async (c) => {
   const overwrite = Boolean(body?.overwrite);
 
   const result = await hydrateSurahIntoDb(c.env.DB, surahNumber, { overwrite });
-  await purgeQuranCache(c, surahNumber);
+  await Promise.all([
+    refreshSurahSearchEntries(c.env.DB, surahNumber),
+    refreshQuranStatsCache(c.env.DB),
+    purgeQuranCache(c, surahNumber),
+  ]);
   return c.json({ surahNumber, overwrite, ...result });
 });
 
@@ -336,6 +325,10 @@ adminRoutes.post("/ayahs", async (c) => {
       translation_en: primaryEn,
       translations: d.translations,
     });
+    await Promise.all([
+      refreshAyahSearchEntry(c.env.DB, savedAyah.id),
+      refreshQuranStatsCache(c.env.DB),
+    ]);
   }
 
   await purgeQuranCache(c, d.surah_number);
@@ -557,7 +550,11 @@ adminRoutes.put("/ayahs/:id", async (c) => {
     translations: d.translations,
   });
 
-  await purgeQuranCache(c, existing.surah_number);
+  await Promise.all([
+    refreshAyahSearchEntry(c.env.DB, ayahId),
+    d.words !== undefined ? refreshQuranStatsCache(c.env.DB) : Promise.resolve(),
+    purgeQuranCache(c, existing.surah_number),
+  ]);
   return c.json({ ayah: await loadSingleAyahWithDetails(c.env.DB, ayahId) });
 });
 
@@ -571,6 +568,8 @@ adminRoutes.delete("/ayahs/:id", async (c) => {
     .bind(ayahId)
     .first<{ surah_number: number }>();
   await c.env.DB.prepare("DELETE FROM ayahs WHERE id = ?").bind(ayahId).run();
+  await c.env.DB.prepare("DELETE FROM ayah_search_fts WHERE ayah_id = ?").bind(ayahId).run().catch(() => {});
+  await refreshQuranStatsCache(c.env.DB);
   await purgeQuranCache(c, row?.surah_number);
   return c.json({ ok: true });
 });
@@ -615,6 +614,9 @@ adminRoutes.put("/words/:id", async (c) => {
     .bind(wordId)
     .first<AyahWord>();
 
+  if (word) {
+    await refreshAyahSearchEntry(c.env.DB, word.ayah_id);
+  }
   await purgeQuranCache(c, word?.surah_number);
   return c.json({ word });
 });

@@ -480,3 +480,166 @@ export async function hydrateSurahIntoDb(
     importedTranslations: transRowsInput.length,
   };
 }
+
+export interface QuranStatsSnapshot {
+  total_surahs: number;
+  loaded_surahs: number;
+  total_ayahs: number;
+  total_translations: number;
+  total_words: number;
+}
+
+const STATS_ISOLATE_TTL_MS = 60 * 60 * 1000;
+let isolateStatsCache: { stats: QuranStatsSnapshot; expiresAt: number } | null = null;
+
+function isIgnorableMaintenanceWriteError(err: unknown): boolean {
+  if (isMissingTableError(err)) return true;
+  const msg = String(err instanceof Error ? err.message : err).toLowerCase();
+  return /daily\s+row\s+(?:read|write)\s+limit|write\s+limit|read\s+limit|quota|code:\s*7500/i.test(msg);
+}
+
+/**
+ * Computes and stores the single-row `quran_stats_cache` snapshot (only called after Admin Quran mutations).
+ */
+export async function refreshQuranStatsCache(db: D1Database): Promise<QuranStatsSnapshot> {
+  const computed = await db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM surahs) AS total_surahs,
+         (SELECT COUNT(*) FROM surahs s WHERE EXISTS (SELECT 1 FROM ayahs a WHERE a.surah_number = s.surah_number)) AS loaded_surahs,
+         (SELECT COUNT(*) FROM ayahs) AS total_ayahs,
+         (SELECT COUNT(*) FROM ayah_translations) AS total_translations,
+         (SELECT COUNT(*) FROM ayah_words) AS total_words`
+    )
+    .first<QuranStatsSnapshot>()
+    .catch(async (err) => {
+      if (!isMissingTableError(err)) throw err;
+      return db
+        .prepare(
+          `SELECT
+             (SELECT COUNT(*) FROM surahs) AS total_surahs,
+             (SELECT COUNT(*) FROM surahs s WHERE EXISTS (SELECT 1 FROM ayahs a WHERE a.surah_number = s.surah_number)) AS loaded_surahs,
+             (SELECT COUNT(*) FROM ayahs) AS total_ayahs,
+             0 AS total_translations,
+             (SELECT COUNT(*) FROM ayah_words) AS total_words`
+        )
+        .first<QuranStatsSnapshot>();
+    });
+
+  const stats: QuranStatsSnapshot = computed ?? {
+    total_surahs: 114,
+    loaded_surahs: 0,
+    total_ayahs: 0,
+    total_translations: 0,
+    total_words: 0,
+  };
+
+  isolateStatsCache = {
+    stats,
+    expiresAt: Date.now() + STATS_ISOLATE_TTL_MS,
+  };
+
+  try {
+    await db
+      .prepare(
+        `INSERT OR REPLACE INTO quran_stats_cache (
+           id, total_surahs, loaded_surahs, total_ayahs, total_translations, total_words, updated_at
+         ) VALUES (1, ?, ?, ?, ?, ?, datetime('now'))`
+      )
+      .bind(
+        stats.total_surahs,
+        stats.loaded_surahs,
+        stats.total_ayahs,
+        stats.total_translations,
+        stats.total_words
+      )
+      .run();
+  } catch (err) {
+    if (!isIgnorableMaintenanceWriteError(err)) throw err;
+  }
+
+  return stats;
+}
+
+/**
+ * Reads the L1 isolate memo or 1-row `quran_stats_cache` snapshot (avoids scanning 133k+ Quran rows on /admin/overview and /health).
+ */
+export async function loadQuranStats(db: D1Database): Promise<QuranStatsSnapshot> {
+  if (isolateStatsCache && Date.now() < isolateStatsCache.expiresAt) {
+    return isolateStatsCache.stats;
+  }
+
+  try {
+    const cached = await db
+      .prepare(
+        `SELECT total_surahs, loaded_surahs, total_ayahs, total_translations, total_words
+         FROM quran_stats_cache WHERE id = 1`
+      )
+      .first<QuranStatsSnapshot>();
+    if (cached) {
+      if (cached.total_ayahs > 0) {
+        isolateStatsCache = {
+          stats: cached,
+          expiresAt: Date.now() + STATS_ISOLATE_TTL_MS,
+        };
+      }
+      return cached;
+    }
+  } catch (err) {
+    if (!isMissingTableError(err)) throw err;
+  }
+  return refreshQuranStatsCache(db);
+}
+
+/**
+ * Keeps the FTS5 trigram search index synced for an individual Ayah after Admin edits.
+ */
+export async function refreshAyahSearchEntry(db: D1Database, ayahId: number): Promise<void> {
+  try {
+    await db.prepare("DELETE FROM ayah_search_fts WHERE ayah_id = ?").bind(ayahId).run();
+    await db
+      .prepare(
+        `INSERT INTO ayah_search_fts (ayah_id, search_text)
+         SELECT
+           a.id,
+           a.verse_key || ' ' || a.arabic_text || ' ' || a.transliteration || ' ' || a.transliteration_bn || ' ' ||
+           a.translation_bn || ' ' || a.translation_en || ' ' ||
+           COALESCE((SELECT GROUP_CONCAT(t.translation_text, ' ') FROM ayah_translations t WHERE t.ayah_id = a.id), '') || ' ' ||
+           COALESCE((SELECT GROUP_CONCAT(w.arabic_word || ' ' || w.meaning_bn || ' ' || w.meaning_en, ' ') FROM ayah_words w WHERE w.ayah_id = a.id), '')
+         FROM ayahs a
+         WHERE a.id = ?`
+      )
+      .bind(ayahId)
+      .run();
+  } catch (err) {
+    if (!isIgnorableMaintenanceWriteError(err)) throw err;
+  }
+}
+
+/**
+ * Refreshes FTS5 trigram search entries for an entire Surah after Admin sync.
+ */
+export async function refreshSurahSearchEntries(db: D1Database, surahNumber: number): Promise<void> {
+  try {
+    await db
+      .prepare("DELETE FROM ayah_search_fts WHERE ayah_id IN (SELECT id FROM ayahs WHERE surah_number = ?)")
+      .bind(surahNumber)
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO ayah_search_fts (ayah_id, search_text)
+         SELECT
+           a.id,
+           a.verse_key || ' ' || a.arabic_text || ' ' || a.transliteration || ' ' || a.transliteration_bn || ' ' ||
+           a.translation_bn || ' ' || a.translation_en || ' ' ||
+           COALESCE((SELECT GROUP_CONCAT(t.translation_text, ' ') FROM ayah_translations t WHERE t.ayah_id = a.id), '') || ' ' ||
+           COALESCE((SELECT GROUP_CONCAT(w.arabic_word || ' ' || w.meaning_bn || ' ' || w.meaning_en, ' ') FROM ayah_words w WHERE w.ayah_id = a.id), '')
+         FROM ayahs a
+         WHERE a.surah_number = ?`
+      )
+      .bind(surahNumber)
+      .run();
+  } catch (err) {
+    if (!isIgnorableMaintenanceWriteError(err)) throw err;
+  }
+}

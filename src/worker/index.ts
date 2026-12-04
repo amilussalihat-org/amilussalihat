@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { type AppEnv, attachSessionMiddleware } from "./lib/auth";
 import { withEdgeCache } from "./lib/cache";
 import { isD1QuotaError } from "./lib/comments";
+import { loadQuranStats } from "./lib/quran-hydrator";
 import { adminRoutes } from "./routes/admin";
 import { articleRoutes } from "./routes/articles";
 import { communityRoutes } from "./routes/community";
@@ -31,21 +32,32 @@ app.use("/api/*", attachSessionMiddleware);
 
 // Health & diagnostics endpoint
 app.get("/api/health", (c) =>
-  withEdgeCache(c, 120, async () => {
-    const counts = await c.env.DB.prepare(
-      `SELECT
-         (SELECT COUNT(*) FROM surahs) AS surahs,
-         (SELECT COUNT(*) FROM ayahs) AS ayahs,
-         (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
-         (SELECT COUNT(*) FROM donation_funds WHERE is_active = 1) AS active_funds,
-         (SELECT COUNT(*) FROM social_activities) AS social_activities`
-    ).first();
+  withEdgeCache(c, 600, async () => {
+    const [quranStats, dynamicCounts] = await Promise.all([
+      loadQuranStats(c.env.DB),
+      c.env.DB.prepare(
+        `SELECT
+           (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
+           (SELECT COUNT(*) FROM donation_funds WHERE is_active = 1) AS active_funds,
+           (SELECT COUNT(*) FROM social_activities) AS social_activities`
+      ).first<{
+        published_articles: number;
+        active_funds: number;
+        social_activities: number;
+      }>(),
+    ]);
 
     return c.json({
       ok: true,
       app: c.env.APP_NAME,
       database: "connected",
-      counts,
+      counts: {
+        surahs: quranStats.total_surahs,
+        ayahs: quranStats.total_ayahs,
+        published_articles: dynamicCounts?.published_articles ?? 0,
+        active_funds: dynamicCounts?.active_funds ?? 0,
+        social_activities: dynamicCounts?.social_activities ?? 0,
+      },
     });
   })
 );
