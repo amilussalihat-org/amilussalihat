@@ -16,6 +16,7 @@ import {
   instantTranslateHtmlToEn,
   localizeDigits,
   toAsciiDigits,
+  translateSurahNameBnToEn,
 } from "../src/client/lib/auto-translate";
 
 type TestEnv = Env & { TEST_MIGRATIONS: D1Migration[] };
@@ -486,6 +487,25 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(editorEn).toContain("Important Point");
     expect(editorEn).toContain("Personality or Self");
     expect(editorEn).not.toMatch(/[\u0980-\u09FF]/);
+
+    // Custom live post titles, categories, Surah last-read names, zero-width spaces, and hyphenated Surahs
+    expect(instantTranslateBnToEn("Nafs (নাফস)")).toBe("Nafs (Self)");
+    expect(instantTranslateBnToEn("Nafs (ব্যক্তিসত্তা বা নিজে) (Personality or Self)")).toBe(
+      "Nafs (Personality or Self)"
+    );
+    expect(translateSurahNameBnToEn(2, "বকনা-বাছুর")).toBe("Al-Baqarah");
+
+    const hyphenated = instantTranslateBnToEn("সূরা আত-তওবা ও সূরা আর-রাদ");
+    expect(hyphenated).not.toMatch(/[\u0980-\u09FF]/);
+    expect(hyphenated).toContain("At-Tawbah");
+    expect(hyphenated).toContain("Ar-Ra'd");
+
+    const nafsArticleHtml =
+      '<div class="article-card-box"><h3>গুরুত্বপূর্ণ পয়েন্ট</h3><p>কুরআন নিয়ে আমাদের ক্ষুদ্র উপলব্ধি ও চিন্তাভাবনা কোনোভাবেই চূড়ান্ত নয়।&nbsp;</p><blockquote>\u200B3. (১) অবশ্যই সফলকাম হয়েছে সে, যে তাকে পরিশুদ্ধ করেছে। (সূরা আশ-শামস ৯১, আয়াত ৯)</blockquote></div>';
+    const nafsEn = instantTranslateHtmlToEn(nafsArticleHtml);
+    expect(nafsEn).not.toMatch(/[\u0980-\u09FF]/);
+    expect(nafsEn).toContain("Our humble reflections and understanding of the Quran are by no means final.");
+    expect(nafsEn).toContain("Surah Ash-Shams 91:9");
 
     const start = Date.now();
     for (let i = 0; i < 200; i++) {

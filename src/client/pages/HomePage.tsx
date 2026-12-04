@@ -27,7 +27,7 @@ import { ActivityCard } from "../components/ActivityCard";
 import { FundCard } from "../components/FundCard";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
-import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
+import { instantTranslateBnToEn, localizeDigits, translateSurahNameBnToEn } from "../lib/auto-translate";
 import { formatBdt, formatNumber, toQuranVersePath } from "../lib/format";
 
 const DAILY_PRESETS = [10, 20, 30, 50, 100];
@@ -90,9 +90,12 @@ export function HomePage() {
   const [activities, setActivities] = useState<SocialActivity[]>([]);
   const [articles, setArticles] = useState<Article[]>([]);
   const [loading, setLoading] = useState(true);
-  const [lastRead, setLastRead] = useState<{ surah: number; ayah: number; name: string } | null>(
-    null
-  );
+  const [lastRead, setLastRead] = useState<{
+    surah: number;
+    ayah: number;
+    name: string;
+    nameEn?: string;
+  } | null>(null);
 
   // Quick Donation Widget state (matching assunnahfoundation.org hero donation bar)
   const [quickFundSlug, setQuickFundSlug] = useState("");
@@ -669,8 +672,10 @@ export function HomePage() {
                   </div>
                   <div className="font-bengali text-sm font-bold">
                     {t("সূরা", "Surah")}{" "}
-                    {lang === "en" ? instantTranslateBnToEn(lastRead.name) : lastRead.name} —{" "}
-                    {t("আয়াত", "Ayah")} {formatNumber(lastRead.ayah, lang)}
+                    {lang === "en"
+                      ? lastRead.nameEn || translateSurahNameBnToEn(lastRead.surah, lastRead.name)
+                      : lastRead.name}{" "}
+                    — {t("আয়াত", "Ayah")} {formatNumber(lastRead.ayah, lang)}
                   </div>
                 </div>
               </div>

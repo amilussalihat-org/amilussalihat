@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Bookmark, BookOpen, Search, Sparkles } from "lucide-react";
 import type { QuranSearchResult, Surah } from "../../shared/types";
 import { useApp } from "../context/AppContext";
-import { localizeDigits } from "../lib/auto-translate";
+import { localizeDigits, translateSurahNameBnToEn } from "../lib/auto-translate";
 import { apiFetch } from "../lib/api";
 
 type SurahWithCount = Surah & { loaded_ayahs?: number };
@@ -26,9 +26,12 @@ export function QuranDirectoryPage() {
   const [query, setQuery] = useState("");
   const [placeFilter, setPlaceFilter] = useState<"all" | "makkah" | "madinah">("all");
   const [verseMatches, setVerseMatches] = useState<QuranSearchResult["ayahs"]>([]);
-  const [lastRead, setLastRead] = useState<{ surah: number; ayah: number; name: string } | null>(
-    null
-  );
+  const [lastRead, setLastRead] = useState<{
+    surah: number;
+    ayah: number;
+    name: string;
+    nameEn?: string;
+  } | null>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -175,9 +178,9 @@ export function QuranDirectoryPage() {
                 {localizeDigits(item.number, lang)}.
               </span>
               <span className="font-bengali">{lang === "en" ? item.labelEn : item.labelBn}</span>
-              <span className="opacity-70 hidden sm:inline">
-                ({lang === "en" ? item.labelBn : item.labelEn})
-              </span>
+              {lang !== "en" && (
+                <span className="opacity-70 hidden sm:inline">({item.labelEn})</span>
+              )}
             </Link>
           ))}
         </div>
@@ -194,8 +197,13 @@ export function QuranDirectoryPage() {
                 {t("সর্বশেষ পঠিত", "Continue Reading")}
               </div>
               <div className="font-bengali text-base font-bold text-[var(--text-primary)]">
-                {t("সূরা", "Surah")} {lastRead.name} — {t("আয়াত", "Ayah")}{" "}
-                {localizeDigits(lastRead.ayah, lang)}
+                {t("সূরা", "Surah")}{" "}
+                {lang === "en"
+                  ? surahs.find((s) => s.surah_number === lastRead.surah)?.name_simple ||
+                    lastRead.nameEn ||
+                    translateSurahNameBnToEn(lastRead.surah, lastRead.name)
+                  : lastRead.name}{" "}
+                — {t("আয়াত", "Ayah")} {localizeDigits(lastRead.ayah, lang)}
               </div>
             </div>
           </div>

@@ -94,6 +94,7 @@ export function SurahPage() {
             surah: res.surah.surah_number,
             ayah: targetAyahParam > 0 ? targetAyahParam : 1,
             name: res.surah.name_bengali,
+            nameEn: res.surah.name_simple,
           })
         );
       } catch {
