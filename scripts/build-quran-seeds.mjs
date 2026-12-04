@@ -4,6 +4,7 @@
  *   - data/quran-full-ayahs.sql.gz                (All 114 Surahs / 6,236 Ayahs, non-destructive upsert)
  *   - data/quran-full-bn.sql.gz                   (All 24,944 Bengali translations across 114 Surahs)
  *   - data/quran-full-en.sql.gz                   (All 24,944 English translations across 114 Surahs)
+ *   - data/quran-full-wbw.sql.gz                  (All ~77k Word-by-Word BN & EN rows across 114 Surahs)
  *
  * Usage:
  *   node scripts/build-quran-seeds.mjs
@@ -36,14 +37,29 @@ const TRANSLATION_MAP = [
 
 const MAX_STATEMENT_BYTES = 24000;
 
+async function fetchJsonWithRetry(url, attempts = 3) {
+  let err;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(url, { headers: { Accept: "application/json" } });
+      if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+      return await res.json();
+    } catch (e) {
+      err = e;
+      if (i + 1 < attempts) await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+    }
+  }
+  throw err;
+}
+
 async function loadOrFetchAllSurahs() {
-  const cacheFile = path.join(rootDir, ".wrangler", "cache", "quran-all.json");
+  const cacheFile = path.join(rootDir, ".wrangler", "cache", "quran-all-wbw.json");
   if (fs.existsSync(cacheFile)) {
-    console.log("Using cached Quran dataset:", cacheFile);
+    console.log("Using cached full Quran + WBW dataset:", cacheFile);
     return JSON.parse(fs.readFileSync(cacheFile, "utf8"));
   }
 
-  console.log("Fetching all 114 Surahs and 8 translations from api.quran.com...");
+  console.log("Fetching all 114 Surahs, 8 translations, and BN+EN Word-by-Word from api.quran.com...");
   const chapters = {};
   const ids = Array.from({ length: 114 }, (_, i) => i + 1);
   let idx = 0;
@@ -54,15 +70,32 @@ async function loadOrFetchAllSurahs() {
       const verses = [];
       let page = 1;
       while (true) {
-        const url = `https://api.quran.com/api/v4/verses/by_chapter/${s}?words=true&language=bn&translations=161,163,162,213,20,85,84,22&per_page=50&page=${page}&fields=text_uthmani,verse_key,verse_number,page_number,juz_number&word_fields=text_uthmani,transliteration`;
-        const res = await fetch(url, { headers: { Accept: "application/json" } });
-        if (!res.ok) throw new Error(`HTTP ${res.status} for Surah ${s} page ${page}`);
-        const json = await res.json();
-        verses.push(...(json.verses ?? []));
-        if (!json.pagination?.next_page) break;
-        page = json.pagination.next_page;
+        const [bnJson, enJson] = await Promise.all([
+          fetchJsonWithRetry(
+            `https://api.quran.com/api/v4/verses/by_chapter/${s}?words=true&language=bn&translations=161,163,162,213,20,85,84,22&per_page=50&page=${page}&fields=text_uthmani,verse_key,verse_number,page_number,juz_number&word_fields=text_uthmani,transliteration,translation`
+          ),
+          fetchJsonWithRetry(
+            `https://api.quran.com/api/v4/verses/by_chapter/${s}?words=true&language=en&per_page=50&page=${page}&fields=verse_key&word_fields=text_uthmani,transliteration,translation`
+          ),
+        ]);
+        const enMap = new Map((enJson.verses ?? []).map((ev) => [ev.verse_key, ev]));
+        for (const bv of bnJson.verses ?? []) {
+          const ev = enMap.get(bv.verse_key);
+          const enWordsMap = new Map((ev?.words ?? []).map((ew) => [ew.position, ew]));
+          bv.words = (bv.words ?? []).map((bw) => {
+            const ew = enWordsMap.get(bw.position);
+            return {
+              ...bw,
+              meaning_en: ew?.translation?.text ?? "",
+            };
+          });
+          verses.push(bv);
+        }
+        if (!bnJson.pagination?.next_page) break;
+        page = bnJson.pagination.next_page;
       }
       chapters[s] = verses;
+      if (s % 15 === 0) console.log(`  fetched Surah ${s}/114...`);
     }
   }
 
@@ -101,6 +134,7 @@ async function main() {
   const ayahTuples = [];
   const bnTuples = [];
   const enTuples = [];
+  const wbwTuples = [];
 
   for (let s = 1; s <= 114; s++) {
     const verses = chapters[s] ?? [];
@@ -124,6 +158,19 @@ async function main() {
       ayahTuples.push(
         `(${s}, ${v.verse_number}, ${sqlStr(v.verse_key)}, ${v.juz_number || 1}, ${v.page_number || 1}, ${sqlStr(v.text_uthmani)}, ${sqlStr(translitLatin)}, ${sqlStr(translitBn)}, ${sqlStr(primaryBn)}, ${sqlStr(primaryEn)})`
       );
+
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        const pos = w.position || i + 1;
+        const wTrans = w.transliteration?.text ?? "";
+        const wTransBn = toBnPronunciation(wTrans);
+        const wMeaningBn = w.translation?.text ?? "";
+        const wMeaningEn = w.meaning_en ?? "";
+        const wAudio = w.audio_url ? `https://audio.qurancdn.com/${w.audio_url}` : "";
+        wbwTuples.push(
+          `(${sqlStr(v.verse_key)}, ${pos}, ${sqlStr(w.text_uthmani || w.text || "")}, ${sqlStr(wTrans)}, ${sqlStr(wTransBn)}, ${sqlStr(wMeaningBn)}, ${sqlStr(wMeaningEn)}, ${sqlStr(wAudio)})`
+        );
+      }
 
       for (const meta of TRANSLATION_MAP) {
         const text = tMap.get(meta.slug) ?? "";
@@ -168,19 +215,29 @@ ON CONFLICT(verse_key) DO UPDATE SET
   const dataDir = path.join(rootDir, "data");
   fs.mkdirSync(dataDir, { recursive: true });
 
+  const wbwPrefix = `INSERT OR IGNORE INTO ayah_words (ayah_id, surah_number, ayah_number, word_position, arabic_word, transliteration, transliteration_bn, meaning_bn, meaning_en, audio_url)
+SELECT a.id, a.surah_number, a.ayah_number, CAST(v.column2 AS INTEGER), v.column3, v.column4, v.column5, v.column6, v.column7, v.column8
+FROM (VALUES`;
+  const wbwSuffix = `
+) AS v
+JOIN ayahs a ON a.verse_key = v.column1;`;
+
   const ayahsSql = chunkStatementsByBytes(ayahPrefix, ayahSuffix, ayahTuples).join("\n\n") + "\n";
   const bnSql = chunkStatementsByBytes(transPrefix, transSuffix, bnTuples).join("\n\n") + "\n";
   const enSql = chunkStatementsByBytes(transPrefix, transSuffix, enTuples).join("\n\n") + "\n";
+  const wbwSql = chunkStatementsByBytes(wbwPrefix, wbwSuffix, wbwTuples).join("\n\n") + "\n";
 
   fs.writeFileSync(path.join(dataDir, "quran-full-ayahs.sql.gz"), zlib.gzipSync(ayahsSql, { level: 9 }));
   fs.writeFileSync(path.join(dataDir, "quran-full-bn.sql.gz"), zlib.gzipSync(bnSql, { level: 9 }));
   fs.writeFileSync(path.join(dataDir, "quran-full-en.sql.gz"), zlib.gzipSync(enSql, { level: 9 }));
+  fs.writeFileSync(path.join(dataDir, "quran-full-wbw.sql.gz"), zlib.gzipSync(wbwSql, { level: 9 }));
 
   console.log("Generated seed files:");
   console.log("  migrations/0007_seed_core_translations.sql:", (Buffer.byteLength(coreSql) / 1024).toFixed(1), "KB");
   console.log("  data/quran-full-ayahs.sql.gz:", (fs.statSync(path.join(dataDir, "quran-full-ayahs.sql.gz")).size / 1024).toFixed(1), "KB");
   console.log("  data/quran-full-bn.sql.gz:   ", (fs.statSync(path.join(dataDir, "quran-full-bn.sql.gz")).size / 1024).toFixed(1), "KB");
   console.log("  data/quran-full-en.sql.gz:   ", (fs.statSync(path.join(dataDir, "quran-full-en.sql.gz")).size / 1024).toFixed(1), "KB");
+  console.log("  data/quran-full-wbw.sql.gz:  ", (fs.statSync(path.join(dataDir, "quran-full-wbw.sql.gz")).size / 1024).toFixed(1), "KB");
 }
 
 main().catch((err) => {

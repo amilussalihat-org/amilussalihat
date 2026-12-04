@@ -12,6 +12,8 @@ function getEdgeCache(): Cache | null {
   return null;
 }
 
+const EDGE_CACHE_VERSION = "2";
+
 function normalizeCacheUrl(rawUrl: string): string {
   const url = new URL(rawUrl);
   const params = new URLSearchParams(url.search);
@@ -21,6 +23,7 @@ function normalizeCacheUrl(rawUrl: string): string {
       sorted.append(key, value);
     }
   }
+  sorted.set("_cv", EDGE_CACHE_VERSION);
   url.search = sorted.toString();
   return url.toString();
 }

@@ -221,27 +221,56 @@ export async function loadSurahWithAyahs(
   return { surah, ayahs, translation_sources: translationSources };
 }
 
-async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 12000): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      headers: { Accept: "application/json" },
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`Upstream API returned ${res.status}`);
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 15000): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`Upstream API returned ${res.status}`);
+      }
+      return (await res.json()) as T;
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    } finally {
+      clearTimeout(timer);
     }
-    return (await res.json()) as T;
-  } finally {
-    clearTimeout(timer);
   }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
+function buildMultiRowInserts(
+  db: D1Database,
+  prefix: string,
+  suffix: string,
+  colsPerRow: number,
+  rows: Array<Array<string | number>>,
+  maxRowsPerStmt = 9
+): D1PreparedStatement[] {
+  const stmts: D1PreparedStatement[] = [];
+  const rowPlaceholder = `(${Array(colsPerRow).fill("?").join(", ")})`;
+  for (let i = 0; i < rows.length; i += maxRowsPerStmt) {
+    const slice = rows.slice(i, i + maxRowsPerStmt);
+    const valuesSql = slice.map(() => rowPlaceholder).join(", ");
+    const params: Array<string | number> = [];
+    for (const r of slice) params.push(...r);
+    stmts.push(db.prepare(`${prefix} VALUES ${valuesSql} ${suffix}`).bind(...params));
+  }
+  return stmts;
 }
 
 /**
  * Admin maintenance helper: Fetches an entire Surah from api.quran.com/api/v4
  * and persists its Ayahs, multiple Bengali/English translations, and Word-by-Word
- * records into Cloudflare D1 in safe D1 batches.
+ * records into Cloudflare D1 in compact multi-row D1 batches (stays fast & within subrequest limits).
  */
 export async function hydrateSurahIntoDb(
   db: D1Database,
@@ -258,7 +287,7 @@ export async function hydrateSurahIntoDb(
   const enVersesMap = new Map<string, ApiVerse>();
 
   let page = 1;
-  while (page <= 10) {
+  while (page <= 20) {
     const [bnData, enData] = await Promise.all([
       fetchJsonWithTimeout<ApiChapterResponse>(
         `https://api.quran.com/api/v4/verses/by_chapter/${surahNumber}?words=true&language=bn&translations=${translationsParam}&per_page=50&page=${page}&fields=text_uthmani,verse_key,verse_number,page_number,juz_number&word_fields=text_uthmani,transliteration,translation`
@@ -282,8 +311,8 @@ export async function hydrateSurahIntoDb(
     return { importedAyahs: 0, importedWords: 0, importedTranslations: 0 };
   }
 
-  // Upsert ayahs in batches of 40 statements
-  const ayahStmts: D1PreparedStatement[] = [];
+  // Build multi-row Ayah upserts (10 params/row * 9 rows = 90 bound params <= D1's 100 param limit)
+  const ayahRowsInput: Array<Array<string | number>> = [];
   for (const v of bnVerses) {
     const words = (v.words ?? []).filter((w) => w.char_type_name === "word");
     const translit = words
@@ -298,57 +327,40 @@ export async function hydrateSurahIntoDb(
       v.translations?.find((t) => t.resource_id === 20)?.text ?? ""
     );
 
-    if (options.overwrite) {
-      ayahStmts.push(
-        db
-          .prepare(
-            `INSERT INTO ayahs (surah_number, ayah_number, verse_key, juz_number, page_number, arabic_text, transliteration, transliteration_bn, translation_bn, translation_en)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(verse_key) DO UPDATE SET
-               juz_number = excluded.juz_number,
-               page_number = excluded.page_number,
-               arabic_text = excluded.arabic_text,
-               transliteration = excluded.transliteration,
-               transliteration_bn = excluded.transliteration_bn,
-               translation_bn = excluded.translation_bn,
-               translation_en = excluded.translation_en,
-               updated_at = datetime('now')`
-          )
-          .bind(
-            surahNumber,
-            v.verse_number,
-            v.verse_key,
-            v.juz_number ?? 1,
-            v.page_number ?? 1,
-            v.text_uthmani,
-            translit,
-            translitBn,
-            bnTrans,
-            enTrans
-          )
-      );
-    } else {
-      ayahStmts.push(
-        db
-          .prepare(
-            `INSERT OR IGNORE INTO ayahs (surah_number, ayah_number, verse_key, juz_number, page_number, arabic_text, transliteration, transliteration_bn, translation_bn, translation_en)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-          .bind(
-            surahNumber,
-            v.verse_number,
-            v.verse_key,
-            v.juz_number ?? 1,
-            v.page_number ?? 1,
-            v.text_uthmani,
-            translit,
-            translitBn,
-            bnTrans,
-            enTrans
-          )
-      );
-    }
+    ayahRowsInput.push([
+      surahNumber,
+      v.verse_number,
+      v.verse_key,
+      v.juz_number ?? 1,
+      v.page_number ?? 1,
+      v.text_uthmani,
+      translit,
+      translitBn,
+      bnTrans,
+      enTrans,
+    ]);
   }
+
+  const ayahStmts = buildMultiRowInserts(
+    db,
+    options.overwrite
+      ? "INSERT INTO ayahs (surah_number, ayah_number, verse_key, juz_number, page_number, arabic_text, transliteration, transliteration_bn, translation_bn, translation_en)"
+      : "INSERT OR IGNORE INTO ayahs (surah_number, ayah_number, verse_key, juz_number, page_number, arabic_text, transliteration, transliteration_bn, translation_bn, translation_en)",
+    options.overwrite
+      ? `ON CONFLICT(verse_key) DO UPDATE SET
+           juz_number = excluded.juz_number,
+           page_number = excluded.page_number,
+           arabic_text = excluded.arabic_text,
+           transliteration = excluded.transliteration,
+           transliteration_bn = excluded.transliteration_bn,
+           translation_bn = excluded.translation_bn,
+           translation_en = excluded.translation_en,
+           updated_at = datetime('now')`
+      : "",
+    10,
+    ayahRowsInput,
+    9
+  );
 
   for (let i = 0; i < ayahStmts.length; i += 40) {
     await db.batch(ayahStmts.slice(i, i + 40));
@@ -366,8 +378,9 @@ export async function hydrateSurahIntoDb(
       .map((s) => [s.external_resource_id as number, s])
   );
 
-  const transStmts: D1PreparedStatement[] = [];
-  const wordStmts: D1PreparedStatement[] = [];
+  const transRowsInput: Array<Array<string | number>> = [];
+  const wordRowsInput: Array<Array<string | number>> = [];
+
   for (const v of bnVerses) {
     const ayahId = ayahIdByVerseKey.get(v.verse_key);
     if (!ayahId) continue;
@@ -378,28 +391,15 @@ export async function hydrateSurahIntoDb(
       const cleanText = stripHtmlFootnotes(tr.text ?? "");
       if (!cleanText) continue;
 
-      transStmts.push(
-        db
-          .prepare(
-            options.overwrite
-              ? `INSERT INTO ayah_translations (ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)
-                 ON CONFLICT(ayah_id, source_slug) DO UPDATE SET
-                   translation_text = excluded.translation_text,
-                   updated_at = datetime('now')`
-              : `INSERT OR IGNORE INTO ayah_translations (ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)`
-          )
-          .bind(
-            ayahId,
-            surahNumber,
-            v.verse_number,
-            v.verse_key,
-            src.slug,
-            src.language,
-            cleanText
-          )
-      );
+      transRowsInput.push([
+        ayahId,
+        surahNumber,
+        v.verse_number,
+        v.verse_key,
+        src.slug,
+        src.language,
+        cleanText,
+      ]);
     }
 
     const enV = enVersesMap.get(v.verse_key);
@@ -416,69 +416,67 @@ export async function hydrateSurahIntoDb(
       const wMeaningEn = enW?.translation?.text ?? "";
       const wAudio = w.audio_url ? `https://audio.qurancdn.com/${w.audio_url}` : "";
 
-      if (options.overwrite) {
-        wordStmts.push(
-          db
-            .prepare(
-              `INSERT INTO ayah_words (ayah_id, surah_number, ayah_number, word_position, arabic_word, transliteration, transliteration_bn, meaning_bn, meaning_en, audio_url)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(ayah_id, word_position) DO UPDATE SET
-                 arabic_word = excluded.arabic_word,
-                 transliteration = excluded.transliteration,
-                 transliteration_bn = excluded.transliteration_bn,
-                 meaning_bn = excluded.meaning_bn,
-                 meaning_en = excluded.meaning_en,
-                 audio_url = excluded.audio_url,
-                 updated_at = datetime('now')`
-            )
-            .bind(
-              ayahId,
-              surahNumber,
-              v.verse_number,
-              pos,
-              w.text_uthmani ?? w.text ?? "",
-              wTranslit,
-              wTranslitBn,
-              wMeaningBn,
-              wMeaningEn,
-              wAudio
-            )
-        );
-      } else {
-        wordStmts.push(
-          db
-            .prepare(
-              `INSERT OR IGNORE INTO ayah_words (ayah_id, surah_number, ayah_number, word_position, arabic_word, transliteration, transliteration_bn, meaning_bn, meaning_en, audio_url)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-            )
-            .bind(
-              ayahId,
-              surahNumber,
-              v.verse_number,
-              pos,
-              w.text_uthmani ?? w.text ?? "",
-              wTranslit,
-              wTranslitBn,
-              wMeaningBn,
-              wMeaningEn,
-              wAudio
-            )
-        );
-      }
+      wordRowsInput.push([
+        ayahId,
+        surahNumber,
+        v.verse_number,
+        pos,
+        w.text_uthmani ?? w.text ?? "",
+        wTranslit,
+        wTranslitBn,
+        wMeaningBn,
+        wMeaningEn,
+        wAudio,
+      ]);
     }
   }
 
-  for (let i = 0; i < transStmts.length; i += 60) {
-    await db.batch(transStmts.slice(i, i + 60));
+  const transStmts = buildMultiRowInserts(
+    db,
+    options.overwrite
+      ? "INSERT INTO ayah_translations (ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text)"
+      : "INSERT OR IGNORE INTO ayah_translations (ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text)",
+    options.overwrite
+      ? `ON CONFLICT(ayah_id, source_slug) DO UPDATE SET
+           translation_text = excluded.translation_text,
+           updated_at = datetime('now')`
+      : "",
+    7,
+    transRowsInput,
+    12
+  );
+
+  const wordStmts = buildMultiRowInserts(
+    db,
+    options.overwrite
+      ? "INSERT INTO ayah_words (ayah_id, surah_number, ayah_number, word_position, arabic_word, transliteration, transliteration_bn, meaning_bn, meaning_en, audio_url)"
+      : "INSERT OR IGNORE INTO ayah_words (ayah_id, surah_number, ayah_number, word_position, arabic_word, transliteration, transliteration_bn, meaning_bn, meaning_en, audio_url)",
+    options.overwrite
+      ? `ON CONFLICT(ayah_id, word_position) DO UPDATE SET
+           arabic_word = excluded.arabic_word,
+           transliteration = excluded.transliteration,
+           transliteration_bn = excluded.transliteration_bn,
+           meaning_bn = excluded.meaning_bn,
+           meaning_en = excluded.meaning_en,
+           audio_url = excluded.audio_url,
+           updated_at = datetime('now')`
+      : "",
+    10,
+    wordRowsInput,
+    9
+  );
+
+  for (let i = 0; i < transStmts.length; i += 50) {
+    await db.batch(transStmts.slice(i, i + 50));
   }
 
-  for (let i = 0; i < wordStmts.length; i += 60) {
-    await db.batch(wordStmts.slice(i, i + 60));
+  for (let i = 0; i < wordStmts.length; i += 50) {
+    await db.batch(wordStmts.slice(i, i + 50));
   }
 
   return {
     importedAyahs: bnVerses.length,
-    importedWords: wordStmts.length,
-    importedTranslations: transStmts.length,
+    importedWords: wordRowsInput.length,
+    importedTranslations: transRowsInput.length,
   };
 }

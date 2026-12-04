@@ -33,7 +33,7 @@ function queryCounts() {
       targetFlag,
       "--json",
       "--command",
-      "SELECT (SELECT COUNT(*) FROM ayahs) AS ayahs_count, (SELECT COUNT(*) FROM ayah_translations) AS trans_count;",
+      "SELECT (SELECT COUNT(*) FROM ayahs) AS ayahs_count, (SELECT COUNT(*) FROM ayah_translations) AS trans_count, (SELECT COUNT(DISTINCT ayah_id) FROM ayah_words) AS wbw_ayahs_count;",
     ],
     { cwd: rootDir, encoding: "utf8" }
   );
@@ -42,6 +42,7 @@ function queryCounts() {
   return {
     ayahsCount: Number(row.ayahs_count ?? 0),
     transCount: Number(row.trans_count ?? 0),
+    wbwAyahsCount: Number(row.wbw_ayahs_count ?? 0),
   };
 }
 
@@ -66,8 +67,10 @@ function main() {
   const before = queryCounts();
   console.log(`Current D1 (${targetFlag}) counts:`, before);
 
-  if (!force && before.ayahsCount >= 6236 && before.transCount >= 49888) {
-    console.log(`All 6,236 ayahs & 49,888 translations are already seeded in D1 (${targetFlag}). Skipping.`);
+  if (!force && before.ayahsCount >= 6236 && before.transCount >= 49888 && before.wbwAyahsCount >= 6236) {
+    console.log(
+      `All 6,236 ayahs, 49,888 translations, and 6,236 WBW ayahs are already seeded in D1 (${targetFlag}). Skipping.`
+    );
     return;
   }
 
@@ -82,15 +85,18 @@ function main() {
       executeGzFile("quran-full-bn.sql.gz", tmpDir);
       executeGzFile("quran-full-en.sql.gz", tmpDir);
     }
+    if (force || before.wbwAyahsCount < 6236) {
+      executeGzFile("quran-full-wbw.sql.gz", tmpDir);
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
   const after = queryCounts();
   console.log(`Verified D1 (${targetFlag}) counts:`, after);
-  if (after.ayahsCount < 6236 || after.transCount < 49888) {
+  if (after.ayahsCount < 6236 || after.transCount < 49888 || after.wbwAyahsCount < 6236) {
     throw new Error(
-      `D1 seed verification failed: expected >= 6236 ayahs and >= 49888 translations, got ${JSON.stringify(after)}`
+      `D1 seed verification failed: expected >= 6236 ayahs, >= 49888 translations, and >= 6236 WBW ayahs, got ${JSON.stringify(after)}`
     );
   }
 }
