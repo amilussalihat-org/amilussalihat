@@ -425,6 +425,25 @@ export function Header() {
             <span>{lang === "bn" ? "BN" : "EN"}</span>
           </button>
 
+          <Link
+            to="/articles"
+            onClick={() => {
+              setMobileOpen(false);
+              setMobileSettingsOpen(false);
+            }}
+            aria-label={t("প্রবন্ধ", "Articles")}
+            title={t("প্রবন্ধ", "Articles")}
+            aria-current={location.pathname.startsWith("/articles") ? "page" : undefined}
+            data-testid="mobile-articles-link"
+            className={`inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+              location.pathname.startsWith("/articles")
+                ? "bg-emerald-700/15 text-emerald-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+                : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
+            }`}
+          >
+            <FileText className="h-[18px] w-[18px]" />
+          </Link>
+
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
