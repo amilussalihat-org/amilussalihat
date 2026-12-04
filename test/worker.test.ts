@@ -501,11 +501,12 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(hyphenated).toContain("Ar-Ra'd");
 
     const nafsArticleHtml =
-      '<div class="article-card-box"><h3>গুরুত্বপূর্ণ পয়েন্ট</h3><p>কুরআন নিয়ে আমাদের ক্ষুদ্র উপলব্ধি ও চিন্তাভাবনা কোনোভাবেই চূড়ান্ত নয়।&nbsp;</p><blockquote>\u200B3. (১) অবশ্যই সফলকাম হয়েছে সে, যে তাকে পরিশুদ্ধ করেছে। (সূরা আশ-শামস ৯১, আয়াত ৯)</blockquote></div>';
+      '<div class="article-card-box"><h3>গুরুত্বপূর্ণ পয়েন্ট</h3><p>কুরআন নিয়ে আমাদের ক্ষুদ্র উপলব্ধি ও চিন্তাভাবনা কোনোভাবেই চূড়ান্ত নয়।&nbsp;</p><blockquote>\u200B3. (১) অবশ্যই সফলকাম হয়েছে সে, যে তাকে পরিশুদ্ধ করেছে। (সূরা আশ-শামস ৯১, আয়াত ৯)</blockquote><h3>\u200Eঅর্থসহ কুরআন তিলাওয়াত নাফসকে অস্থিরতা থেকে মুক্ত করে</h3></div>';
     const nafsEn = instantTranslateHtmlToEn(nafsArticleHtml);
     expect(nafsEn).not.toMatch(/[\u0980-\u09FF]/);
     expect(nafsEn).toContain("Our humble reflections and understanding of the Quran are by no means final.");
     expect(nafsEn).toContain("Surah Ash-Shams 91:9");
+    expect(nafsEn).toContain("Reciting the Quran with Understanding Frees the Self from Restlessness");
 
     const start = Date.now();
     for (let i = 0; i < 200; i++) {

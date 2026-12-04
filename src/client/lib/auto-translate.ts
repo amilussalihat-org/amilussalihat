@@ -1141,6 +1141,8 @@ const GLOSSARY_PAIRS: ReadonlyArray<[string, string]> = [
   ["জীবনব্যবস্থা", "way of life"],
   ["অভ্যন্তরীণ", "internal"],
   ["অসংগতিহীনতা", "non-contradiction"],
+  ["অর্থসহ", "with meaning"],
+  ["মুক্ত", "free"],
 ];
 
 export const SURAH_NAME_BN_TO_SIMPLE: Record<number, string> = {
@@ -1183,7 +1185,7 @@ function cleanTranslationKey(str: string): string {
   return toAsciiDigits(str)
     .normalize("NFC")
     .replace(/&nbsp;|&#160;|\u00a0/gi, " ")
-    .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+    .replace(/[\u200B-\u200F\uFEFF]/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -1790,7 +1792,7 @@ function applyGlossarySingleSegment(segment: string): string {
   const normalized = toAsciiDigits(segment)
     .normalize("NFC")
     .replace(/&nbsp;|&#160;|\u00a0/gi, " ")
-    .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+    .replace(/[\u200B-\u200F\uFEFF]/g, "")
     .replace(/৳\s*/g, "BDT ")
     .replace(/।/g, ". ");
 
@@ -1859,7 +1861,7 @@ export function instantTranslateBnToEn(input: string | null | undefined): string
   // Try stripping HTML or Markdown wrappers for exact sentence lookup
   const lines = raw.replace(/\r\n/g, "\n").split("\n");
   const translatedLines = lines.map((line) => {
-    const trimmed = line.replace(/[\u200B\u200C\u200D\uFEFF]/g, "").trim();
+    const trimmed = line.replace(/[\u200B-\u200F\uFEFF]/g, "").trim();
     if (!trimmed) return "";
 
     const customLineExact = EXTRA_EXACT_MAP.get(cleanTranslationKey(trimmed));
