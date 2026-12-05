@@ -72,6 +72,255 @@ export function buildAyahAudioUrls(
 }
 
 /**
+ * Builds the canonical QuranCDN WBW word pronunciation MP3 URL directly from 1-based word_position.
+ * Avoids Quran.com API `w.audio_url` off-by-one/two shifts around inline waqf pause marks (0 D1 reads).
+ */
+export function buildWordAudioUrl(
+  surahNumber: number,
+  ayahNumber: number,
+  wordPosition: number
+): string {
+  const s = String(Math.min(114, Math.max(1, Math.trunc(surahNumber)))).padStart(3, "0");
+  const a = String(Math.max(1, Math.trunc(ayahNumber))).padStart(3, "0");
+  const p = String(Math.max(1, Math.trunc(wordPosition))).padStart(3, "0");
+  return `https://audio.qurancdn.com/wbw/${s}_${a}_${p}.mp3`;
+}
+
+/**
+ * Returns deduplicated candidate URLs for word pronunciation (canonical word_position URL first).
+ */
+export function buildWordAudioCandidates(
+  surahNumber: number,
+  ayahNumber: number,
+  wordPosition: number,
+  storedAudioUrl?: string | null
+): string[] {
+  const canonical = buildWordAudioUrl(surahNumber, ayahNumber, wordPosition);
+  const stored = String(storedAudioUrl || "").trim();
+  if (stored && stored !== canonical) {
+    return [canonical, stored];
+  }
+  return [canonical];
+}
+
+interface CachedWordAudio {
+  buffer: AudioBuffer;
+  startSec: number;
+  durationSec: number;
+}
+
+const MAX_WORD_BUFFER_CACHE = 180;
+const WORD_BUFFER_CACHE = new Map<string, CachedWordAudio>();
+const IN_FLIGHT_WORD_PREFETCH = new Map<string, Promise<CachedWordAudio | null>>();
+
+let sharedAudioCtx: AudioContext | null = null;
+let wordPlaybackToken = 0;
+let activeWordSource: AudioBufferSourceNode | null = null;
+let activeFallbackWordAudio: HTMLAudioElement | null = null;
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  const Ctor =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+    sharedAudioCtx = new Ctor();
+  }
+  return sharedAudioCtx;
+}
+
+/**
+ * Detects leading & trailing silence in a decoded WBW clip so playback starts
+ * immediately on the spoken consonant without the baked-in ~400ms MP3 pause.
+ */
+export function computeTrimmedAudioWindow(
+  channelData: Float32Array,
+  sampleRate: number
+): { startSec: number; durationSec: number } {
+  const len = channelData.length;
+  const totalSec = len / sampleRate;
+  if (len === 0 || sampleRate <= 0) {
+    return { startSec: 0, durationSec: totalSec };
+  }
+
+  const startThreshold = 0.01;
+  const endThreshold = 0.008;
+  let firstActive = 0;
+  for (let i = 0; i < len; i += 8) {
+    if (Math.abs(channelData[i]) >= startThreshold) {
+      firstActive = i;
+      break;
+    }
+  }
+
+  let lastActive = len - 1;
+  for (let i = len - 1; i >= firstActive; i -= 8) {
+    if (Math.abs(channelData[i]) >= endThreshold) {
+      lastActive = i;
+      break;
+    }
+  }
+
+  const leadInSamples = Math.round(sampleRate * 0.012);
+  const tailOutSamples = Math.round(sampleRate * 0.045);
+  const startSample = Math.max(0, firstActive - leadInSamples);
+  const endSample = Math.min(len, lastActive + tailOutSamples);
+  const startSec = startSample / sampleRate;
+  const durationSec = Math.max(0.08, (endSample - startSample) / sampleRate);
+
+  return { startSec, durationSec };
+}
+
+function setCachedWordAudio(url: string, entry: CachedWordAudio): void {
+  if (WORD_BUFFER_CACHE.has(url)) {
+    WORD_BUFFER_CACHE.delete(url);
+  }
+  WORD_BUFFER_CACHE.set(url, entry);
+  while (WORD_BUFFER_CACHE.size > MAX_WORD_BUFFER_CACHE) {
+    const oldestKey = WORD_BUFFER_CACHE.keys().next().value;
+    if (oldestKey === undefined) break;
+    WORD_BUFFER_CACHE.delete(oldestKey);
+  }
+}
+
+async function fetchAndDecodeWordAudio(url: string): Promise<CachedWordAudio | null> {
+  const existing = WORD_BUFFER_CACHE.get(url);
+  if (existing) return existing;
+
+  const inflight = IN_FLIGHT_WORD_PREFETCH.get(url);
+  if (inflight) return inflight;
+
+  const ctx = getAudioContext();
+  if (!ctx) return null;
+
+  const promise = (async () => {
+    try {
+      const res = await fetch(url, { mode: "cors", credentials: "omit" });
+      if (!res.ok) return null;
+      const arrayBuffer = await res.arrayBuffer();
+      const buffer = await ctx.decodeAudioData(arrayBuffer);
+      const { startSec, durationSec } = computeTrimmedAudioWindow(
+        buffer.getChannelData(0),
+        buffer.sampleRate
+      );
+      const entry: CachedWordAudio = { buffer, startSec, durationSec };
+      setCachedWordAudio(url, entry);
+      return entry;
+    } catch {
+      return null;
+    } finally {
+      IN_FLIGHT_WORD_PREFETCH.delete(url);
+    }
+  })();
+
+  IN_FLIGHT_WORD_PREFETCH.set(url, promise);
+  return promise;
+}
+
+export function prefetchWordAudio(url: string): void {
+  if (!url || WORD_BUFFER_CACHE.has(url) || IN_FLIGHT_WORD_PREFETCH.has(url)) return;
+  void fetchAndDecodeWordAudio(url);
+}
+
+export function stopActiveWordAudio(): void {
+  wordPlaybackToken += 1;
+  if (activeWordSource) {
+    activeWordSource.onended = null;
+    try {
+      activeWordSource.stop();
+      activeWordSource.disconnect();
+    } catch {
+      // Already stopped
+    }
+    activeWordSource = null;
+  }
+  if (activeFallbackWordAudio) {
+    activeFallbackWordAudio.onended = null;
+    activeFallbackWordAudio.onerror = null;
+    activeFallbackWordAudio.pause();
+    activeFallbackWordAudio.removeAttribute("src");
+    activeFallbackWordAudio.load();
+    activeFallbackWordAudio = null;
+  }
+}
+
+/**
+ * Plays a single WBW pronunciation immediately from trimmed Web Audio cache (0ms dead silence)
+ * with strict monotonic cancellation so rapid word clicks never play stale previous audio.
+ */
+export async function playWordPronunciation(
+  urls: string[],
+  onEnded?: () => void
+): Promise<boolean> {
+  stopActiveWordAudio();
+  const token = wordPlaybackToken;
+  const ctx = getAudioContext();
+
+  for (const url of urls) {
+    if (!url) continue;
+    if (token !== wordPlaybackToken) return false;
+
+    if (ctx) {
+      if (ctx.state === "suspended") {
+        void ctx.resume().catch(() => {});
+      }
+      const cached = WORD_BUFFER_CACHE.get(url) ?? (await fetchAndDecodeWordAudio(url));
+      if (token !== wordPlaybackToken) return false;
+      if (cached) {
+        try {
+          if (ctx.state === "suspended") {
+            await ctx.resume();
+          }
+          if (token !== wordPlaybackToken) return false;
+          const source = ctx.createBufferSource();
+          source.buffer = cached.buffer;
+          source.connect(ctx.destination);
+          source.onended = () => {
+            if (activeWordSource === source) {
+              activeWordSource = null;
+            }
+            if (token === wordPlaybackToken) {
+              onEnded?.();
+            }
+          };
+          activeWordSource = source;
+          source.start(0, cached.startSec, cached.durationSec);
+          return true;
+        } catch {
+          // Fall through to HTMLAudioElement fallback
+        }
+      }
+    }
+
+    // Fallback to plain HTMLAudioElement if Web Audio / CORS decode fails
+    if (token !== wordPlaybackToken) return false;
+    try {
+      const audio = new Audio(url);
+      activeFallbackWordAudio = audio;
+      audio.onended = () => {
+        if (activeFallbackWordAudio === audio) activeFallbackWordAudio = null;
+        if (token === wordPlaybackToken) onEnded?.();
+      };
+      audio.onerror = () => {
+        if (activeFallbackWordAudio === audio) activeFallbackWordAudio = null;
+        if (token === wordPlaybackToken) onEnded?.();
+      };
+      await audio.play();
+      return true;
+    } catch {
+      if (activeFallbackWordAudio) {
+        activeFallbackWordAudio.pause();
+        activeFallbackWordAudio = null;
+      }
+    }
+  }
+
+  if (token === wordPlaybackToken) onEnded?.();
+  return false;
+}
+
+/**
  * Parses QDC verse_timings segments JSON into a Surah -> Ayah relative-millisecond lookup map.
  */
 export function parseQdcVerseTimings(verseTimings: unknown): Map<number, AyahAudioTiming> {

@@ -21,6 +21,9 @@ import {
 import {
   QURAN_RECITERS,
   buildAyahAudioUrls,
+  buildWordAudioCandidates,
+  buildWordAudioUrl,
+  computeTrimmedAudioWindow,
   findActiveWordPosition,
   parseQdcVerseTimings,
   tokenizeArabicTextWithPositions,
@@ -1030,6 +1033,31 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       "https://everyayah.com/data/Alafasy_128kbps/002255.mp3",
       "https://verses.quran.com/Alafasy/mp3/002255.mp3",
     ]);
+  });
+
+  it("builds canonical word audio URLs immune to D1 waqf offsets and trims leading MP3 silence", () => {
+    expect(buildWordAudioUrl(67, 2, 9)).toBe("https://audio.qurancdn.com/wbw/067_002_009.mp3");
+    expect(
+      buildWordAudioCandidates(67, 3, 13, "https://audio.qurancdn.com/wbw/067_003_015.mp3")
+    ).toEqual([
+      "https://audio.qurancdn.com/wbw/067_003_013.mp3",
+      "https://audio.qurancdn.com/wbw/067_003_015.mp3",
+    ]);
+    expect(
+      buildWordAudioCandidates(1, 2, 4, "https://audio.qurancdn.com/wbw/001_002_004.mp3")
+    ).toEqual(["https://audio.qurancdn.com/wbw/001_002_004.mp3"]);
+
+    // Simulate 1.2s clip at 10kHz with 450ms leading silence and 150ms trailing silence
+    const sampleRate = 10000;
+    const pcm = new Float32Array(12000);
+    for (let i = 4500; i < 10500; i++) {
+      pcm[i] = 0.25;
+    }
+    const { startSec, durationSec } = computeTrimmedAudioWindow(pcm, sampleRate);
+    expect(startSec).toBeGreaterThanOrEqual(0.43);
+    expect(startSec).toBeLessThanOrEqual(0.45);
+    expect(durationSec).toBeGreaterThan(0.6);
+    expect(durationSec).toBeLessThan(0.7);
   });
 
   it("synchronizes Ayah word-by-word highlight positions from segment timings and preserves waqf marks", () => {

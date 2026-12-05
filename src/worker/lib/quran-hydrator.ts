@@ -428,7 +428,10 @@ export async function hydrateSurahIntoDb(
       const wTranslitBn = latinToBengaliPronunciation(wTranslit);
       const wMeaningBn = w.translation?.text ?? "";
       const wMeaningEn = enW?.translation?.text ?? "";
-      const wAudio = w.audio_url ? `https://audio.qurancdn.com/${w.audio_url}` : "";
+      const canonicalAudioPath = `wbw/${String(surahNumber).padStart(3, "0")}_${String(
+        v.verse_number
+      ).padStart(3, "0")}_${String(pos).padStart(3, "0")}.mp3`;
+      const wAudio = w.audio_url ? `https://audio.qurancdn.com/${canonicalAudioPath}` : "";
 
       wordRowsInput.push([
         ayahId,

@@ -39,8 +39,12 @@ import {
   DEFAULT_RECITER_ID,
   QURAN_RECITERS,
   buildAyahAudioUrls,
+  buildWordAudioUrl,
   findActiveWordPosition,
   loadSurahAudioTimings,
+  playWordPronunciation,
+  prefetchWordAudio,
+  stopActiveWordAudio,
   tokenizeArabicTextWithPositions,
   type AyahAudioTiming,
 } from "../lib/quran-audio";
@@ -78,6 +82,7 @@ export function SurahPage() {
   const [audioLoadingAyah, setAudioLoadingAyah] = useState<number | null>(null);
   const [activeWordPos, setActiveWordPos] = useState<number | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
+  const [playingWordKey, setPlayingWordKey] = useState<string | null>(null);
   const [autoAdvanceAudio, setAutoAdvanceAudio] = useState(true);
   const [loopAyahAudio, setLoopAyahAudio] = useState(false);
   const [reciterId, setReciterId] = useState<string>(() => {
@@ -109,6 +114,8 @@ export function SurahPage() {
 
   const stopAyahAudio = useCallback(() => {
     playbackTokenRef.current += 1;
+    stopActiveWordAudio();
+    setPlayingWordKey(null);
     if (audioRef.current) {
       audioRef.current.onended = null;
       audioRef.current.onerror = null;
@@ -141,6 +148,21 @@ export function SurahPage() {
       cancelled = true;
     };
   }, [surahNum, reciterId]);
+
+  // Gently pre-warm first 2 Ayahs' WBW clips in browser audio cache (zero D1 reads)
+  useEffect(() => {
+    if (!readingPrefs.showWordByWord || ayahs.length === 0) return;
+    const timer = window.setTimeout(() => {
+      const sampleWords = ayahs
+        .slice(0, 2)
+        .flatMap((a) => (a.words ?? []).map((w) => buildWordAudioUrl(a.surah_number, a.ayah_number, w.word_position)))
+        .slice(0, 14);
+      for (const u of sampleWords) {
+        prefetchWordAudio(u);
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [surahNum, ayahs, readingPrefs.showWordByWord]);
 
   // 60fps word-by-word highlight tracker while Ayah recitation is playing
   useEffect(() => {
@@ -478,17 +500,20 @@ export function SurahPage() {
     }
   };
 
-  const playWordAudio = (audioUrl: string) => {
-    if (!audioUrl) return;
-    try {
+  const playWordAudio = useCallback(
+    (audioUrl: string, fallbackUrl?: string, wordKey?: string) => {
+      const candidates = [audioUrl, fallbackUrl].filter((u): u is string => Boolean(u && u.trim()));
+      if (candidates.length === 0) return;
       stopAyahAudio();
-      const audio = new Audio(audioUrl);
-      audioRef.current = audio;
-      void audio.play();
-    } catch {
-      // Ignore browser autoplay restrictions
-    }
-  };
+      if (wordKey) setPlayingWordKey(wordKey);
+      void playWordPronunciation(candidates, () => {
+        if (wordKey) {
+          setPlayingWordKey((curr) => (curr === wordKey ? null : curr));
+        }
+      });
+    },
+    [stopAyahAudio]
+  );
 
   const openWordExplorer = useCallback(
     (ayah: Ayah, wordPos: number, fallbackWordText = "") => {
@@ -502,7 +527,7 @@ export function SurahPage() {
         transliterationBn: matched?.transliteration_bn,
         meaningBn: matched?.meaning_bn,
         meaningEn: matched?.meaning_en,
-        audioUrl: matched?.audio_url,
+        audioUrl: buildWordAudioUrl(ayah.surah_number, ayah.ayah_number, matched?.word_position ?? wordPos),
       });
     },
     []
@@ -1731,11 +1756,20 @@ export function SurahPage() {
                           {ayah.words.map((word) => {
                             const isActiveWord =
                               isPlayingThis && activeWordPos === word.word_position;
+                            const wordKey = `${ayah.surah_number}:${ayah.ayah_number}:${word.word_position}`;
+                            const canonicalWordAudio = buildWordAudioUrl(
+                              ayah.surah_number,
+                              ayah.ayah_number,
+                              word.word_position
+                            );
+                            const isSpeakingThisWord = playingWordKey === wordKey;
                             return (
                               <div
                                 key={`${ayah.verse_key}-w-${word.word_position}`}
                                 role="button"
                                 tabIndex={0}
+                                onPointerEnter={() => prefetchWordAudio(canonicalWordAudio)}
+                                onPointerDown={() => prefetchWordAudio(canonicalWordAudio)}
                                 onClick={() =>
                                   openWordExplorer(ayah, word.word_position, word.arabic_word)
                                 }
@@ -1760,7 +1794,7 @@ export function SurahPage() {
                               >
                                 <div className="flex items-center gap-1.5">
                                   <span
-                                    className={`quran-word-arabic font-arabic text-xl sm:text-2xl ${
+                                    className={`quran-word-arabic font-arabic text-xl sm:text-2xl leading-[1.7] pb-0.5 ${
                                       isActiveWord
                                         ? "text-blue-700 dark:text-sky-300"
                                         : "text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA]"
@@ -1770,16 +1804,25 @@ export function SurahPage() {
                                   >
                                     {word.arabic_word}
                                   </span>
-                                  {word.audio_url && (
+                                  {(canonicalWordAudio || word.audio_url) && (
                                     <button
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        playWordAudio(word.audio_url);
+                                        playWordAudio(
+                                          canonicalWordAudio,
+                                          word.audio_url,
+                                          wordKey
+                                        );
                                       }}
                                       title={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
                                       aria-label={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
-                                      className="rounded-full p-1 text-emerald-700/75 hover:bg-emerald-700/12 hover:text-emerald-800 dark:text-[#E0CEBA]/75 dark:hover:bg-white/15 dark:hover:text-[#E0CEBA] transition-colors cursor-pointer"
+                                      data-testid={`wbw-speaker-${ayah.ayah_number}-${word.word_position}`}
+                                      className={`rounded-full p-1 transition-colors cursor-pointer ${
+                                        isSpeakingThisWord
+                                          ? "bg-blue-600/15 text-blue-700 dark:bg-sky-400/20 dark:text-sky-300 animate-pulse"
+                                          : "text-emerald-700/75 hover:bg-emerald-700/12 hover:text-emerald-800 dark:text-[#E0CEBA]/75 dark:hover:bg-white/15 dark:hover:text-[#E0CEBA]"
+                                      }`}
                                     >
                                       <Volume2 className="h-3.5 w-3.5" />
                                     </button>
@@ -1788,7 +1831,7 @@ export function SurahPage() {
 
                               {(readingPrefs.showTransliterationBn ||
                                 readingPrefs.showTransliteration) && (
-                                <div className="mt-1 space-y-0.5">
+                                <div className="mt-1.5 space-y-0.5">
                                   {lang === "en" ? (
                                     <>
                                       {readingPrefs.showTransliteration && word.transliteration && (
