@@ -65,7 +65,7 @@ function getEdgeCache(): Cache | null {
   return null;
 }
 
-const EDGE_CACHE_VERSION = "2";
+const EDGE_CACHE_VERSION = "3";
 
 function normalizeCacheUrl(rawUrl: string): string {
   const url = new URL(rawUrl);
