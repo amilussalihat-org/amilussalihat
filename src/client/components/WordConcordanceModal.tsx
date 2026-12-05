@@ -740,7 +740,7 @@ export function WordConcordanceModal({
                             type="button"
                             onClick={() => selectRoot(hit.rootId)}
                             data-testid={`root-hit-${hit.cleanRoot}`}
-                            className={`flex flex-col justify-between gap-1.5 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
+                            className={`flex flex-col justify-between gap-2 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
                               isSelected
                                 ? "border-emerald-700 bg-emerald-700/10 dark:border-[#E0CEBA] dark:bg-white/10"
                                 : "border-[var(--border-soft)] bg-[var(--bg-surface)] hover:border-emerald-600/40 dark:hover:border-[#E0CEBA]/40"
@@ -748,7 +748,7 @@ export function WordConcordanceModal({
                           >
                             <div className="flex items-start justify-between gap-2">
                               <span
-                                className="font-arabic text-xl font-bold text-emerald-800 dark:text-[#E0CEBA]"
+                                className="font-arabic text-xl leading-[1.85] pb-0.5 font-bold text-emerald-800 dark:text-[#E0CEBA]"
                                 dir="rtl"
                                 lang="ar"
                               >
@@ -819,7 +819,7 @@ export function WordConcordanceModal({
                                 ? `lemma-hit-${hit.cleanWord}`
                                 : `word-hit-${hit.cleanWord}`
                             }
-                            className={`flex flex-col justify-between gap-1.5 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
+                            className={`flex flex-col justify-between gap-2 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
                               isSelected
                                 ? "border-emerald-700 bg-emerald-700/10 dark:border-[#E0CEBA] dark:bg-white/10"
                                 : "border-[var(--border-soft)] bg-[var(--bg-surface)] hover:border-emerald-600/40 dark:hover:border-[#E0CEBA]/40"
@@ -827,7 +827,7 @@ export function WordConcordanceModal({
                           >
                             <div className="flex items-start justify-between gap-2">
                               <span
-                                className="font-arabic text-xl font-bold text-emerald-800 dark:text-[#E0CEBA]"
+                                className="font-arabic text-xl leading-[1.85] pb-0.5 font-bold text-emerald-800 dark:text-[#E0CEBA]"
                                 dir="rtl"
                                 lang="ar"
                               >
@@ -876,10 +876,10 @@ export function WordConcordanceModal({
                   data-testid="active-root-inspector"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-1">
+                    <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center gap-2.5">
                         <span
-                          className="font-arabic text-3xl font-bold text-emerald-800 dark:text-[#E0CEBA]"
+                          className="font-arabic text-3xl leading-[2.0] pb-1 font-bold text-emerald-800 dark:text-[#E0CEBA]"
                           dir="rtl"
                           lang="ar"
                         >
@@ -890,7 +890,7 @@ export function WordConcordanceModal({
                         </span>
                       </div>
                       {activeRootDetail.primaryMeaningsBn && (
-                        <p className="font-bengali text-sm font-medium text-[var(--text-primary)]">
+                        <p className="pt-1 font-bengali text-sm font-medium text-[var(--text-primary)]">
                           {activeRootDetail.primaryMeaningsBn}
                         </p>
                       )}
@@ -1021,10 +1021,10 @@ export function WordConcordanceModal({
                   data-testid="active-lemma-inspector"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-1">
+                    <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center gap-2.5">
                         <span
-                          className="font-arabic text-3xl font-bold text-emerald-800 dark:text-[#E0CEBA]"
+                          className="font-arabic text-3xl leading-[2.0] pb-1 font-bold text-emerald-800 dark:text-[#E0CEBA]"
                           dir="rtl"
                           lang="ar"
                         >
@@ -1054,7 +1054,7 @@ export function WordConcordanceModal({
                           </button>
                         )}
                       </div>
-                      <p className="font-bengali text-sm font-medium text-[var(--text-primary)]">
+                      <p className="pt-1 font-bengali text-sm font-medium text-[var(--text-primary)]">
                         {lang === "en"
                           ? activeLemmaView.info.meaningEn || activeLemmaView.info.meaningBn
                           : activeLemmaView.info.meaningBn || activeLemmaView.info.meaningEn}
@@ -1148,10 +1148,10 @@ export function WordConcordanceModal({
                   className="rounded-2xl border border-emerald-700/20 bg-[var(--bg-subtle)]/45 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 dark:border-[#E0CEBA]/25"
                   data-testid="active-word-inspector"
                 >
-                  <div className="space-y-1">
+                  <div className="space-y-2.5">
                     <div className="flex flex-wrap items-center gap-2.5">
                       <span
-                        className="font-arabic text-3xl font-bold text-emerald-800 dark:text-[#E0CEBA]"
+                        className="font-arabic text-3xl leading-[2.0] pb-1 font-bold text-emerald-800 dark:text-[#E0CEBA]"
                         dir="rtl"
                         lang="ar"
                       >
@@ -1166,10 +1166,10 @@ export function WordConcordanceModal({
                         <button
                           type="button"
                           onClick={() => selectLemma(activeExactWordView.lemmaId)}
-                          className="inline-flex items-center gap-1 rounded-full border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:text-[#E0CEBA] hover:border-emerald-600/50 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1 text-xs font-semibold text-emerald-800 dark:text-[#E0CEBA] hover:border-emerald-600/50 cursor-pointer"
                         >
                           <span>{t("মূল শব্দ:", "Base:")}</span>
-                          <span className="font-arabic text-sm" dir="rtl">
+                          <span className="font-arabic text-sm leading-relaxed" dir="rtl">
                             {activeExactWordView.lemmaDisplay}
                           </span>
                         </button>
@@ -1178,16 +1178,16 @@ export function WordConcordanceModal({
                         <button
                           type="button"
                           onClick={() => selectRoot(activeExactWordView.rootId)}
-                          className="inline-flex items-center gap-1 rounded-full border border-emerald-700/25 bg-emerald-700/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-emerald-700/25 bg-emerald-700/10 px-3 py-1 text-xs font-semibold text-emerald-800 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
                         >
                           <span>{t("রুট:", "Root:")}</span>
-                          <span className="font-arabic text-sm" dir="rtl">
+                          <span className="font-arabic text-sm leading-relaxed" dir="rtl">
                             {activeExactWordView.rootFormatted}
                           </span>
                         </button>
                       )}
                     </div>
-                    <p className="font-bengali text-sm font-medium text-[var(--text-primary)]">
+                    <p className="pt-1 font-bengali text-sm font-medium text-[var(--text-primary)]">
                       {lang === "en"
                         ? activeExactWordView.meaningEn || activeExactWordView.meaningBn
                         : activeExactWordView.meaningBn || activeExactWordView.meaningEn}
