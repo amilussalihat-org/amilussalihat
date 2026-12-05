@@ -266,6 +266,30 @@ export function SurahPage() {
     }
   }, [surahNum, targetAyahParam]);
 
+  const scrollAyahToVisibleTop = useCallback(
+    (ayahNumber: number, onlyIfObscured = false) => {
+      const el = document.getElementById(`ayah-${ayahNumber}`);
+      if (!el) return;
+      const stickyBar = document.querySelector<HTMLElement>('[data-testid="sticky-surah-bar"]');
+      const safeTopClearance = stickyBar
+        ? Math.max(120, Math.ceil(stickyBar.getBoundingClientRect().bottom) + 12)
+        : window.innerWidth >= 1024
+          ? 144
+          : 172;
+      const rect = el.getBoundingClientRect();
+      if (
+        onlyIfObscured &&
+        rect.top >= safeTopClearance - 4 &&
+        rect.top <= window.innerHeight * 0.72
+      ) {
+        return;
+      }
+      const targetTop = Math.max(0, window.scrollY + rect.top - safeTopClearance);
+      window.scrollTo({ top: targetTop, behavior: "smooth" });
+    },
+    []
+  );
+
   // Once the target Surah's ayahs are rendered, ensure scroll sits cleanly at top or target ?ayah=N
   useEffect(() => {
     if (loading || surah?.surah_number !== surahNum) return;
@@ -274,16 +298,13 @@ export function SurahPage() {
     lastNavScrollKeyRef.current = navKey;
 
     if (targetAyahParam > 0) {
-      const el = document.getElementById(`ayah-${targetAyahParam}`);
-      if (el) {
-        window.setTimeout(() => {
-          el.scrollIntoView({ behavior: "smooth", block: "start" });
-        }, 120);
-      }
+      window.setTimeout(() => {
+        scrollAyahToVisibleTop(targetAyahParam, false);
+      }, 120);
     } else {
       window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     }
-  }, [loading, surah?.surah_number, surahNum, targetAyahParam]);
+  }, [loading, surah?.surah_number, surahNum, targetAyahParam, scrollAyahToVisibleTop]);
 
   const playAyahByNumber = useCallback(
     async (ayahNumber: number, scrollToView = false, candidateIdx = 0) => {
@@ -334,12 +355,8 @@ export function SurahPage() {
         });
       }
 
-      if (scrollToView) {
-        document.getElementById(`ayah-${ayahNumber}`)?.scrollIntoView({
-          behavior: "smooth",
-          block: "center",
-        });
-      }
+      // Keep the Main Arabic text & Word-by-Word cards cleanly below the sticky Surah bar
+      scrollAyahToVisibleTop(ayahNumber, !scrollToView);
 
       const audio = new Audio(url);
       audio.preload = "auto";
@@ -412,7 +429,7 @@ export function SurahPage() {
         }
       }
     },
-    [surahNum, stopAyahAudio, t]
+    [surahNum, stopAyahAudio, scrollAyahToVisibleTop, t]
   );
 
   const togglePlayAyah = useCallback(
@@ -442,7 +459,7 @@ export function SurahPage() {
     }
     const first = ayahs[0];
     if (first) {
-      void playAyahByNumber(first.ayah_number, false, 0);
+      void playAyahByNumber(first.ayah_number, true, 0);
     }
   }, [ayahs, playingAyahNum, playAyahByNumber, togglePlayAyah]);
 
@@ -493,15 +510,12 @@ export function SurahPage() {
     (targetSurah: number, targetAyah: number) => {
       setSelectedWordTarget(null);
       if (targetSurah === surahNum) {
-        const el = document.getElementById(`ayah-${targetAyah}`);
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "start" });
-          return;
-        }
+        scrollAyahToVisibleTop(targetAyah, false);
+        return;
       }
       navigate(`/surah/${targetSurah}?ayah=${targetAyah}`);
     },
-    [navigate, surahNum]
+    [navigate, surahNum, scrollAyahToVisibleTop]
   );
 
   const toggleBookmark = async (ayah: Ayah) => {
@@ -1181,10 +1195,10 @@ export function SurahPage() {
                             aria-label="Jump to Ayah"
                             value={targetAyahParam > 0 ? String(targetAyahParam) : ""}
                             onChange={(e) => {
-                              const val = e.target.value;
-                              if (!val) return;
-                              const el = document.getElementById(`ayah-${val}`);
-                              el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                              const val = Number.parseInt(e.target.value, 10);
+                              if (Number.isInteger(val) && val > 0) {
+                                scrollAyahToVisibleTop(val, false);
+                              }
                             }}
                             className="max-w-[116px] sm:max-w-none rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1.5 text-xs text-[var(--text-primary)]"
                           >
@@ -1380,18 +1394,7 @@ export function SurahPage() {
                           : "hover:text-emerald-700 dark:hover:text-[#E0CEBA]"
                       }`}
                     >
-                      {isPlayingThis && activeWordPos !== null
-                        ? tokenizeArabicTextWithPositions(ayah.arabic_text).map((tok, idx) => (
-                            <span
-                              key={idx}
-                              className={
-                                tok.wordPos === activeWordPos ? "quran-inline-word-active" : undefined
-                              }
-                            >
-                              {tok.text}{" "}
-                            </span>
-                          ))
-                        : `${ayah.arabic_text} `}
+                      {ayah.arabic_text}{" "}
                       <button
                         type="button"
                         onClick={() => togglePlayAyah(ayah.ayah_number)}
@@ -1662,10 +1665,9 @@ export function SurahPage() {
                         lang="ar"
                         dir="rtl"
                       >
-                        {(isPlayingThis && activeWordPos !== null) || !readingPrefs.showWordByWord
+                        {!readingPrefs.showWordByWord
                           ? tokenizeArabicTextWithPositions(ayah.arabic_text).map((tok, idx) => {
                               const pos = tok.wordPos;
-                              const isActiveToken = isPlayingThis && pos === activeWordPos;
                               return pos !== null ? (
                                 <span
                                   key={idx}
@@ -1682,9 +1684,7 @@ export function SurahPage() {
                                     "শব্দ ও রুট বিশ্লেষণ দেখতে ক্লিক করুন",
                                     "Click to view word & root occurrences"
                                   )}
-                                  className={`cursor-pointer transition-colors hover:text-emerald-700 dark:hover:text-[#E0CEBA] ${
-                                    isActiveToken ? "quran-inline-word-active" : ""
-                                  }`}
+                                  className="cursor-pointer transition-colors hover:text-emerald-700 dark:hover:text-[#E0CEBA]"
                                 >
                                   {tok.text}{" "}
                                 </span>
