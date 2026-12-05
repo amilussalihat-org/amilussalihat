@@ -860,6 +860,36 @@ export function Header() {
             </div>
 
             <div className="max-h-[65vh] overflow-y-auto p-4 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/55 px-3.5 py-2.5">
+                <span className="font-bengali text-xs font-medium text-[var(--text-secondary)]">
+                  {t(
+                    "রুট অথবা আরবি মূল শব্দ দিয়ে কুরআন খুঁজতে চান?",
+                    "Explore Quran by Arabic Root or Base Word?"
+                  )}
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchOpen(false);
+                      navigate("/quran?explorer=root");
+                    }}
+                    className="btn-logo inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-semibold cursor-pointer"
+                  >
+                    <span className="font-bengali">{t("রুট অনুসন্ধান", "By Root")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchOpen(false);
+                      navigate("/quran?explorer=lemma");
+                    }}
+                    className="btn-logo-outline inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-semibold cursor-pointer"
+                  >
+                    <span className="font-bengali">{t("মূল শব্দ খুঁজুন", "Base Word")}</span>
+                  </button>
+                </div>
+              </div>
               {!searchQuery.trim() && (
                 <div className="text-xs text-[var(--text-secondary)] space-y-2">
                   <p className="font-medium text-[var(--text-primary)]">

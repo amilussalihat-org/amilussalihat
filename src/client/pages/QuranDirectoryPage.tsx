@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, Bookmark, BookOpen, Search, Sparkles } from "lucide-react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowRight, Bookmark, BookOpen, GitBranch, Layers, Search, Sparkles } from "lucide-react";
 import type { QuranSearchResult, Surah } from "../../shared/types";
+import { WordConcordanceModal } from "../components/WordConcordanceModal";
 import { useApp } from "../context/AppContext";
 import { localizeDigits, translateSurahNameBnToEn } from "../lib/auto-translate";
 import { apiFetch } from "../lib/api";
@@ -33,6 +34,31 @@ export function QuranDirectoryPage() {
     nameEn?: string;
   } | null>(null);
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialExplorer = searchParams.get("explorer");
+  const [explorerOpen, setExplorerOpen] = useState(
+    initialExplorer === "root" || initialExplorer === "lemma" || initialExplorer === "word"
+  );
+  const [explorerTab, setExplorerTab] = useState<"root" | "lemma" | "word">(
+    initialExplorer === "lemma" || initialExplorer === "word" ? initialExplorer : "root"
+  );
+
+  useEffect(() => {
+    const mode = searchParams.get("explorer");
+    if (mode === "root" || mode === "lemma" || mode === "word") {
+      setExplorerTab(mode);
+      setExplorerOpen(true);
+    }
+  }, [searchParams]);
+
+  const closeExplorer = () => {
+    setExplorerOpen(false);
+    if (searchParams.has("explorer")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("explorer");
+      setSearchParams(next, { replace: true });
+    }
+  };
 
   useEffect(() => {
     try {
@@ -173,6 +199,38 @@ export function QuranDirectoryPage() {
               ))}
             </div>
           )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => {
+              setExplorerTab("root");
+              setExplorerOpen(true);
+            }}
+            data-testid="directory-open-root-explorer"
+            className="btn-logo inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold shadow-sm cursor-pointer"
+          >
+            <GitBranch className="h-3.5 w-3.5" />
+            <span className="font-bengali">
+              {t("রুট অনুযায়ী খুঁজুন (১,৬৪২ রুট)", "Explore by Root (1,642 Roots)")}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setExplorerTab("lemma");
+              setExplorerOpen(true);
+            }}
+            data-testid="directory-open-lemma-explorer"
+            className="btn-logo-outline inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold cursor-pointer"
+          >
+            <Layers className="h-3.5 w-3.5" />
+            <span className="font-bengali">
+              {t("মূল শব্দ খুঁজুন (৫,০৩৬ শব্দ)", "Search Base Word (5,036 Lemmas)")}
+            </span>
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -328,6 +386,14 @@ export function QuranDirectoryPage() {
           </div>
         )}
       </section>
+
+      <WordConcordanceModal
+        isOpen={explorerOpen}
+        selectedWord={null}
+        surahs={surahs}
+        initialTab={explorerTab}
+        onClose={closeExplorer}
+      />
     </div>
   );
 }

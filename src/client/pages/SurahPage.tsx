@@ -9,6 +9,7 @@ import {
   Copy,
   Edit3,
   Eye,
+  GitBranch,
   List,
   Loader2,
   Minus,
@@ -71,6 +72,7 @@ export function SurahPage() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<Set<string>>(new Set());
   const [selectedWordTarget, setSelectedWordTarget] = useState<SelectedWordTarget | null>(null);
+  const [standaloneExplorerTab, setStandaloneExplorerTab] = useState<"root" | "lemma" | null>(null);
   const [playingAyahNum, setPlayingAyahNum] = useState<number | null>(null);
   const [isAudioPaused, setIsAudioPaused] = useState(false);
   const [audioLoadingAyah, setAudioLoadingAyah] = useState<number | null>(null);
@@ -1312,6 +1314,18 @@ export function SurahPage() {
                       </>
                     )}
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setStandaloneExplorerTab("root")}
+                    data-testid="surah-open-root-explorer"
+                    className="btn-logo-outline inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-all cursor-pointer"
+                  >
+                    <GitBranch className="h-3.5 w-3.5" />
+                    <span className="font-bengali">
+                      {t("রুট ও মূল শব্দ খুঁজুন", "Root & Word Search")}
+                    </span>
+                  </button>
                 </div>
               )}
 
@@ -2063,9 +2077,14 @@ export function SurahPage() {
 
       {/* Word & Root Occurrences Explorer Modal */}
       <WordConcordanceModal
+        isOpen={Boolean(selectedWordTarget) || standaloneExplorerTab !== null}
         selectedWord={selectedWordTarget}
+        initialTab={standaloneExplorerTab ?? "root"}
         surahs={allSurahs}
-        onClose={() => setSelectedWordTarget(null)}
+        onClose={() => {
+          setSelectedWordTarget(null);
+          setStandaloneExplorerTab(null);
+        }}
         onJumpToAyah={handleJumpFromConcordance}
         onPlayWordAudio={playWordAudio}
       />

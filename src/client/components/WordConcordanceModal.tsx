@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
+  ArrowUpRight,
   BookOpen,
-  ExternalLink,
+  ChevronLeft,
+  ChevronRight,
+  Filter,
   GitBranch,
+  Layers,
   Loader2,
   Search,
   Sparkles,
+  Tag,
   Volume2,
   X,
 } from "lucide-react";
@@ -15,10 +21,20 @@ import { apiFetch } from "../lib/api";
 import { localizeDigits } from "../lib/auto-translate";
 import { tokenizeArabicTextWithPositions } from "../lib/quran-audio";
 import {
-  type WordConcordanceResult,
-  grammarBnToEn,
+  ARABIC_ROOT_ALPHABET,
+  buildSummaryFromCodes,
+  cleanArabicForConcordance,
+  compileConcordanceIndex,
+  getDerivedFormsForLemma,
+  getRootDetail,
   loadQuranConcordance,
   lookupWordAndRootConcordance,
+  searchLemmasAndWords,
+  searchRoots,
+  type ConcordanceDataset,
+  type ConcordanceSummary,
+  type DerivedFormSummary,
+  type DerivedLemmaSummary,
 } from "../lib/quran-concordance";
 
 export interface SelectedWordTarget {
@@ -33,471 +49,1366 @@ export interface SelectedWordTarget {
   audioUrl?: string;
 }
 
-interface AyahTranslationPreview {
-  verse_key: string;
-  surah_number: number;
-  ayah_number: number;
-  translation_bn: string;
-  translation_en: string;
-  amilus_bn?: string;
-  amilus_en?: string;
-}
-
-interface WordConcordanceModalProps {
+export interface WordConcordanceModalProps {
+  isOpen?: boolean;
   selectedWord: SelectedWordTarget | null;
-  surahs: Surah[];
+  surahs?: Surah[];
+  initialTab?: "root" | "lemma" | "word";
   onClose: () => void;
-  onJumpToAyah: (surahNumber: number, ayahNumber: number) => void;
+  onJumpToAyah?: (surahNumber: number, ayahNumber: number) => void;
   onPlayWordAudio?: (audioUrl: string) => void;
 }
 
+interface AyahTranslationPreview {
+  verse_key: string;
+  translation_bn?: string;
+  translation_en?: string;
+}
+
+type ExplorerTab = "root" | "lemma" | "word";
+
 const PAGE_SIZE = 20;
 
+const QUICK_SEARCH_EXAMPLES: Array<{
+  tab: ExplorerTab;
+  query: string;
+  labelBn: string;
+  labelEn: string;
+}> = [
+  { tab: "root", query: "رحم", labelBn: "ر ح م (দয়া)", labelEn: "r-ḥ-m (Mercy)" },
+  { tab: "root", query: "علم", labelBn: "ع ل م (জ্ঞান)", labelEn: "ʿ-l-m (Knowledge)" },
+  { tab: "root", query: "صلو", labelBn: "ص ل و (সালাত)", labelEn: "ṣ-l-w (Prayer)" },
+  { tab: "lemma", query: "الله", labelBn: "الله (আল্লাহ)", labelEn: "Allah" },
+  { tab: "lemma", query: "كتاب", labelBn: "كتاب (কিতাব)", labelEn: "Kitab (Book)" },
+  { tab: "lemma", query: "রিজিক", labelBn: "রিজিক", labelEn: "Provision" },
+];
+
 export function WordConcordanceModal({
+  isOpen,
   selectedWord,
-  surahs,
+  surahs = [],
+  initialTab = "root",
   onClose,
   onJumpToAyah,
   onPlayWordAudio,
 }: WordConcordanceModalProps) {
   const { lang, t } = useApp();
-  const [activeTab, setActiveTab] = useState<"word" | "root">("word");
-  const [filterText, setFilterText] = useState("");
-  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
-  const [indexLoading, setIndexLoading] = useState(false);
-  const [indexError, setIndexError] = useState<string | null>(null);
-  const [result, setResult] = useState<WordConcordanceResult | null>(null);
-  const [translationsByKey, setTranslationsByKey] = useState<Record<string, AyahTranslationPreview>>({});
-  const [translationsLoading, setTranslationsLoading] = useState(false);
+  const navigate = useNavigate();
 
-  const surahMap = useMemo(
-    () => new Map(surahs.map((s) => [s.surah_number, s])),
-    [surahs]
-  );
+  const modalVisible = isOpen ?? Boolean(selectedWord);
 
-  // Close on Escape key
+  const [dataset, setDataset] = useState<ConcordanceDataset | null>(null);
+  const [loadingDataset, setLoadingDataset] = useState(false);
+  const [datasetError, setDatasetError] = useState<string | null>(null);
+  const [fetchedSurahs, setFetchedSurahs] = useState<Surah[]>([]);
+
+  const [activeTab, setActiveTab] = useState<ExplorerTab>(initialTab);
+  const [browseOpen, setBrowseOpen] = useState<boolean>(!selectedWord);
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [letterFilter, setLetterFilter] = useState<string>("");
+
+  // Interactive overrides when searching or drilling down
+  const [manualRootId, setManualRootId] = useState<number | null>(null);
+  const [rootDerivedLemmaId, setRootDerivedLemmaId] = useState<number | null>(null);
+  const [manualLemmaId, setManualLemmaId] = useState<number | null>(null);
+  const [lemmaFormId, setLemmaFormId] = useState<number | null>(null);
+  const [manualFormId, setManualFormId] = useState<number | null>(null);
+  const [manualCleanWord, setManualCleanWord] = useState<string>("");
+
+  const [surahFilter, setSurahFilter] = useState<number | "all">("all");
+  const [page, setPage] = useState<number>(1);
+  const [translationsByKey, setTranslationsByKey] = useState<
+    Record<string, AyahTranslationPreview>
+  >({});
+  const [loadingTranslations, setLoadingTranslations] = useState(false);
+
+  const surahsMap = useMemo(() => {
+    const list = surahs.length > 0 ? surahs : fetchedSurahs;
+    const map = new Map<number, Surah>();
+    for (const s of list) map.set(s.surah_number, s);
+    return map;
+  }, [surahs, fetchedSurahs]);
+
+  // Sync modal state when opened or target word changes
   useEffect(() => {
-    if (!selectedWord) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedWord, onClose]);
+    if (!modalVisible) return;
+    setPage(1);
+    setSurahFilter("all");
+    setRootDerivedLemmaId(null);
+    setLemmaFormId(null);
 
-  // Load static concordance index & compute word + root occurrences when word changes
-  useEffect(() => {
-    if (!selectedWord) {
-      setResult(null);
-      return;
+    if (selectedWord) {
+      setManualRootId(null);
+      setManualLemmaId(null);
+      setManualFormId(null);
+      setManualCleanWord("");
+      setBrowseOpen(false);
+      setActiveTab(initialTab);
+    } else {
+      setBrowseOpen(true);
+      setActiveTab(initialTab);
     }
+  }, [modalVisible, selectedWord, initialTab]);
 
-    let cancelled = false;
-    setActiveTab("word");
-    setFilterText("");
-    setVisibleLimit(PAGE_SIZE);
-    setIndexLoading(true);
-    setIndexError(null);
-
-    void loadQuranConcordance()
-      .then((dataset) => {
-        if (cancelled) return;
-        const computed = lookupWordAndRootConcordance(
-          dataset,
-          selectedWord.surahNumber,
-          selectedWord.ayahNumber,
-          selectedWord.wordPosition,
-          selectedWord.arabicWord
-        );
-        setResult(computed);
+  // Load static concordance dataset once into browser RAM (0 D1 reads)
+  useEffect(() => {
+    if (!modalVisible || dataset) return;
+    let active = true;
+    setLoadingDataset(true);
+    setDatasetError(null);
+    loadQuranConcordance()
+      .then((d) => {
+        if (active) setDataset(d);
       })
       .catch((err) => {
-        if (cancelled) return;
-        setIndexError(
-          err instanceof Error
-            ? err.message
-            : t(
-                "শব্দ ও রুট ইনডেক্স লোড করা যায়নি।",
-                "Failed to load Quran word & root index."
-              )
-        );
+        if (active) {
+          setDatasetError(
+            err instanceof Error ? err.message : "Failed to load Quran concordance dataset."
+          );
+        }
       })
       .finally(() => {
-        if (!cancelled) setIndexLoading(false);
+        if (active) setLoadingDataset(false);
       });
-
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [selectedWord, t]);
+  }, [modalVisible, dataset]);
 
-  const activeList = useMemo(() => {
-    if (!result) return [];
-    const base = activeTab === "root" && result.root ? result.rootOccurrences : result.wordOccurrences;
-    const q = filterText.trim().toLowerCase();
-    if (!q) return base;
-
-    return base.filter((occ) => {
-      if (occ.verseKey.includes(q) || String(occ.surahNumber) === q) return true;
-      const s = surahMap.get(occ.surahNumber);
-      if (!s) return false;
-      return (
-        s.name_bengali.toLowerCase().includes(q) ||
-        s.name_simple.toLowerCase().includes(q) ||
-        s.name_english.toLowerCase().includes(q)
-      );
-    });
-  }, [result, activeTab, filterText, surahMap]);
-
-  const visibleOccurrences = useMemo(
-    () => activeList.slice(0, visibleLimit),
-    [activeList, visibleLimit]
-  );
-
-  // Batch fetch Bengali/English translations only for visible Ayahs missing in cache
+  // Load cached Surah names only when caller didn't supply them
   useEffect(() => {
-    if (!selectedWord || visibleOccurrences.length === 0) return;
+    if (!modalVisible || surahs.length > 0 || fetchedSurahs.length > 0) return;
+    let active = true;
+    apiFetch<{ surahs: Surah[] }>("/api/surahs")
+      .then((res) => {
+        if (active && Array.isArray(res.surahs)) {
+          setFetchedSurahs(res.surahs);
+        }
+      })
+      .catch(() => {
+        // Fallback to numeric labels gracefully
+      });
+    return () => {
+      active = false;
+    };
+  }, [modalVisible, surahs.length, fetchedSurahs.length]);
 
-    const missingKeys = visibleOccurrences
-      .map((o) => o.verseKey)
-      .filter((k) => !(k in translationsByKey));
+  // Close on Escape
+  useEffect(() => {
+    if (!modalVisible) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modalVisible, onClose]);
 
+  // Resolve clicked word from Surah WBW card using exact location (or cleanWord fallback)
+  const wordBaseline = useMemo(() => {
+    if (!dataset || !selectedWord) return null;
+    return lookupWordAndRootConcordance(dataset, {
+      cleanWord: cleanArabicForConcordance(selectedWord.arabicWord),
+      surahNumber: selectedWord.surahNumber,
+      ayahNumber: selectedWord.ayahNumber,
+      wordPosition: selectedWord.wordPosition,
+    });
+  }, [dataset, selectedWord]);
+
+  // If clicked word is a particle without a root (e.g. مِن / في), default smoothly to Base Word tab
+  useEffect(() => {
+    if (!modalVisible || !selectedWord || !wordBaseline) return;
+    if (
+      manualRootId === null &&
+      manualLemmaId === null &&
+      manualFormId === null &&
+      !manualCleanWord &&
+      (!wordBaseline.rootInfo || wordBaseline.rootInfo.id < 0)
+    ) {
+      setActiveTab("lemma");
+    }
+  }, [modalVisible, selectedWord, wordBaseline, manualRootId, manualLemmaId, manualFormId, manualCleanWord]);
+
+  const effectiveRootId = useMemo(() => {
+    if (manualRootId !== null) return manualRootId;
+    return wordBaseline?.rootInfo?.id ?? null;
+  }, [manualRootId, wordBaseline]);
+
+  const effectiveLemmaId = useMemo(() => {
+    if (manualLemmaId !== null) return manualLemmaId;
+    return wordBaseline?.lemmaInfo?.lemmaId ?? null;
+  }, [manualLemmaId, wordBaseline]);
+
+  // Live GTAF Root & Word Search Hits
+  const rootSearchHits = useMemo(() => {
+    if (!dataset || activeTab !== "root") return [];
+    return searchRoots(dataset, searchQuery, letterFilter || undefined, 72);
+  }, [dataset, activeTab, searchQuery, letterFilter]);
+
+  const wordSearchHits = useMemo(() => {
+    if (!dataset || activeTab === "root") return [];
+    return searchLemmasAndWords(
+      dataset,
+      searchQuery,
+      activeTab === "lemma" ? "lemma" : "word",
+      60
+    );
+  }, [dataset, activeTab, searchQuery]);
+
+  const numericSurahFilter = surahFilter === "all" ? undefined : surahFilter;
+
+  const activeRootDetail = useMemo(() => {
+    if (!dataset || effectiveRootId === null || effectiveRootId < 0) return null;
+    return getRootDetail(dataset, effectiveRootId, rootDerivedLemmaId, numericSurahFilter);
+  }, [dataset, effectiveRootId, rootDerivedLemmaId, numericSurahFilter]);
+
+  const activeLemmaView = useMemo(() => {
+    if (!dataset || effectiveLemmaId === null || effectiveLemmaId < 0) return null;
+    const idx = compileConcordanceIndex(dataset);
+    const tuple = dataset.l[effectiveLemmaId];
+    if (!tuple) return null;
+    const forms: DerivedFormSummary[] = getDerivedFormsForLemma(dataset, effectiveLemmaId);
+    const validFormId =
+      lemmaFormId !== null && forms.some((f) => f.formId === lemmaFormId) ? lemmaFormId : null;
+    const codes =
+      validFormId !== null
+        ? idx.formOcc[validFormId] || []
+        : idx.lemmaOcc[effectiveLemmaId] || [];
+    const summary: ConcordanceSummary = buildSummaryFromCodes(dataset, codes, numericSurahFilter);
+    const rootId = tuple[2];
+    const rootTuple = rootId >= 0 ? dataset.r[rootId] : undefined;
+    const info: DerivedLemmaSummary = {
+      lemmaId: effectiveLemmaId,
+      cleanLemma: tuple[0],
+      displayLemma: tuple[1],
+      rootId,
+      transliteration: tuple[3],
+      meaningBn: tuple[4],
+      meaningEn: tuple[5],
+      occurrencesCount: idx.lemmaOcc[effectiveLemmaId]?.length || 0,
+      uniqueAyahsCount: idx.lemmaUniqueAyahs[effectiveLemmaId] || 0,
+    };
+    return {
+      info,
+      forms,
+      selectedFormId: validFormId,
+      rootFormatted: rootTuple?.[1] || "",
+      summary,
+    };
+  }, [dataset, effectiveLemmaId, lemmaFormId, numericSurahFilter]);
+
+  const activeExactWordView = useMemo(() => {
+    if (!dataset) return null;
+    const idx = compileConcordanceIndex(dataset);
+
+    if (manualFormId !== null && dataset.f[manualFormId]) {
+      const f = dataset.f[manualFormId];
+      const lemmaId = f[2];
+      const rootId = lemmaId >= 0 ? dataset.l[lemmaId]?.[2] ?? -1 : -1;
+      return {
+        displayArabic: f[1],
+        cleanWord: f[0],
+        transliteration: f[3],
+        meaningBn: f[4],
+        meaningEn: f[5],
+        lemmaId,
+        lemmaDisplay: lemmaId >= 0 ? dataset.l[lemmaId]?.[1] || "" : "",
+        rootId,
+        rootFormatted: rootId >= 0 ? dataset.r[rootId]?.[1] || "" : "",
+        summary: buildSummaryFromCodes(
+          dataset,
+          idx.formOcc[manualFormId] || [],
+          numericSurahFilter
+        ),
+      };
+    }
+
+    if (manualCleanWord) {
+      const codes = idx.wordOccByClean.get(manualCleanWord) || [];
+      const firstCode = codes[0];
+      const firstMeta =
+        firstCode !== undefined
+          ? dataset.m[Math.floor(firstCode / 1000)]?.[((firstCode % 1000) - 1) * 2] ?? -1
+          : -1;
+      const f = firstMeta >= 0 ? dataset.f[firstMeta] : undefined;
+      const lemmaId = f?.[2] ?? -1;
+      const rootId = lemmaId >= 0 ? dataset.l[lemmaId]?.[2] ?? -1 : -1;
+      return {
+        displayArabic: f?.[1] || manualCleanWord,
+        cleanWord: manualCleanWord,
+        transliteration: f?.[3] || "",
+        meaningBn: f?.[4] || "",
+        meaningEn: f?.[5] || "",
+        lemmaId,
+        lemmaDisplay: lemmaId >= 0 ? dataset.l[lemmaId]?.[1] || "" : "",
+        rootId,
+        rootFormatted: rootId >= 0 ? dataset.r[rootId]?.[1] || "" : "",
+        summary: buildSummaryFromCodes(dataset, codes, numericSurahFilter),
+      };
+    }
+
+    if (selectedWord && wordBaseline) {
+      const resolved = wordBaseline.locationResolved;
+      const cleanW = cleanArabicForConcordance(selectedWord.arabicWord);
+      const codes =
+        resolved && resolved.formId >= 0
+          ? idx.formOcc[resolved.formId] || []
+          : idx.wordOccByClean.get(cleanW) || [];
+      const lemmaId = resolved?.lemmaId ?? wordBaseline.lemmaInfo?.lemmaId ?? -1;
+      const rootId = resolved?.rootId ?? wordBaseline.rootInfo?.id ?? -1;
+      return {
+        displayArabic: resolved?.displayUthmani || selectedWord.arabicWord,
+        cleanWord: cleanW,
+        transliteration: resolved?.transliteration || selectedWord.transliteration || "",
+        meaningBn: selectedWord.meaningBn || resolved?.meaningBn || "",
+        meaningEn: selectedWord.meaningEn || resolved?.meaningEn || "",
+        lemmaId,
+        lemmaDisplay: lemmaId >= 0 ? dataset.l[lemmaId]?.[1] || "" : "",
+        rootId,
+        rootFormatted: rootId >= 0 ? dataset.r[rootId]?.[1] || "" : "",
+        summary: buildSummaryFromCodes(dataset, codes, numericSurahFilter),
+      };
+    }
+
+    return null;
+  }, [dataset, manualFormId, manualCleanWord, selectedWord, wordBaseline, numericSurahFilter]);
+
+  const activeSummary: ConcordanceSummary | null = useMemo(() => {
+    if (activeTab === "root") return activeRootDetail?.summary || null;
+    if (activeTab === "lemma") return activeLemmaView?.summary || null;
+    return activeExactWordView?.summary || null;
+  }, [activeTab, activeRootDetail, activeLemmaView, activeExactWordView]);
+
+  const totalItems = activeSummary?.items.length || 0;
+  const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
+  const clampedPage = Math.min(page, totalPages);
+
+  const visibleItems = useMemo(() => {
+    if (!activeSummary) return [];
+    const start = (clampedPage - 1) * PAGE_SIZE;
+    return activeSummary.items.slice(start, start + PAGE_SIZE);
+  }, [activeSummary, clampedPage]);
+
+  // Batch-load Bengali & English translations ONLY for currently visible rows
+  useEffect(() => {
+    if (!modalVisible || visibleItems.length === 0) return;
+    const missingKeys = visibleItems
+      .map((item) => item.verseKey)
+      .filter((k) => !translationsByKey[k]);
     if (missingKeys.length === 0) return;
 
     let cancelled = false;
-    setTranslationsLoading(true);
-
-    const batches: string[][] = [];
-    for (let i = 0; i < missingKeys.length; i += 25) {
-      batches.push(missingKeys.slice(i, i + 25));
-    }
-
-    void Promise.all(
-      batches.map((chunk) =>
-        apiFetch<{ ayahs: AyahTranslationPreview[] }>(
-          `/api/ayahs/by-keys?keys=${encodeURIComponent(chunk.join(","))}`
-        )
-      )
+    setLoadingTranslations(true);
+    apiFetch<{ ayahs?: AyahTranslationPreview[] }>(
+      `/api/ayahs/by-keys?keys=${encodeURIComponent(missingKeys.join(","))}`
     )
-      .then((responses) => {
-        if (cancelled) return;
+      .then((res) => {
+        if (cancelled || !Array.isArray(res.ayahs)) return;
         setTranslationsByKey((prev) => {
           const next = { ...prev };
-          for (const res of responses) {
-            for (const item of res.ayahs ?? []) {
-              next[item.verse_key] = item;
-            }
+          for (const a of res.ayahs || []) {
+            next[a.verse_key] = a;
           }
           return next;
         });
       })
       .catch(() => {
-        // Arabic concordance results remain usable even if translation preview fails
+        // Non-blocking fallback
       })
       .finally(() => {
-        if (!cancelled) setTranslationsLoading(false);
+        if (!cancelled) setLoadingTranslations(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [selectedWord, visibleOccurrences, translationsByKey]);
+  }, [modalVisible, visibleItems, translationsByKey]);
 
-  if (!selectedWord) return null;
+  if (!modalVisible) return null;
 
-  const hasRoot = Boolean(result?.root && result.rootOccurrences.length > 0);
-  const remainingCount = Math.max(0, activeList.length - visibleOccurrences.length);
+  const goToAyah = (surahNum: number, ayahNum: number) => {
+    if (onJumpToAyah) {
+      onJumpToAyah(surahNum, ayahNum);
+    } else {
+      navigate(`/surah/${surahNum}?ayah=${ayahNum}`);
+      onClose();
+    }
+  };
+
+  const selectRoot = (rootId: number, derivedLemma: number | null = null) => {
+    setActiveTab("root");
+    setManualRootId(rootId);
+    setRootDerivedLemmaId(derivedLemma);
+    setSurahFilter("all");
+    setPage(1);
+    setBrowseOpen(false);
+  };
+
+  const selectLemma = (lemmaId: number) => {
+    setActiveTab("lemma");
+    setManualLemmaId(lemmaId);
+    setLemmaFormId(null);
+    setSurahFilter("all");
+    setPage(1);
+    setBrowseOpen(false);
+  };
+
+  const selectExactWord = (formId: number | undefined, cleanWord: string) => {
+    setActiveTab("word");
+    setManualFormId(formId ?? null);
+    setManualCleanWord(cleanWord);
+    setSurahFilter("all");
+    setPage(1);
+    setBrowseOpen(false);
+  };
+
+  const formatSurahOptionLabel = (surahNumber: number, count: number) => {
+    const s = surahsMap.get(surahNumber);
+    const numStr = localizeDigits(surahNumber, lang);
+    const countStr = localizeDigits(count, lang);
+    if (!s) return `${t("সূরা", "Surah")} ${numStr} (${countStr})`;
+    const name = lang === "en" ? s.name_simple : s.name_bengali;
+    return `${numStr}. ${name} (${countStr})`;
+  };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2 sm:p-4 backdrop-blur-xs"
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("কুরআনের রুট ও মূল শব্দ অনুসন্ধান", "Quran Root & Word Concordance")}
       data-testid="word-concordance-modal"
     >
       <div
-        className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden"
+        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header: Selected Word Metadata */}
-        <div className="relative border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/40 px-5 py-4 text-center shrink-0">
+        {/* Top Modal Header */}
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border-soft)] px-4 py-3.5 sm:px-6">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Sparkles className="h-4 w-4 text-emerald-700 dark:text-[#E0CEBA]" />
+              <h2 className="font-bengali text-base sm:text-lg font-bold text-[var(--text-primary)]">
+                {t("রুট ও মূল শব্দ অনুসন্ধান (Al-Quran Explorer)", "Root & Base Word Explorer")}
+              </h2>
+              <span className="rounded-full border border-emerald-700/20 bg-emerald-700/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA]">
+                {t("১,৬৪২ রুট • ৫,০৩৬ মূল শব্দ", "1,642 Roots • 5,036 Lemmas")}
+              </span>
+            </div>
+            <p className="font-bengali text-xs text-[var(--text-secondary)]">
+              {t(
+                "আরবি রুট (রুট-ভিত্তিক রূপান্তর), মূল শব্দ (লেম্মা) বা অর্থ দিয়ে পুরো কুরআনের আয়াত ও শব্দ বিশ্লেষণ খুঁজুন।",
+                "Search all 6,236 Quran verses by Arabic root + derived forms, base word (lemma), transliteration, or meaning."
+              )}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setBrowseOpen((v) => !v)}
+              data-testid="concordance-toggle-search"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                browseOpen
+                  ? "btn-logo"
+                  : "border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
+              }`}
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline font-bengali">
+                {browseOpen
+                  ? t("সার্চ লুকান", "Hide Search")
+                  : t("নতুন রুট/শব্দ খুঁজুন", "Search Root / Word")}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t("বন্ধ করুন", "Close")}
+              className="rounded-xl border border-[var(--border-soft)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* 3-Mode GTAF Tab Switcher */}
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/40 px-4 py-2.5 sm:px-6">
           <button
             type="button"
-            onClick={onClose}
-            aria-label={t("বন্ধ করুন", "Close")}
-            className="absolute right-4 top-4 rounded-xl border border-[var(--border-soft)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+            onClick={() => {
+              setActiveTab("root");
+              setPage(1);
+              setSurahFilter("all");
+              if (effectiveRootId === null || effectiveRootId < 0) setBrowseOpen(true);
+            }}
+            data-testid="concordance-tab-root"
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+              activeTab === "root"
+                ? "btn-logo shadow-xs"
+                : "border border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
           >
-            <X className="h-4 w-4" />
+            <GitBranch className="h-3.5 w-3.5" />
+            <span className="font-bengali">{t("রুট অনুযায়ী (By Root)", "By Root")}</span>
           </button>
 
-          <div className="flex flex-wrap items-center justify-center gap-2 mb-1.5 pr-8 pl-8">
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-700/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
-              {localizeDigits(selectedWord.surahNumber, lang)}:
-              {localizeDigits(selectedWord.ayahNumber, lang)} •{" "}
-              {t("শব্দ নং", "Word")} {localizeDigits(selectedWord.wordPosition, lang)}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("lemma");
+              setPage(1);
+              setSurahFilter("all");
+              if (effectiveLemmaId === null || effectiveLemmaId < 0) setBrowseOpen(true);
+            }}
+            data-testid="concordance-tab-lemma"
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+              activeTab === "lemma"
+                ? "btn-logo shadow-xs"
+                : "border border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            <span className="font-bengali">
+              {t("মূল শব্দ / লেম্মা (Base Word)", "Base Word (Lemma)")}
             </span>
+          </button>
 
-            {result?.grammarBn && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-                {lang === "en" ? grammarBnToEn(result.grammarBn) : result.grammarBn}
-              </span>
-            )}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("word");
+              setPage(1);
+              setSurahFilter("all");
+              if (!activeExactWordView) setBrowseOpen(true);
+            }}
+            data-testid="concordance-tab-word"
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+              activeTab === "word"
+                ? "btn-logo shadow-xs"
+                : "border border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Tag className="h-3.5 w-3.5" />
+            <span className="font-bengali">{t("হুবহু শব্দ (Exact Word)", "Exact Word")}</span>
+          </button>
 
-            {result?.rootFormatted && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-600/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA]">
-                <GitBranch className="h-3 w-3" />
-                <span>{t("রুট:", "Root:")}</span>
-                <span className="font-arabic text-sm leading-none" dir="rtl" lang="ar">
-                  {result.rootFormatted}
-                </span>
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center justify-center gap-3 my-1">
-            <h2
-              className="font-arabic text-3xl sm:text-4xl font-bold text-[var(--text-primary)]"
-              dir="rtl"
-              lang="ar"
+          {selectedWord?.audioUrl && onPlayWordAudio && (
+            <button
+              type="button"
+              onClick={() => onPlayWordAudio(selectedWord.audioUrl!)}
+              className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-emerald-700/25 bg-emerald-700/10 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-700/20 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
             >
-              {selectedWord.arabicWord}
-            </h2>
-            {selectedWord.audioUrl && onPlayWordAudio && (
-              <button
-                type="button"
-                onClick={() => onPlayWordAudio(selectedWord.audioUrl!)}
-                title={t("উচ্চারণ শুনুন", "Play pronunciation")}
-                aria-label={t("উচ্চারণ শুনুন", "Play pronunciation")}
-                className="btn-logo-outline inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs cursor-pointer"
-              >
-                <Volume2 className="h-3.5 w-3.5" />
-                <span>{t("শুনুন", "Listen")}</span>
-              </button>
-            )}
-          </div>
-
-          {(selectedWord.transliterationBn || selectedWord.transliteration) && (
-            <p className="text-xs text-amber-800 dark:text-[#E0CEBA] font-medium">
-              {lang === "en"
-                ? selectedWord.transliteration || selectedWord.transliterationBn
-                : `${selectedWord.transliterationBn || ""}${
-                    selectedWord.transliteration ? ` [${selectedWord.transliteration}]` : ""
-                  }`}
-            </p>
-          )}
-
-          {(selectedWord.meaningBn || selectedWord.meaningEn) && (
-            <p className="mt-1 font-bengali text-sm font-medium text-[var(--text-primary)]">
-              {lang === "en"
-                ? selectedWord.meaningEn || selectedWord.meaningBn
-                : `${selectedWord.meaningBn || ""}${
-                    selectedWord.meaningEn ? ` (${selectedWord.meaningEn})` : ""
-                  }`}
-            </p>
-          )}
-
-          {result?.rootMeaningBn && lang === "bn" && (
-            <p className="mt-1 font-bengali text-[11px] text-[var(--text-secondary)] max-w-xl mx-auto">
-              <Sparkles className="inline h-3 w-3 mr-1 text-emerald-700 dark:text-[#E0CEBA]" />
-              রুট-ভিত্তিক মৌলিক অর্থ: {result.rootMeaningBn}
-            </p>
+              <Volume2 className="h-3.5 w-3.5" />
+              <span className="font-bengali">{t("উচ্চারণ শুনুন", "Pronounce")}</span>
+            </button>
           )}
         </div>
 
-        {/* Mode Tabs: Exact Word vs By Root + Local Filter */}
-        <div className="border-b border-[var(--border-soft)] bg-[var(--bg-surface)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab("word");
-                setVisibleLimit(PAGE_SIZE);
-              }}
-              data-testid="concordance-tab-word"
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                activeTab === "word"
-                  ? "btn-logo"
-                  : "border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              <span className="font-bengali">
-                {t("এই শব্দ", "Exact Word")}
-                {result
-                  ? ` (${localizeDigits(result.wordTotalCount, lang)} ${t("বার", "×")} • ${localizeDigits(result.wordOccurrences.length, lang)} ${t("আয়াত", "ayahs")})`
-                  : ""}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              disabled={!hasRoot}
-              onClick={() => {
-                setActiveTab("root");
-                setVisibleLimit(PAGE_SIZE);
-              }}
-              data-testid="concordance-tab-root"
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                activeTab === "root"
-                  ? "btn-logo"
-                  : "border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <GitBranch className="h-3.5 w-3.5" />
-              <span className="font-bengali">
-                {t("রুট অনুযায়ী", "By Root")}
-                {result?.rootFormatted ? ` (${result.rootFormatted})` : ""}
-                {result && hasRoot
-                  ? ` — ${localizeDigits(result.rootTotalCount, lang)} ${t("বার", "×")} • ${localizeDigits(result.rootOccurrences.length, lang)} ${t("আয়াত", "ayahs")}`
-                  : ""}
-              </span>
-            </button>
-          </div>
-
-          <div className="relative flex-1 min-w-[170px] max-w-xs">
-            <Search className="h-3.5 w-3.5 text-[var(--text-secondary)] absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={filterText}
-              onChange={(e) => {
-                setFilterText(e.target.value);
-                setVisibleLimit(PAGE_SIZE);
-              }}
-              placeholder={t("সূরা নাম বা নম্বর (যেমন 2 বা বাকারা)...", "Filter by Surah name or #...")}
-              className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] pl-8 pr-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-emerald-600 dark:focus:border-white/50 focus:outline-none"
-            />
-          </div>
-        </div>
-
-        {/* Occurrences List */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 bg-[var(--bg-canvas)]/45">
-          {indexLoading ? (
-            <div className="py-12 flex flex-col items-center justify-center gap-2 text-sm text-[var(--text-secondary)]">
-              <Loader2 className="h-6 w-6 animate-spin text-emerald-700 dark:text-[#E0CEBA]" />
-              <span className="font-bengali">
+        {/* Scrollable Content Body */}
+        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-4">
+          {loadingDataset ? (
+            <div className="flex flex-col items-center justify-center py-16 gap-3 text-sm text-[var(--text-secondary)]">
+              <Loader2 className="h-7 w-7 animate-spin text-emerald-700 dark:text-[#E0CEBA]" />
+              <p className="font-bengali">
                 {t(
-                  "কুরআনের সব ৬,২৩৬ আয়াতে শব্দ ও রুট খোঁজা হচ্ছে...",
-                  "Loading Quran-wide word & root concordance..."
+                  "কুরআনের ১,৬৪২টি রুট ও ৭৭,৪২৯টি শব্দের সূচি লোড হচ্ছে...",
+                  "Loading Quran 1,642 roots & 77,429-word lexicon index..."
                 )}
-              </span>
+              </p>
             </div>
-          ) : indexError ? (
-            <div className="rounded-2xl border border-rose-500/30 bg-rose-500/5 p-6 text-center text-sm text-rose-600 dark:text-[#E0CEBA]">
-              {indexError}
-            </div>
-          ) : visibleOccurrences.length === 0 ? (
-            <div className="py-10 text-center text-sm text-[var(--text-secondary)] font-bengali">
-              {t(
-                "এই ফিল্টারে কোনো আয়াত পাওয়া যায়নি।",
-                "No matching Ayahs found for this filter."
-              )}
+          ) : datasetError ? (
+            <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-5 text-center text-sm text-red-700 dark:text-red-300">
+              {datasetError}
             </div>
           ) : (
             <>
-              {visibleOccurrences.map((occ) => {
-                const surahObj = surahMap.get(occ.surahNumber);
-                const preview = translationsByKey[occ.verseKey];
-                const tokens = tokenizeArabicTextWithPositions(occ.arabicText);
-                const matchedSet = new Set(occ.matchedPositions);
-                const bnTranslation = preview?.amilus_bn || preview?.translation_bn || "";
-                const enTranslation = preview?.amilus_en || preview?.translation_en || "";
-
-                return (
-                  <div
-                    key={occ.verseKey}
-                    className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-4 space-y-2.5 shadow-xs hover:border-emerald-600/40 dark:hover:border-white/35 transition-colors"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center rounded-lg bg-emerald-700/10 px-2.5 py-0.5 text-xs font-bold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
-                          {lang === "en"
-                            ? `${surahObj?.name_simple ?? `Surah ${occ.surahNumber}`} (${occ.verseKey})`
-                            : `${surahObj?.name_bengali ?? `সূরা ${localizeDigits(occ.surahNumber, "bn")}`} (${localizeDigits(occ.surahNumber, "bn")}:${localizeDigits(occ.ayahNumber, "bn")})`}
-                        </span>
-                        <span className="text-[11px] text-[var(--text-secondary)] font-bengali">
-                          {t("শব্দ নং", "Word")} {occ.matchedPositions.map((p) => localizeDigits(p, lang)).join(", ")}
-                        </span>
-                      </div>
-
+              {/* Direct Search & GTAF 28-Letter Arabic Root Index Panel */}
+              {browseOpen && dataset && (
+                <div
+                  className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/55 p-3.5 sm:p-4 space-y-3"
+                  data-testid="concordance-search-panel"
+                >
+                  <div className="relative flex items-center rounded-xl border border-emerald-700/25 bg-[var(--bg-surface)] px-3 py-1 shadow-xs dark:border-[#E0CEBA]/30">
+                    <Search className="h-4 w-4 text-emerald-700 dark:text-[#E0CEBA] shrink-0" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={
+                        activeTab === "root"
+                          ? t(
+                              "আরবি রুট লিখুন (যেমন: رحم বা ر ح م) অথবা অর্থ (দয়া, ক্ষমা, mercy)...",
+                              "Search Arabic root (e.g., رحم or ر ح م) or meaning (mercy, দয়া)..."
+                            )
+                          : t(
+                              "মূল/আরবি শব্দ (যেমন: الله, كتاب), উচ্চারণ (rahman), বা অর্থ (দয়াময়, book)...",
+                              "Search Arabic word (الله, كتاب), transliteration (rahman), or meaning..."
+                            )
+                      }
+                      className="w-full bg-transparent px-2.5 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 focus:outline-none"
+                      data-testid="concordance-search-input"
+                    />
+                    {searchQuery && (
                       <button
                         type="button"
-                        onClick={() => onJumpToAyah(occ.surahNumber, occ.ayahNumber)}
-                        className="btn-logo-outline inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] cursor-pointer"
+                        onClick={() => setSearchQuery("")}
+                        className="rounded-lg px-2 py-1 text-xs text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
                       >
-                        <span>{t("আয়াতে যান", "Open Ayah")}</span>
-                        <ExternalLink className="h-3 w-3" />
+                        <X className="h-3.5 w-3.5" />
                       </button>
+                    )}
+                  </div>
+
+                  {/* Quick Clickable Example Chips */}
+                  {!searchQuery && !letterFilter && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="font-bengali text-[var(--text-secondary)] mr-1">
+                        {t("উদাহরণ:", "Try:")}
+                      </span>
+                      {QUICK_SEARCH_EXAMPLES.map((ex) => (
+                        <button
+                          key={`${ex.tab}-${ex.query}`}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab(ex.tab);
+                            setSearchQuery(ex.query);
+                            setLetterFilter("");
+                          }}
+                          className="rounded-full border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-1 text-[var(--text-primary)] hover:border-emerald-600/50 dark:hover:border-[#E0CEBA]/60 cursor-pointer transition-colors"
+                        >
+                          {t(ex.labelBn, ex.labelEn)}
+                        </button>
+                      ))}
                     </div>
+                  )}
 
-                    <p
-                      className="font-arabic text-right text-xl sm:text-2xl leading-[2.2] text-[var(--text-primary)]"
-                      dir="rtl"
-                      lang="ar"
-                    >
-                      {tokens.map((tok, i) => {
-                        const isMatch = tok.wordPos !== null && matchedSet.has(tok.wordPos);
-                        return (
-                          <span
-                            key={i}
-                            className={isMatch ? "quran-inline-word-active font-bold" : undefined}
+                  {/* 28 Arabic Letter Root Index Strip (By Root mode) */}
+                  {activeTab === "root" && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                        <span className="font-bengali font-semibold">
+                          {t(
+                            "আরবি বর্ণমালা অনুযায়ী রুট ব্রাউজ করুন (২৮ হরফ):",
+                            "Browse Roots by Arabic Alphabet:"
+                          )}
+                        </span>
+                        {letterFilter && (
+                          <button
+                            type="button"
+                            onClick={() => setLetterFilter("")}
+                            className="text-emerald-700 dark:text-[#E0CEBA] font-semibold hover:underline cursor-pointer"
                           >
-                            {tok.text}{" "}
-                          </span>
-                        );
-                      })}
-                    </p>
-
-                    {(bnTranslation || enTranslation) ? (
-                      <div className="space-y-1 border-t border-[var(--border-soft)]/60 pt-2 text-xs">
-                        {lang === "en" ? (
-                          <>
-                            {enTranslation && (
-                              <p className="text-[var(--text-primary)] leading-relaxed">{enTranslation}</p>
-                            )}
-                            {bnTranslation && (
-                              <p className="font-bengali text-[var(--text-secondary)] leading-relaxed">
-                                {bnTranslation}
-                              </p>
-                            )}
-                          </>
-                        ) : (
-                          <>
-                            {bnTranslation && (
-                              <p className="font-bengali text-[var(--text-primary)] leading-relaxed">
-                                {bnTranslation}
-                              </p>
-                            )}
-                            {enTranslation && (
-                              <p className="text-[var(--text-secondary)] leading-relaxed">{enTranslation}</p>
-                            )}
-                          </>
+                            {t("সকল হরফ দেখান", "Show All Letters")}
+                          </button>
                         )}
                       </div>
-                    ) : translationsLoading ? (
-                      <div className="h-4 w-48 animate-pulse rounded bg-[var(--bg-subtle)]" />
-                    ) : null}
-                  </div>
-                );
-              })}
+                      <div className="flex flex-wrap gap-1" dir="rtl" lang="ar">
+                        {ARABIC_ROOT_ALPHABET.map((letter) => {
+                          const isSel = letterFilter === letter;
+                          return (
+                            <button
+                              key={letter}
+                              type="button"
+                              onClick={() =>
+                                setLetterFilter((prev) => (prev === letter ? "" : letter))
+                              }
+                              data-testid={`root-letter-${letter}`}
+                              className={`font-arabic flex h-8 w-8 items-center justify-center rounded-lg border text-base font-bold transition-all cursor-pointer ${
+                                isSel
+                                  ? "btn-logo shadow-xs"
+                                  : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-emerald-600/50 dark:hover:border-[#E0CEBA]/60"
+                              }`}
+                            >
+                              {letter}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
-              {remainingCount > 0 && (
-                <div className="pt-2 text-center">
-                  <button
-                    type="button"
-                    onClick={() => setVisibleLimit((prev) => prev + PAGE_SIZE)}
-                    className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs cursor-pointer"
-                  >
-                    <span>
-                      {t(
-                        `আরও দেখুন (${localizeDigits(Math.min(PAGE_SIZE, remainingCount), "bn")}টি • মোট বাকি ${localizeDigits(remainingCount, "bn")}টি)`,
-                        `Load More (${Math.min(PAGE_SIZE, remainingCount)} of ${remainingCount} remaining)`
+                  {/* Matching Search Results Cards */}
+                  {activeTab === "root" ? (
+                    <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+                      {rootSearchHits.map((hit) => {
+                        const isSelected = effectiveRootId === hit.rootId;
+                        return (
+                          <button
+                            key={hit.rootId}
+                            type="button"
+                            onClick={() => selectRoot(hit.rootId)}
+                            data-testid={`root-hit-${hit.cleanRoot}`}
+                            className={`flex flex-col justify-between gap-1.5 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
+                              isSelected
+                                ? "border-emerald-700 bg-emerald-700/10 dark:border-[#E0CEBA] dark:bg-white/10"
+                                : "border-[var(--border-soft)] bg-[var(--bg-surface)] hover:border-emerald-600/40 dark:hover:border-[#E0CEBA]/40"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span
+                                className="font-arabic text-xl font-bold text-emerald-800 dark:text-[#E0CEBA]"
+                                dir="rtl"
+                                lang="ar"
+                              >
+                                {hit.formattedRoot}
+                              </span>
+                              <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)]">
+                                {localizeDigits(hit.totalOccurrences, lang)}{" "}
+                                {t("বার", "x")}
+                              </span>
+                            </div>
+
+                            {hit.primaryMeaningsBn && (
+                              <div className="line-clamp-1 font-bengali text-xs font-medium text-[var(--text-primary)]">
+                                {hit.primaryMeaningsBn}
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                              {hit.sampleDerived.slice(0, 3).map((d, i) => (
+                                <span
+                                  key={i}
+                                  className="rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 font-arabic text-xs text-[var(--text-secondary)]"
+                                  dir="rtl"
+                                >
+                                  {d.displayLemma}
+                                </span>
+                              ))}
+                              <span className="ml-auto text-[10px] text-[var(--text-secondary)]">
+                                {localizeDigits(hit.derivedLemmasCount, lang)}{" "}
+                                {t("টি রূপ", "forms")}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                      {rootSearchHits.length === 0 && (
+                        <div className="col-span-full py-6 text-center text-xs text-[var(--text-secondary)]">
+                          {t(
+                            "কোনো মিলিত রুট পাওয়া যায়নি। অন্য আরবি অক্ষর বা অর্থ দিয়ে চেষ্টা করুন।",
+                            "No matching Arabic roots found. Try another root or meaning."
+                          )}
+                        </div>
                       )}
-                    </span>
-                  </button>
+                    </div>
+                  ) : (
+                    <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+                      {wordSearchHits.map((hit) => {
+                        const isSelected =
+                          activeTab === "lemma"
+                            ? effectiveLemmaId === hit.lemmaId
+                            : activeExactWordView?.cleanWord === hit.cleanWord &&
+                              (manualFormId === null || manualFormId === hit.formId);
+                        return (
+                          <button
+                            key={
+                              hit.kind === "lemma"
+                                ? `lemma-${hit.lemmaId}`
+                                : `word-${hit.formId}`
+                            }
+                            type="button"
+                            onClick={() =>
+                              hit.kind === "lemma"
+                                ? selectLemma(hit.lemmaId)
+                                : selectExactWord(hit.formId, hit.cleanWord)
+                            }
+                            data-testid={
+                              hit.kind === "lemma"
+                                ? `lemma-hit-${hit.cleanWord}`
+                                : `word-hit-${hit.cleanWord}`
+                            }
+                            className={`flex flex-col justify-between gap-1.5 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
+                              isSelected
+                                ? "border-emerald-700 bg-emerald-700/10 dark:border-[#E0CEBA] dark:bg-white/10"
+                                : "border-[var(--border-soft)] bg-[var(--bg-surface)] hover:border-emerald-600/40 dark:hover:border-[#E0CEBA]/40"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span
+                                className="font-arabic text-xl font-bold text-emerald-800 dark:text-[#E0CEBA]"
+                                dir="rtl"
+                                lang="ar"
+                              >
+                                {hit.displayArabic}
+                              </span>
+                              <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)]">
+                                {localizeDigits(hit.occurrencesCount, lang)}{" "}
+                                {t("বার", "x")}
+                              </span>
+                            </div>
+
+                            <div className="line-clamp-1 font-bengali text-xs font-medium text-[var(--text-primary)]">
+                              {lang === "en"
+                                ? hit.meaningEn || hit.meaningBn
+                                : hit.meaningBn || hit.meaningEn}
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-secondary)]">
+                              <span className="truncate">{hit.transliteration}</span>
+                              {hit.formattedRoot && (
+                                <span className="font-arabic shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-xs text-emerald-800 dark:text-[#E0CEBA]">
+                                  {hit.formattedRoot}
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                      {wordSearchHits.length === 0 && (
+                        <div className="col-span-full py-6 text-center text-xs text-[var(--text-secondary)]">
+                          {t(
+                            "কোনো শব্দ খুঁজে পাওয়া যায়নি। অন্য আরবি শব্দ, উচ্চারণ বা অর্থ লিখুন।",
+                            "No matching words found. Try another Arabic word, transliteration, or meaning."
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Selected Root / Lemma / Exact Word Inspector Card */}
+              {activeTab === "root" && activeRootDetail && (
+                <div
+                  className="rounded-2xl border border-emerald-700/20 bg-[var(--bg-subtle)]/45 p-4 space-y-3 dark:border-[#E0CEBA]/25"
+                  data-testid="active-root-inspector"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span
+                          className="font-arabic text-3xl font-bold text-emerald-800 dark:text-[#E0CEBA]"
+                          dir="rtl"
+                          lang="ar"
+                        >
+                          {activeRootDetail.formattedRoot}
+                        </span>
+                        <span className="rounded-full bg-emerald-700/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
+                          {t("আরবি রুট", "Arabic Root")}
+                        </span>
+                      </div>
+                      {activeRootDetail.primaryMeaningsBn && (
+                        <p className="font-bengali text-sm font-medium text-[var(--text-primary)]">
+                          {activeRootDetail.primaryMeaningsBn}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
+                      <div className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5 text-center">
+                        <div className="font-bold text-emerald-800 dark:text-[#E0CEBA]">
+                          {localizeDigits(activeRootDetail.summary.totalOccurrences, lang)}
+                        </div>
+                        <div className="text-[10px] text-[var(--text-secondary)]">
+                          {t("মোট ব্যবহার", "Occurrences")}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5 text-center">
+                        <div className="font-bold text-emerald-800 dark:text-[#E0CEBA]">
+                          {localizeDigits(activeRootDetail.summary.uniqueAyahCount, lang)}
+                        </div>
+                        <div className="text-[10px] text-[var(--text-secondary)]">
+                          {t("টি আয়াত", "Ayahs")}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5 text-center">
+                        <div className="font-bold text-emerald-800 dark:text-[#E0CEBA]">
+                          {localizeDigits(activeRootDetail.derivedLemmas.length, lang)}
+                        </div>
+                        <div className="text-[10px] text-[var(--text-secondary)]">
+                          {t("মূল রূপ", "Base Forms")}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* GTAF Derived Base Words / Lemmas Strip */}
+                  {activeRootDetail.derivedLemmas.length > 0 && (
+                    <div className="space-y-2 pt-1 border-t border-[var(--border-soft)]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-bengali font-semibold text-[var(--text-secondary)]">
+                          {t(
+                            "এই রুট থেকে গঠিত মূল ও রূপান্তরিত শব্দসমূহ (ফিল্টার করতে ক্লিক করুন):",
+                            "Derived Base Words from this Root (click to filter verses):"
+                          )}
+                        </span>
+                        {activeRootDetail.selectedLemmaId !== null && (
+                          <button
+                            type="button"
+                            onClick={() => selectLemma(activeRootDetail.selectedLemmaId!)}
+                            className="inline-flex items-center gap-1 text-emerald-700 dark:text-[#E0CEBA] font-semibold hover:underline cursor-pointer"
+                          >
+                            <span>
+                              {t("এই মূল শব্দের আলাদা বিশ্লেষণ দেখুন", "Inspect Base Word")}
+                            </span>
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5" data-testid="derived-lemmas-strip">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRootDerivedLemmaId(null);
+                            setPage(1);
+                          }}
+                          className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                            activeRootDetail.selectedLemmaId === null
+                              ? "btn-logo shadow-xs"
+                              : "border border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {t("সকল রূপ", "All Forms")}
+                        </button>
+
+                        {activeRootDetail.derivedLemmas.map((dl) => {
+                          const selected = activeRootDetail.selectedLemmaId === dl.lemmaId;
+                          const gloss =
+                            lang === "en"
+                              ? dl.meaningEn || dl.meaningBn
+                              : dl.meaningBn || dl.meaningEn;
+                          return (
+                            <button
+                              key={dl.lemmaId}
+                              type="button"
+                              onClick={() => {
+                                setRootDerivedLemmaId(selected ? null : dl.lemmaId);
+                                setPage(1);
+                              }}
+                              data-testid={`derived-lemma-${dl.cleanLemma}`}
+                              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs transition-all cursor-pointer ${
+                                selected
+                                  ? "btn-logo shadow-xs"
+                                  : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-emerald-600/50 dark:hover:border-[#E0CEBA]/60"
+                              }`}
+                            >
+                              <span className="font-arabic text-base font-bold" dir="rtl" lang="ar">
+                                {dl.displayLemma}
+                              </span>
+                              {gloss && (
+                                <span
+                                  className={`max-w-[130px] truncate font-bengali text-[11px] ${
+                                    selected ? "opacity-90" : "text-[var(--text-secondary)]"
+                                  }`}
+                                >
+                                  ({gloss})
+                                </span>
+                              )}
+                              <span
+                                className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                                  selected
+                                    ? "bg-white/20"
+                                    : "bg-[var(--bg-subtle)] text-emerald-800 dark:text-[#E0CEBA]"
+                                }`}
+                              >
+                                {localizeDigits(dl.occurrencesCount, lang)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeTab === "lemma" && activeLemmaView && (
+                <div
+                  className="rounded-2xl border border-emerald-700/20 bg-[var(--bg-subtle)]/45 p-4 space-y-3 dark:border-[#E0CEBA]/25"
+                  data-testid="active-lemma-inspector"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span
+                          className="font-arabic text-3xl font-bold text-emerald-800 dark:text-[#E0CEBA]"
+                          dir="rtl"
+                          lang="ar"
+                        >
+                          {activeLemmaView.info.displayLemma}
+                        </span>
+                        {activeLemmaView.info.transliteration && (
+                          <span className="rounded-lg bg-[var(--bg-surface)] px-2 py-0.5 text-xs font-medium text-[var(--text-secondary)]">
+                            {activeLemmaView.info.transliteration}
+                          </span>
+                        )}
+                        {activeLemmaView.info.rootId >= 0 && activeLemmaView.rootFormatted && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              selectRoot(
+                                activeLemmaView.info.rootId,
+                                activeLemmaView.info.lemmaId
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-full border border-emerald-700/25 bg-emerald-700/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-700/20 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
+                          >
+                            <span>{t("রুট:", "Root:")}</span>
+                            <span className="font-arabic text-sm" dir="rtl">
+                              {activeLemmaView.rootFormatted}
+                            </span>
+                            <ArrowUpRight className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                      <p className="font-bengali text-sm font-medium text-[var(--text-primary)]">
+                        {lang === "en"
+                          ? activeLemmaView.info.meaningEn || activeLemmaView.info.meaningBn
+                          : activeLemmaView.info.meaningBn || activeLemmaView.info.meaningEn}
+                        {activeLemmaView.info.meaningEn &&
+                          activeLemmaView.info.meaningBn &&
+                          lang === "bn" && (
+                            <span className="ml-2 text-xs text-[var(--text-secondary)]">
+                              ({activeLemmaView.info.meaningEn})
+                            </span>
+                          )}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0 text-xs">
+                      <div className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5 text-center">
+                        <div className="font-bold text-emerald-800 dark:text-[#E0CEBA]">
+                          {localizeDigits(activeLemmaView.summary.totalOccurrences, lang)}
+                        </div>
+                        <div className="text-[10px] text-[var(--text-secondary)]">
+                          {t("মোট ব্যবহার", "Occurrences")}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5 text-center">
+                        <div className="font-bold text-emerald-800 dark:text-[#E0CEBA]">
+                          {localizeDigits(activeLemmaView.summary.uniqueAyahCount, lang)}
+                        </div>
+                        <div className="text-[10px] text-[var(--text-secondary)]">
+                          {t("টি আয়াত", "Ayahs")}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Surface Inflections under this Base Word */}
+                  {activeLemmaView.forms.length > 1 && (
+                    <div className="space-y-1.5 pt-2 border-t border-[var(--border-soft)]">
+                      <div className="text-xs font-bengali font-semibold text-[var(--text-secondary)]">
+                        {t(
+                          "কুরআনে ব্যবহৃত এই মূল শব্দের রূপসমূহ:",
+                          "Quranic Inflected Forms of this Base Word:"
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLemmaFormId(null);
+                            setPage(1);
+                          }}
+                          className={`rounded-xl px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                            activeLemmaView.selectedFormId === null
+                              ? "btn-logo"
+                              : "border border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {t("সকল রূপ", "All")}
+                        </button>
+                        {activeLemmaView.forms.slice(0, 24).map((fm) => {
+                          const isSel = activeLemmaView.selectedFormId === fm.formId;
+                          return (
+                            <button
+                              key={fm.formId}
+                              type="button"
+                              onClick={() => {
+                                setLemmaFormId(isSel ? null : fm.formId);
+                                setPage(1);
+                              }}
+                              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs cursor-pointer ${
+                                isSel
+                                  ? "btn-logo"
+                                  : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                              }`}
+                            >
+                              <span className="font-arabic text-base" dir="rtl">
+                                {fm.displayUthmani}
+                              </span>
+                              <span className="text-[10px] opacity-75">
+                                ({localizeDigits(fm.occurrencesCount, lang)})
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeTab === "word" && activeExactWordView && (
+                <div
+                  className="rounded-2xl border border-emerald-700/20 bg-[var(--bg-subtle)]/45 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 dark:border-[#E0CEBA]/25"
+                  data-testid="active-word-inspector"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span
+                        className="font-arabic text-3xl font-bold text-emerald-800 dark:text-[#E0CEBA]"
+                        dir="rtl"
+                        lang="ar"
+                      >
+                        {activeExactWordView.displayArabic}
+                      </span>
+                      {activeExactWordView.transliteration && (
+                        <span className="rounded-lg bg-[var(--bg-surface)] px-2 py-0.5 text-xs text-[var(--text-secondary)]">
+                          {activeExactWordView.transliteration}
+                        </span>
+                      )}
+                      {activeExactWordView.lemmaId >= 0 && (
+                        <button
+                          type="button"
+                          onClick={() => selectLemma(activeExactWordView.lemmaId)}
+                          className="inline-flex items-center gap-1 rounded-full border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:text-[#E0CEBA] hover:border-emerald-600/50 cursor-pointer"
+                        >
+                          <span>{t("মূল শব্দ:", "Base:")}</span>
+                          <span className="font-arabic text-sm" dir="rtl">
+                            {activeExactWordView.lemmaDisplay}
+                          </span>
+                        </button>
+                      )}
+                      {activeExactWordView.rootId >= 0 && activeExactWordView.rootFormatted && (
+                        <button
+                          type="button"
+                          onClick={() => selectRoot(activeExactWordView.rootId)}
+                          className="inline-flex items-center gap-1 rounded-full border border-emerald-700/25 bg-emerald-700/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
+                        >
+                          <span>{t("রুট:", "Root:")}</span>
+                          <span className="font-arabic text-sm" dir="rtl">
+                            {activeExactWordView.rootFormatted}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                    <p className="font-bengali text-sm font-medium text-[var(--text-primary)]">
+                      {lang === "en"
+                        ? activeExactWordView.meaningEn || activeExactWordView.meaningBn
+                        : activeExactWordView.meaningBn || activeExactWordView.meaningEn}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 text-xs">
+                    <div className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5 text-center">
+                      <div className="font-bold text-emerald-800 dark:text-[#E0CEBA]">
+                        {localizeDigits(activeExactWordView.summary.totalOccurrences, lang)}
+                      </div>
+                      <div className="text-[10px] text-[var(--text-secondary)]">
+                        {t("মোট ব্যবহার", "Occurrences")}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5 text-center">
+                      <div className="font-bold text-emerald-800 dark:text-[#E0CEBA]">
+                        {localizeDigits(activeExactWordView.summary.uniqueAyahCount, lang)}
+                      </div>
+                      <div className="text-[10px] text-[var(--text-secondary)]">
+                        {t("টি আয়াত", "Ayahs")}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Concordance Ayah List Controls + Matches */}
+              {activeSummary && activeSummary.items.length > 0 ? (
+                <div className="space-y-3">
+                  {/* Surah Filter Bar & Stats */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/35 px-3.5 py-2.5">
+                    <div className="flex items-center gap-2 text-xs font-bengali text-[var(--text-secondary)]">
+                      <BookOpen className="h-4 w-4 text-emerald-700 dark:text-[#E0CEBA]" />
+                      <span>
+                        {t(
+                          `মোট ${localizeDigits(activeSummary.items.length, lang)}টি আয়াত পাওয়া গেছে`,
+                          `${localizeDigits(activeSummary.items.length, lang)} matching Ayahs`
+                        )}
+                      </span>
+                      {loadingTranslations && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-700 dark:text-[#E0CEBA]" />
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Filter className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />
+                      <select
+                        value={String(surahFilter)}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setSurahFilter(v === "all" ? "all" : Number.parseInt(v, 10));
+                          setPage(1);
+                        }}
+                        aria-label={t("সূরা অনুযায়ী ফিল্টার", "Filter by Surah")}
+                        className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] focus:outline-none cursor-pointer"
+                      >
+                        <option value="all">
+                          {t("সকল সূরা", "All Surahs")} (
+                          {localizeDigits(activeSummary.surahCounts.length, lang)})
+                        </option>
+                        {activeSummary.surahCounts.map((sc) => (
+                          <option key={sc.surahNumber} value={String(sc.surahNumber)}>
+                            {formatSurahOptionLabel(sc.surahNumber, sc.count)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Verse Cards */}
+                  <div className="space-y-3" data-testid="concordance-results-list">
+                    {visibleItems.map((item) => {
+                      const preview = translationsByKey[item.verseKey];
+                      const surahMeta = surahsMap.get(item.surahNumber);
+                      const surahTitle = surahMeta
+                        ? lang === "en"
+                          ? surahMeta.name_simple
+                          : surahMeta.name_bengali
+                        : `${t("সূরা", "Surah")} ${localizeDigits(item.surahNumber, lang)}`;
+                      const tokens = tokenizeArabicTextWithPositions(item.arabicText);
+                      const matchedSet = new Set(item.matchedPositions);
+                      const grammarLabel =
+                        lang === "en" ? item.grammarEn : item.grammarBn || item.grammarEn;
+
+                      return (
+                        <div
+                          key={item.verseKey}
+                          className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-4 space-y-2.5 shadow-xs hover:border-emerald-600/35 dark:hover:border-[#E0CEBA]/35 transition-colors"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-lg bg-emerald-700/10 px-2.5 py-1 text-xs font-bold text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
+                                {surahTitle} ({localizeDigits(item.surahNumber, lang)}:
+                                {localizeDigits(item.ayahNumber, lang)})
+                              </span>
+                              {grammarLabel && (
+                                <span className="rounded-full border border-[var(--border-soft)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                                  {grammarLabel}
+                                </span>
+                              )}
+                              {item.meaningBn && (
+                                <span className="text-[11px] font-bengali text-emerald-800/85 dark:text-[#E0CEBA]/85">
+                                  •{" "}
+                                  {lang === "en"
+                                    ? item.meaningEn || item.meaningBn
+                                    : item.meaningBn}
+                                </span>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => goToAyah(item.surahNumber, item.ayahNumber)}
+                              className="inline-flex items-center gap-1 rounded-xl border border-emerald-700/25 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-700/10 dark:border-[#E0CEBA]/30 dark:text-[#E0CEBA] dark:hover:bg-white/10 cursor-pointer"
+                            >
+                              <span className="font-bengali">
+                                {t("আয়াতে যান", "Open Ayah")}
+                              </span>
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+
+                          <p
+                            className="font-arabic text-right text-xl sm:text-2xl leading-[2.1] text-[var(--text-primary)]"
+                            dir="rtl"
+                            lang="ar"
+                          >
+                            {tokens.map((tok, tIdx) => {
+                              const isMatched =
+                                tok.wordPos !== null && matchedSet.has(tok.wordPos);
+                              return (
+                                <span key={tIdx}>
+                                  <span
+                                    className={
+                                      isMatched
+                                        ? "rounded-lg bg-emerald-700/15 px-1.5 py-0.5 font-bold text-emerald-900 ring-1 ring-emerald-700/35 dark:bg-[#E0CEBA]/20 dark:text-[#FFF5E6] dark:ring-[#E0CEBA]/45"
+                                        : undefined
+                                    }
+                                  >
+                                    {tok.text}
+                                  </span>{" "}
+                                </span>
+                              );
+                            })}
+                          </p>
+
+                          {preview ? (
+                            <div className="space-y-1 border-t border-[var(--border-soft)] pt-2 text-xs sm:text-sm">
+                              {preview.translation_bn && (
+                                <p className="font-bengali text-[var(--text-primary)] leading-relaxed">
+                                  {preview.translation_bn}
+                                </p>
+                              )}
+                              {preview.translation_en && (
+                                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                                  {preview.translation_en}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="h-4 w-2/3 animate-pulse rounded bg-[var(--bg-subtle)]" />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-[var(--border-soft)] p-8 text-center text-sm text-[var(--text-secondary)] space-y-2">
+                  <p className="font-bengali">
+                    {activeTab === "root" &&
+                    selectedWord &&
+                    (!effectiveRootId || effectiveRootId < 0)
+                      ? t(
+                          "এই শব্দের (যেমন অব্যয়/হরফ) কোনো ত্রি-অক্ষর আরবি রুট নেই। ওপরের 'মূল শব্দ / লেম্মা' ট্যাবে ক্লিক করে বা নতুন রুট সার্চ করে দেখুন।",
+                          "This particle/word has no triliteral Arabic root. Switch to 'Base Word (Lemma)' or search another root above."
+                        )
+                      : t(
+                          "ওপরের অনুসন্ধান বক্স বা আরবি বর্ণমালা থেকে একটি রুট অথবা মূল শব্দ নির্বাচন করুন।",
+                          "Select any Arabic root or base word from the search box or alphabet index above."
+                        )}
+                  </p>
                 </div>
               )}
             </>
           )}
         </div>
+
+        {/* Modal Pagination Footer */}
+        {activeSummary && activeSummary.items.length > PAGE_SIZE && (
+          <div className="flex items-center justify-between border-t border-[var(--border-soft)] px-4 py-3 sm:px-6 text-xs">
+            <span className="font-bengali text-[var(--text-secondary)]">
+              {t(
+                `পৃষ্ঠা ${localizeDigits(clampedPage, lang)} / ${localizeDigits(totalPages, lang)}`,
+                `Page ${clampedPage} of ${totalPages}`
+              )}
+            </span>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={clampedPage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-soft)] px-3 py-1.5 font-medium disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span>{t("পূর্ববর্তী", "Prev")}</span>
+              </button>
+              <button
+                type="button"
+                disabled={clampedPage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-soft)] px-3 py-1.5 font-medium disabled:opacity-40 cursor-pointer"
+              >
+                <span>{t("পরবর্তী", "Next")}</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

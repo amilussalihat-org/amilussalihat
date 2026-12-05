@@ -28,7 +28,10 @@ import {
 import {
   type ConcordanceDataset,
   cleanArabicForConcordance,
+  getRootDetail,
   lookupWordAndRootConcordance,
+  searchLemmasAndWords,
+  searchRoots,
 } from "../src/client/lib/quran-concordance";
 
 type TestEnv = Env & { TEST_MIGRATIONS: D1Migration[] };
@@ -1074,11 +1077,14 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(tokens.some((t) => t.text === "ۛ" && t.wordPos === null)).toBe(true);
   });
 
-  it("looks up exact word & root occurrences cleanly and serves batched /api/ayahs/by-keys previews", async () => {
+  it("supports GTAF-style Arabic root, derived lemma, base word & exact word concordance lookup plus batched /api/ayahs/by-keys", async () => {
     const rahimClean = cleanArabicForConcordance("ٱلرَّحِيمِ");
     const rahmanClean = cleanArabicForConcordance("ٱلرَّحْمَـٰنِ");
+    expect(rahmanClean).toBe("الرحمن");
+    expect(rahimClean).toBe("الرحيم");
+
     const dataset: ConcordanceDataset = {
-      v: 1,
+      v: 2,
       a: [
         [1, 1, "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ"],
         [1, 3, "ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ"],
@@ -1089,27 +1095,56 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
         ["رحم", "ر ح م", "দয়া, করুণা"],
       ],
       g: ["অব্যয়", "নামবাচক বিশেষ্য", "বিশেষণ"],
-      m: [
-        [0, 0, 1, 1, 2, 2, 2, 2],
-        [2, 2, 2, 2],
+      l: [
+        ["اسم", "ٱسْم", 0, "bis'mi", "নামে", "In (the) name"],
+        ["الله", "ٱللَّه", 1, "l-lahi", "আল্লাহ", "Allah"],
+        ["رحمن", "رَّحْمَٰن", 2, "l-raḥmāni", "পরম করুণাময়", "the Most Gracious"],
+        ["رحيم", "رَّحِيم", 2, "l-raḥīmi", "অসীম দয়ালু", "the Most Merciful"],
       ],
-      wo: {
-        [rahmanClean]: [3, 1001],
-        [rahimClean]: [4, 1002],
-      },
-      ro: {
-        "2": [3, 4, 1001, 1002],
-      },
+      f: [
+        [cleanArabicForConcordance("بِسْمِ"), "بِسْمِ", 0, "bis'mi", "নামে", "In (the) name"],
+        [cleanArabicForConcordance("ٱللَّهِ"), "ٱللَّهِ", 1, "l-lahi", "আল্লাহ", "Allah"],
+        [rahmanClean, "ٱلرَّحْمَـٰنِ", 2, "l-raḥmāni", "পরম করুণাময়", "the Most Gracious"],
+        [rahimClean, "ٱلرَّحِيمِ", 3, "l-raḥīmi", "অসীম দয়ালু", "the Most Merciful"],
+      ],
+      m: [
+        [0, 0, 1, 1, 2, 2, 3, 2],
+        [2, 2, 3, 2],
+      ],
     };
 
-    const res = lookupWordAndRootConcordance(dataset, 1, 1, 3, "ٱلرَّحْمَـٰنِ");
-    expect(res.root).toBe("رحم");
-    expect(res.rootFormatted).toBe("ر ح م");
-    expect(res.wordTotalCount).toBe(2);
-    expect(res.wordOccurrences.map((o) => o.verseKey)).toEqual(["1:1", "1:3"]);
-    expect(res.rootTotalCount).toBe(4);
-    expect(res.rootOccurrences[0].matchedPositions).toEqual([3, 4]);
-    expect(res.rootOccurrences[1].matchedPositions).toEqual([1, 2]);
+    // Location lookup from Surah WBW card resolves exact form, base lemma, and root + derived lemmas
+    const res = lookupWordAndRootConcordance(dataset, {
+      cleanWord: "ٱلرَّحْمَـٰنِ",
+      surahNumber: 1,
+      ayahNumber: 1,
+      wordPosition: 3,
+    });
+    expect(res.rootInfo?.cleanRoot).toBe("رحم");
+    expect(res.rootInfo?.formattedRoot).toBe("ر ح م");
+    expect(res.rootInfo?.derivedLemmas.map((d) => d.cleanLemma)).toEqual(["رحمن", "رحيم"]);
+    expect(res.wordSummary.totalOccurrences).toBe(2);
+    expect(res.wordSummary.items.map((o) => o.verseKey)).toEqual(["1:1", "1:3"]);
+    expect(res.rootSummary.totalOccurrences).toBe(4);
+    expect(res.rootSummary.items[0].matchedPositions).toEqual([3, 4]);
+    expect(res.rootSummary.items[1].matchedPositions).toEqual([1, 2]);
+
+    // GTAF Root search works with joined/spaced Arabic, Bangla meaning, & Arabic alphabet letter
+    expect(searchRoots(dataset, "رحم")[0].cleanRoot).toBe("رحم");
+    expect(searchRoots(dataset, "ر ح م")[0].cleanRoot).toBe("رحم");
+    expect(searchRoots(dataset, "দয়া")[0].cleanRoot).toBe("رحم");
+    expect(searchRoots(dataset, "", "ر").map((r) => r.cleanRoot)).toEqual(["رحم"]);
+
+    // Filtering within a root narrows cleanly by derived base word (lemma)
+    const rootFiltered = getRootDetail(dataset, 2, 3);
+    expect(rootFiltered?.summary.totalOccurrences).toBe(2);
+    expect(rootFiltered?.summary.items[0].matchedPositions).toEqual([4]);
+
+    // Base word (lemma) search supports Arabic without tatweel/harakat, translit without macrons, & BN/EN meaning
+    expect(searchLemmasAndWords(dataset, "الرحمن", "lemma")[0].cleanWord).toBe("رحمن");
+    expect(searchLemmasAndWords(dataset, "rahman", "lemma")[0].cleanWord).toBe("رحمن");
+    expect(searchLemmasAndWords(dataset, "Gracious", "lemma")[0].cleanWord).toBe("رحمن");
+    expect(searchLemmasAndWords(dataset, "দয়ালু", "word")[0].cleanWord).toBe("الرحيم");
 
     const batchRes = await exports.default.fetch(
       "http://example.com/api/ayahs/by-keys?keys=1:1,1:3,bad-key,1:1"
