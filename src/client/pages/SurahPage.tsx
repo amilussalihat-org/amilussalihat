@@ -38,6 +38,10 @@ import {
   DEFAULT_RECITER_ID,
   QURAN_RECITERS,
   buildAyahAudioUrls,
+  findActiveWordPosition,
+  loadSurahAudioTimings,
+  tokenizeArabicTextWithPositions,
+  type AyahAudioTiming,
 } from "../lib/quran-audio";
 
 export function SurahPage() {
@@ -65,6 +69,7 @@ export function SurahPage() {
   const [playingAyahNum, setPlayingAyahNum] = useState<number | null>(null);
   const [isAudioPaused, setIsAudioPaused] = useState(false);
   const [audioLoadingAyah, setAudioLoadingAyah] = useState<number | null>(null);
+  const [activeWordPos, setActiveWordPos] = useState<number | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [autoAdvanceAudio, setAutoAdvanceAudio] = useState(true);
   const [loopAyahAudio, setLoopAyahAudio] = useState(false);
@@ -80,6 +85,8 @@ export function SurahPage() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const nextAudioPreloadRef = useRef<HTMLAudioElement | null>(null);
   const playbackTokenRef = useRef<number>(0);
+  const activeWordPosRef = useRef<number | null>(null);
+  const surahTimingsRef = useRef<Map<number, AyahAudioTiming>>(new Map());
   const ayahsRef = useRef<Ayah[]>([]);
   const autoAdvanceRef = useRef<boolean>(true);
   const loopAyahRef = useRef<boolean>(false);
@@ -91,6 +98,7 @@ export function SurahPage() {
   autoAdvanceRef.current = autoAdvanceAudio;
   loopAyahRef.current = loopAyahAudio;
   reciterRef.current = reciterId;
+  activeWordPosRef.current = activeWordPos;
 
   const stopAyahAudio = useCallback(() => {
     playbackTokenRef.current += 1;
@@ -105,11 +113,60 @@ export function SurahPage() {
       nextAudioPreloadRef.current.src = "";
       nextAudioPreloadRef.current = null;
     }
+    activeWordPosRef.current = null;
+    setActiveWordPos(null);
     setPlayingAyahNum(null);
     setIsAudioPaused(false);
     setAudioLoadingAyah(null);
     setAudioError(null);
   }, []);
+
+  // Preload exact millisecond word-segment timings for active Surah + Reciter (0 D1 cost)
+  useEffect(() => {
+    let cancelled = false;
+    surahTimingsRef.current = new Map();
+    void loadSurahAudioTimings(surahNum, reciterId).then((timings) => {
+      if (!cancelled) {
+        surahTimingsRef.current = timings;
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [surahNum, reciterId]);
+
+  // 60fps word-by-word highlight tracker while Ayah recitation is playing
+  useEffect(() => {
+    if (playingAyahNum === null || isAudioPaused) return;
+    let rafId = 0;
+    let cancelled = false;
+
+    const tick = () => {
+      if (cancelled) return;
+      const audio = audioRef.current;
+      if (audio && !audio.paused) {
+        const currentMs = audio.currentTime * 1000;
+        const durationMs =
+          Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : 0;
+        const timing = surahTimingsRef.current.get(playingAyahNum);
+        const ayahObj = ayahsRef.current.find((a) => a.ayah_number === playingAyahNum);
+        const totalWords = ayahObj?.words?.length || 0;
+        const nextPos = findActiveWordPosition(timing, currentMs, durationMs, totalWords);
+
+        if (nextPos !== activeWordPosRef.current) {
+          activeWordPosRef.current = nextPos;
+          setActiveWordPos(nextPos);
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [playingAyahNum, isAudioPaused]);
 
   useEffect(() => {
     setFloatingControlsOpen(false);
@@ -256,10 +313,21 @@ export function SurahPage() {
         audioRef.current.pause();
       }
 
+      activeWordPosRef.current = null;
+      setActiveWordPos(null);
       setPlayingAyahNum(ayahNumber);
       setIsAudioPaused(false);
       setAudioLoadingAyah(ayahNumber);
       setAudioError(null);
+
+      // Ensure word segment timings are loaded immediately if user clicks Play right after page load
+      if (surahTimingsRef.current.size === 0) {
+        void loadSurahAudioTimings(surahNum, reciterRef.current).then((timings) => {
+          if (timings.size > 0) {
+            surahTimingsRef.current = timings;
+          }
+        });
+      }
 
       if (scrollToView) {
         document.getElementById(`ayah-${ayahNumber}`)?.scrollIntoView({
@@ -1274,7 +1342,18 @@ export function SurahPage() {
                           : "hover:text-emerald-700 dark:hover:text-[#E0CEBA]"
                       }`}
                     >
-                      {ayah.arabic_text}{" "}
+                      {isPlayingThis && activeWordPos !== null
+                        ? tokenizeArabicTextWithPositions(ayah.arabic_text).map((tok, idx) => (
+                            <span
+                              key={idx}
+                              className={
+                                tok.wordPos === activeWordPos ? "quran-inline-word-active" : undefined
+                              }
+                            >
+                              {tok.text}{" "}
+                            </span>
+                          ))
+                        : `${ayah.arabic_text} `}
                       <button
                         type="button"
                         onClick={() => togglePlayAyah(ayah.ayah_number)}
@@ -1545,7 +1624,20 @@ export function SurahPage() {
                         lang="ar"
                         dir="rtl"
                       >
-                        {ayah.arabic_text}{" "}
+                        {isPlayingThis && activeWordPos !== null
+                          ? tokenizeArabicTextWithPositions(ayah.arabic_text).map((tok, idx) => (
+                              <span
+                                key={idx}
+                                className={
+                                  tok.wordPos === activeWordPos
+                                    ? "quran-inline-word-active"
+                                    : undefined
+                                }
+                              >
+                                {tok.text}{" "}
+                              </span>
+                            ))
+                          : `${ayah.arabic_text} `}
                         <span className="inline-block text-amber-700 dark:text-[#E0CEBA] text-[0.75em]">
                           ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
                         </span>
@@ -1567,31 +1659,43 @@ export function SurahPage() {
                           </span>
                         </div>
                         <div className="flex flex-wrap gap-2.5 justify-start" dir="rtl">
-                          {ayah.words.map((word) => (
-                            <button
-                              key={`${ayah.verse_key}-w-${word.word_position}`}
-                              type="button"
-                              onClick={() => playWordAudio(word.audio_url)}
-                              title={
-                                word.audio_url
-                                  ? "Click to play word pronunciation"
-                                  : word.transliteration
-                              }
-                              className="group flex min-w-[92px] max-w-[170px] flex-col items-center rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-2.5 text-center transition-all hover:border-emerald-600/50 dark:hover:border-white/45 hover:shadow-sm cursor-pointer"
-                              dir="ltr"
-                            >
-                              <div className="flex items-center gap-1">
-                                <span
-                                  className="font-arabic text-xl sm:text-2xl text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA]"
-                                  lang="ar"
-                                  dir="rtl"
-                                >
-                                  {word.arabic_word}
-                                </span>
-                                {word.audio_url && (
-                                  <Volume2 className="h-3 w-3 opacity-0 group-hover:opacity-70 text-emerald-700 dark:text-[#E0CEBA] transition-opacity" />
-                                )}
-                              </div>
+                          {ayah.words.map((word) => {
+                            const isActiveWord =
+                              isPlayingThis && activeWordPos === word.word_position;
+                            return (
+                              <button
+                                key={`${ayah.verse_key}-w-${word.word_position}`}
+                                type="button"
+                                onClick={() => playWordAudio(word.audio_url)}
+                                data-active-word={isActiveWord ? "true" : undefined}
+                                title={
+                                  word.audio_url
+                                    ? "Click to play word pronunciation"
+                                    : word.transliteration
+                                }
+                                className={`group flex min-w-[92px] max-w-[170px] flex-col items-center rounded-xl border px-3 py-2.5 text-center transition-all cursor-pointer ${
+                                  isActiveWord
+                                    ? "quran-word-3d-active"
+                                    : "border-[var(--border-soft)] bg-[var(--bg-surface)] hover:border-emerald-600/50 dark:hover:border-white/45 hover:shadow-sm"
+                                }`}
+                                dir="ltr"
+                              >
+                                <div className="flex items-center gap-1">
+                                  <span
+                                    className={`quran-word-arabic font-arabic text-xl sm:text-2xl ${
+                                      isActiveWord
+                                        ? "text-emerald-800 dark:text-[#E0CEBA]"
+                                        : "text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA]"
+                                    }`}
+                                    lang="ar"
+                                    dir="rtl"
+                                  >
+                                    {word.arabic_word}
+                                  </span>
+                                  {word.audio_url && (
+                                    <Volume2 className="h-3 w-3 opacity-0 group-hover:opacity-70 text-emerald-700 dark:text-[#E0CEBA] transition-opacity" />
+                                  )}
+                                </div>
 
                               {(readingPrefs.showTransliterationBn ||
                                 readingPrefs.showTransliteration) && (
@@ -1653,8 +1757,9 @@ export function SurahPage() {
                                   )}
                                 </>
                               )}
-                            </button>
-                          ))}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     )}

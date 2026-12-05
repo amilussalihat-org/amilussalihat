@@ -18,7 +18,13 @@ import {
   toAsciiDigits,
   translateSurahNameBnToEn,
 } from "../src/client/lib/auto-translate";
-import { QURAN_RECITERS, buildAyahAudioUrls } from "../src/client/lib/quran-audio";
+import {
+  QURAN_RECITERS,
+  buildAyahAudioUrls,
+  findActiveWordPosition,
+  parseQdcVerseTimings,
+  tokenizeArabicTextWithPositions,
+} from "../src/client/lib/quran-audio";
 
 type TestEnv = Env & { TEST_MIGRATIONS: D1Migration[] };
 const testEnv = env as TestEnv;
@@ -1016,5 +1022,50 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       "https://everyayah.com/data/Alafasy_128kbps/002255.mp3",
       "https://verses.quran.com/Alafasy/mp3/002255.mp3",
     ]);
+  });
+
+  it("synchronizes Ayah word-by-word highlight positions from segment timings and preserves waqf marks", () => {
+    const parsed = parseQdcVerseTimings([
+      {
+        verse_key: "1:1",
+        timestamp_from: 0,
+        timestamp_to: 6090,
+        segments: [
+          [1, 0, 580],
+          [2, 580, 1409],
+          [3, 1409, 2502],
+          [4, 2502, 5840],
+        ],
+      },
+      {
+        verse_key: "1:2",
+        timestamp_from: 6090,
+        timestamp_to: 11680,
+        segments: [
+          [1, 6090, 7025],
+          [2, 7025, 7885],
+          [3, 7885, 8515],
+          [4, 8515, 11550],
+        ],
+      },
+    ]);
+
+    const t2 = parsed.get(2);
+    expect(t2).toBeDefined();
+    expect(findActiveWordPosition(t2, 100, 5590, 4)).toBe(1);
+    expect(findActiveWordPosition(t2, 1100, 5590, 4)).toBe(2);
+    expect(findActiveWordPosition(t2, 2000, 5590, 4)).toBe(3);
+    expect(findActiveWordPosition(t2, 3000, 5590, 4)).toBe(4);
+
+    // Proportional fallback when timing segments are unavailable
+    expect(findActiveWordPosition(undefined, 1000, 4000, 4)).toBe(2);
+    expect(findActiveWordPosition(undefined, 3500, 4000, 4)).toBe(4);
+
+    // Waqf marks (ۛ) should not shift subsequent word_position indices
+    const tokens = tokenizeArabicTextWithPositions("ذَٰلِكَ ٱلْكِتَـٰبُ لَا رَيْبَ ۛ فِيهِ ۛ هُدًى لِّلْمُتَّقِينَ");
+    expect(tokens.filter((t) => t.wordPos !== null).map((t) => t.wordPos)).toEqual([
+      1, 2, 3, 4, 5, 6, 7,
+    ]);
+    expect(tokens.some((t) => t.text === "ۛ" && t.wordPos === null)).toBe(true);
   });
 });
