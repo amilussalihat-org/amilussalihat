@@ -74,7 +74,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ? parsed.selectedEnTranslations
             : DEFAULT_READING_PREFS.selectedEnTranslations;
 
-        const migrated = localStorage.getItem("amilus_editorial_sources_v1") === "1";
+        const migrated = localStorage.getItem("amilus_editorial_sources_v2") === "1";
         if (!migrated) {
           if (!selectedBn.includes("amilus_bn")) selectedBn = ["amilus_bn", ...selectedBn];
           if (!selectedEn.includes("amilus_en")) selectedEn = ["amilus_en", ...selectedEn];
@@ -85,7 +85,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             selectedEnTranslations: selectedEn,
           };
           localStorage.setItem("amilus_reading_prefs", JSON.stringify(upgraded));
-          localStorage.setItem("amilus_editorial_sources_v1", "1");
+          localStorage.setItem("amilus_editorial_sources_v2", "1");
           return upgraded;
         }
 
@@ -96,7 +96,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           selectedEnTranslations: selectedEn,
         };
       }
-      localStorage.setItem("amilus_editorial_sources_v1", "1");
+      localStorage.setItem("amilus_editorial_sources_v2", "1");
     } catch {
       // Ignore storage errors
     }

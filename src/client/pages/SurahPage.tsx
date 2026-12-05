@@ -26,7 +26,7 @@ import type {
 } from "../../shared/types";
 import { toArabicIndicDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
-import { apiFetch } from "../lib/api";
+import { apiFetch, clearClientApiCache } from "../lib/api";
 import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
 
 export function SurahPage() {
@@ -99,7 +99,10 @@ export function SurahPage() {
     }
   }, [user]);
 
-  const fetchSurah = useCallback(async () => {
+  const fetchSurah = useCallback(async (forceRefresh = false) => {
+    if (forceRefresh) {
+      clearClientApiCache();
+    }
     setLoading(true);
     setError(null);
     try {
@@ -107,7 +110,7 @@ export function SurahPage() {
         surah: Surah;
         ayahs: Ayah[];
         translation_sources?: TranslationSource[];
-      }>(`/api/surahs/${surahNum}`);
+      }>(`/api/surahs/${surahNum}`, forceRefresh ? { cache: "no-store" } : {});
       setSurah(res.surah);
       setAyahs(res.ayahs);
       setTranslationSources(res.translation_sources ?? []);
@@ -544,6 +547,18 @@ export function SurahPage() {
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">{t("সেটিংস", "Settings")}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void fetchSurah(true)}
+                    disabled={loading}
+                    data-testid="refresh-surah-btn"
+                    title={t("সর্বশেষ অনুবাদ রিফ্রেশ করুন", "Refresh latest translations")}
+                    aria-label={t("রিফ্রেশ", "Refresh")}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-soft)] px-2 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
                   </button>
                 </div>
 

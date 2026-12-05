@@ -95,7 +95,8 @@ export async function apiFetch<T>(
     ...init,
     headers,
     credentials: "same-origin",
-    cache: init.cache ?? (method !== "GET" || isDynamicEndpoint || onAdminRoute ? "no-store" : "default"),
+    // In-memory clientCache handles SPA tab navigation; bypass Chrome's disk HTTP cache on real fetches
+    cache: init.cache ?? "no-store",
   });
 
   const data = await res.json().catch(() => ({}));
