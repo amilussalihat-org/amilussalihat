@@ -219,3 +219,72 @@ quranRoutes.get("/search", (c) =>
     });
   })
 );
+
+// GET /api/ayahs/by-keys?keys=1:1,1:4 - Compact batched lookup (max 25 indexed rows) for concordance view
+quranRoutes.get("/ayahs/by-keys", (c) =>
+  withEdgeCache(c, 600, async () => {
+    const rawKeys = (c.req.query("keys") ?? "")
+      .split(",")
+      .map((k) => k.trim())
+      .filter((k) => /^\d{1,3}:\d{1,3}$/.test(k));
+
+    const uniqueKeys = Array.from(new Set(rawKeys)).slice(0, 25);
+    if (uniqueKeys.length === 0) {
+      return c.json({ ayahs: [] });
+    }
+
+    const placeholders = uniqueKeys.map(() => "?").join(", ");
+    const [ayahRows, customRows] = await Promise.all([
+      c.env.DB.prepare(
+        `SELECT verse_key, surah_number, ayah_number, arabic_text, translation_bn, translation_en
+         FROM ayahs
+         WHERE verse_key IN (${placeholders})
+         ORDER BY surah_number ASC, ayah_number ASC`
+      )
+        .bind(...uniqueKeys)
+        .all<{
+          verse_key: string;
+          surah_number: number;
+          ayah_number: number;
+          arabic_text: string;
+          translation_bn: string;
+          translation_en: string;
+        }>(),
+      c.env.DB.prepare(
+        `SELECT verse_key, source_slug, translation_text
+         FROM ayah_translations
+         WHERE verse_key IN (${placeholders})
+           AND source_slug IN ('amilus_bn', 'amilus_en')
+           AND TRIM(translation_text) <> ''`
+      )
+        .bind(...uniqueKeys)
+        .all<{ verse_key: string; source_slug: string; translation_text: string }>()
+        .then((r) => r.results)
+        .catch((err) => {
+          if (isMissingTableError(err)) {
+            return [] as Array<{ verse_key: string; source_slug: string; translation_text: string }>;
+          }
+          throw err;
+        }),
+    ]);
+
+    const customByKey = new Map<string, { amilus_bn?: string; amilus_en?: string }>();
+    for (const row of customRows) {
+      const entry = customByKey.get(row.verse_key) ?? {};
+      if (row.source_slug === "amilus_bn") entry.amilus_bn = row.translation_text;
+      if (row.source_slug === "amilus_en") entry.amilus_en = row.translation_text;
+      customByKey.set(row.verse_key, entry);
+    }
+
+    const ayahs = ayahRows.results.map((row) => {
+      const custom = customByKey.get(row.verse_key);
+      return {
+        ...row,
+        amilus_bn: custom?.amilus_bn ?? "",
+        amilus_en: custom?.amilus_en ?? "",
+      };
+    });
+
+    return c.json({ ayahs });
+  })
+);

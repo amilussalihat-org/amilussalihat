@@ -48,7 +48,7 @@ async function purgeQuranCache(c: Context<AppEnv>, surahNumber?: number): Promis
     "/api/health",
   ];
   if (surahNumber) paths.push(`/api/surahs/${surahNumber}`);
-  await purgeEdgeCache(c, paths, ["/api/search", "/api/surahs"]);
+  await purgeEdgeCache(c, paths, ["/api/search", "/api/surahs", "/api/ayahs/by-keys"]);
 }
 
 async function purgeArticlesCache(c: Context<AppEnv>, slug?: string): Promise<void> {

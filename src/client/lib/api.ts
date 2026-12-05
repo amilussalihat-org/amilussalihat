@@ -24,7 +24,7 @@ function getClientCacheTtlMs(path: string): number {
   if (/^\/api\/(?:surahs|translations)(?:\/|\?|$)/.test(path)) {
     return 30 * 60 * 1000; // 30 minutes in-memory SPA cache during active session
   }
-  if (/^\/api\/(?:search|articles|funds|activities|health)(?:\/|\?|$)/.test(path)) {
+  if (/^\/api\/(?:search|articles|funds|activities|health|ayahs\/by-keys)(?:\/|\?|$)/.test(path)) {
     return 5 * 60 * 1000; // 5 minutes in-memory SPA cache for public content & searches
   }
   return 0;

@@ -25,6 +25,11 @@ import {
   parseQdcVerseTimings,
   tokenizeArabicTextWithPositions,
 } from "../src/client/lib/quran-audio";
+import {
+  type ConcordanceDataset,
+  cleanArabicForConcordance,
+  lookupWordAndRootConcordance,
+} from "../src/client/lib/quran-concordance";
 
 type TestEnv = Env & { TEST_MIGRATIONS: D1Migration[] };
 const testEnv = env as TestEnv;
@@ -1067,5 +1072,54 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       1, 2, 3, 4, 5, 6, 7,
     ]);
     expect(tokens.some((t) => t.text === "ۛ" && t.wordPos === null)).toBe(true);
+  });
+
+  it("looks up exact word & root occurrences cleanly and serves batched /api/ayahs/by-keys previews", async () => {
+    const rahimClean = cleanArabicForConcordance("ٱلرَّحِيمِ");
+    const rahmanClean = cleanArabicForConcordance("ٱلرَّحْمَـٰنِ");
+    const dataset: ConcordanceDataset = {
+      v: 1,
+      a: [
+        [1, 1, "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ"],
+        [1, 3, "ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ"],
+      ],
+      r: [
+        ["سمو", "س م و", "নাম, খ্যাতি"],
+        ["اله", "ا ل ه", "উপাস্য, আল্লাহ"],
+        ["رحم", "ر ح م", "দয়া, করুণা"],
+      ],
+      g: ["অব্যয়", "নামবাচক বিশেষ্য", "বিশেষণ"],
+      m: [
+        [0, 0, 1, 1, 2, 2, 2, 2],
+        [2, 2, 2, 2],
+      ],
+      wo: {
+        [rahmanClean]: [3, 1001],
+        [rahimClean]: [4, 1002],
+      },
+      ro: {
+        "2": [3, 4, 1001, 1002],
+      },
+    };
+
+    const res = lookupWordAndRootConcordance(dataset, 1, 1, 3, "ٱلرَّحْمَـٰنِ");
+    expect(res.root).toBe("رحم");
+    expect(res.rootFormatted).toBe("ر ح م");
+    expect(res.wordTotalCount).toBe(2);
+    expect(res.wordOccurrences.map((o) => o.verseKey)).toEqual(["1:1", "1:3"]);
+    expect(res.rootTotalCount).toBe(4);
+    expect(res.rootOccurrences[0].matchedPositions).toEqual([3, 4]);
+    expect(res.rootOccurrences[1].matchedPositions).toEqual([1, 2]);
+
+    const batchRes = await exports.default.fetch(
+      "http://example.com/api/ayahs/by-keys?keys=1:1,1:3,bad-key,1:1"
+    );
+    expect(batchRes.status).toBe(200);
+    expect(batchRes.headers.get("cache-control")).toContain("s-maxage=600");
+    const batchData = (await batchRes.json()) as {
+      ayahs: Array<{ verse_key: string; translation_bn: string; translation_en: string }>;
+    };
+    expect(batchData.ayahs.map((a) => a.verse_key)).toEqual(["1:1", "1:3"]);
+    expect(batchData.ayahs[0].translation_bn).toBeTruthy();
   });
 });

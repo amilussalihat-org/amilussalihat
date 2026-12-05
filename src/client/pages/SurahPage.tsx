@@ -43,6 +43,10 @@ import {
   tokenizeArabicTextWithPositions,
   type AyahAudioTiming,
 } from "../lib/quran-audio";
+import {
+  WordConcordanceModal,
+  type SelectedWordTarget,
+} from "../components/WordConcordanceModal";
 
 export function SurahPage() {
   const { number } = useParams();
@@ -66,6 +70,7 @@ export function SurahPage() {
   const [sidebarQuery, setSidebarQuery] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<Set<string>>(new Set());
+  const [selectedWordTarget, setSelectedWordTarget] = useState<SelectedWordTarget | null>(null);
   const [playingAyahNum, setPlayingAyahNum] = useState<number | null>(null);
   const [isAudioPaused, setIsAudioPaused] = useState(false);
   const [audioLoadingAyah, setAudioLoadingAyah] = useState<number | null>(null);
@@ -465,6 +470,39 @@ export function SurahPage() {
       // Ignore browser autoplay restrictions
     }
   };
+
+  const openWordExplorer = useCallback(
+    (ayah: Ayah, wordPos: number, fallbackWordText = "") => {
+      const matched = ayah.words?.find((w) => w.word_position === wordPos);
+      setSelectedWordTarget({
+        surahNumber: ayah.surah_number,
+        ayahNumber: ayah.ayah_number,
+        wordPosition: matched?.word_position ?? wordPos,
+        arabicWord: matched?.arabic_word ?? fallbackWordText,
+        transliteration: matched?.transliteration,
+        transliterationBn: matched?.transliteration_bn,
+        meaningBn: matched?.meaning_bn,
+        meaningEn: matched?.meaning_en,
+        audioUrl: matched?.audio_url,
+      });
+    },
+    []
+  );
+
+  const handleJumpFromConcordance = useCallback(
+    (targetSurah: number, targetAyah: number) => {
+      setSelectedWordTarget(null);
+      if (targetSurah === surahNum) {
+        const el = document.getElementById(`ayah-${targetAyah}`);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
+          return;
+        }
+      }
+      navigate(`/surah/${targetSurah}?ayah=${targetAyah}`);
+    },
+    [navigate, surahNum]
+  );
 
   const toggleBookmark = async (ayah: Ayah) => {
     const isMarked = bookmarks.has(ayah.verse_key);
@@ -1624,19 +1662,36 @@ export function SurahPage() {
                         lang="ar"
                         dir="rtl"
                       >
-                        {isPlayingThis && activeWordPos !== null
-                          ? tokenizeArabicTextWithPositions(ayah.arabic_text).map((tok, idx) => (
-                              <span
-                                key={idx}
-                                className={
-                                  tok.wordPos === activeWordPos
-                                    ? "quran-inline-word-active"
-                                    : undefined
-                                }
-                              >
-                                {tok.text}{" "}
-                              </span>
-                            ))
+                        {(isPlayingThis && activeWordPos !== null) || !readingPrefs.showWordByWord
+                          ? tokenizeArabicTextWithPositions(ayah.arabic_text).map((tok, idx) => {
+                              const pos = tok.wordPos;
+                              const isActiveToken = isPlayingThis && pos === activeWordPos;
+                              return pos !== null ? (
+                                <span
+                                  key={idx}
+                                  role="button"
+                                  tabIndex={0}
+                                  onClick={() => openWordExplorer(ayah, pos, tok.text)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                      e.preventDefault();
+                                      openWordExplorer(ayah, pos, tok.text);
+                                    }
+                                  }}
+                                  title={t(
+                                    "শব্দ ও রুট বিশ্লেষণ দেখতে ক্লিক করুন",
+                                    "Click to view word & root occurrences"
+                                  )}
+                                  className={`cursor-pointer transition-colors hover:text-emerald-700 dark:hover:text-[#E0CEBA] ${
+                                    isActiveToken ? "quran-inline-word-active" : ""
+                                  }`}
+                                >
+                                  {tok.text}{" "}
+                                </span>
+                              ) : (
+                                <span key={idx}>{tok.text} </span>
+                              );
+                            })
                           : `${ayah.arabic_text} `}
                         <span className="inline-block text-amber-700 dark:text-[#E0CEBA] text-[0.75em]">
                           ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
@@ -1647,11 +1702,11 @@ export function SurahPage() {
                     {/* Word-by-Word Interactive Breakdown */}
                     {readingPrefs.showWordByWord && ayah.words && ayah.words.length > 0 && (
                       <div className="mb-5 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 p-3.5">
-                        <div className="mb-2.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                           <span>
                             {t(
-                              "শব্দে শব্দে বিশ্লেষণ (Word-by-Word • ক্লিক করে উচ্চারণ শুনুন)",
-                              "Word-by-Word Analysis (Click any word to listen)"
+                              "শব্দে শব্দে বিশ্লেষণ (শব্দ ও রুট দেখতে কার্ডে ক্লিক করুন • 🔊-এ উচ্চারণ)",
+                              "Word-by-Word (Click word for Root & Ayahs • 🔊 for audio)"
                             )}
                           </span>
                           <span>
@@ -1663,16 +1718,25 @@ export function SurahPage() {
                             const isActiveWord =
                               isPlayingThis && activeWordPos === word.word_position;
                             return (
-                              <button
+                              <div
                                 key={`${ayah.verse_key}-w-${word.word_position}`}
-                                type="button"
-                                onClick={() => playWordAudio(word.audio_url)}
-                                data-active-word={isActiveWord ? "true" : undefined}
-                                title={
-                                  word.audio_url
-                                    ? "Click to play word pronunciation"
-                                    : word.transliteration
+                                role="button"
+                                tabIndex={0}
+                                onClick={() =>
+                                  openWordExplorer(ayah, word.word_position, word.arabic_word)
                                 }
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    openWordExplorer(ayah, word.word_position, word.arabic_word);
+                                  }
+                                }}
+                                data-testid={`wbw-word-${ayah.ayah_number}-${word.word_position}`}
+                                data-active-word={isActiveWord ? "true" : undefined}
+                                title={t(
+                                  "এই শব্দ ও এর রুট কুরআনের কোন কোন আয়াতে আছে দেখুন",
+                                  "Click to find all Quran Ayahs containing this word & its root"
+                                )}
                                 className={`group flex min-w-[92px] max-w-[170px] flex-col items-center rounded-xl border px-3 py-2.5 text-center transition-all cursor-pointer ${
                                   isActiveWord
                                     ? "quran-word-3d-active"
@@ -1680,7 +1744,7 @@ export function SurahPage() {
                                 }`}
                                 dir="ltr"
                               >
-                                <div className="flex items-center gap-1">
+                                <div className="flex items-center gap-1.5">
                                   <span
                                     className={`quran-word-arabic font-arabic text-xl sm:text-2xl ${
                                       isActiveWord
@@ -1693,7 +1757,18 @@ export function SurahPage() {
                                     {word.arabic_word}
                                   </span>
                                   {word.audio_url && (
-                                    <Volume2 className="h-3 w-3 opacity-0 group-hover:opacity-70 text-emerald-700 dark:text-[#E0CEBA] transition-opacity" />
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        playWordAudio(word.audio_url);
+                                      }}
+                                      title={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
+                                      aria-label={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
+                                      className="rounded-full p-1 text-emerald-700/75 hover:bg-emerald-700/12 hover:text-emerald-800 dark:text-[#E0CEBA]/75 dark:hover:bg-white/15 dark:hover:text-[#E0CEBA] transition-colors cursor-pointer"
+                                    >
+                                      <Volume2 className="h-3.5 w-3.5" />
+                                    </button>
                                   )}
                                 </div>
 
@@ -1757,7 +1832,7 @@ export function SurahPage() {
                                   )}
                                 </>
                               )}
-                              </button>
+                              </div>
                             );
                           })}
                         </div>
@@ -1985,6 +2060,15 @@ export function SurahPage() {
           )}
         </div>
       )}
+
+      {/* Word & Root Occurrences Explorer Modal */}
+      <WordConcordanceModal
+        selectedWord={selectedWordTarget}
+        surahs={allSurahs}
+        onClose={() => setSelectedWordTarget(null)}
+        onJumpToAyah={handleJumpFromConcordance}
+        onPlayWordAudio={playWordAudio}
+      />
     </div>
   );
 }
