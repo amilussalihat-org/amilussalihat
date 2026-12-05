@@ -1751,9 +1751,9 @@ export function SurahPage() {
                                   "এই শব্দ ও এর রুট কুরআনের কোন কোন আয়াতে আছে দেখুন",
                                   "Click to find all Quran Ayahs containing this word & its root"
                                 )}
-                                className={`group flex min-w-[92px] max-w-[170px] flex-col items-center rounded-xl border px-3 py-2.5 text-center transition-all cursor-pointer ${
+                                className={`group flex min-w-[92px] max-w-[170px] flex-col items-center rounded-xl border px-3 py-2.5 text-center transition-colors duration-200 cursor-pointer ${
                                   isActiveWord
-                                    ? "quran-word-3d-active"
+                                    ? "quran-word-active"
                                     : "border-[var(--border-soft)] bg-[var(--bg-surface)] hover:border-emerald-600/50 dark:hover:border-white/45 hover:shadow-sm"
                                 }`}
                                 dir="ltr"
@@ -1762,7 +1762,7 @@ export function SurahPage() {
                                   <span
                                     className={`quran-word-arabic font-arabic text-xl sm:text-2xl ${
                                       isActiveWord
-                                        ? "text-emerald-800 dark:text-[#E0CEBA]"
+                                        ? "text-blue-700 dark:text-sky-300"
                                         : "text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA]"
                                     }`}
                                     lang="ar"
