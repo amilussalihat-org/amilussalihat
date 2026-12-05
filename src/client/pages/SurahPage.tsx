@@ -269,23 +269,27 @@ export function SurahPage() {
   const getTranslationsForAyah = useCallback(
     (ayah: Ayah): { bn: AyahTranslation[]; en: AyahTranslation[] } => {
       const list = ayah.translations ?? [];
-      const bnFiltered = list.filter(
-        (t) =>
-          t.language === "bn" &&
-          t.translation_text.trim().length > 0 &&
-          (selectedBnSlugs.size === 0 || selectedBnSlugs.has(t.source_slug))
+      const bnList = list.filter(
+        (t) => t.language === "bn" && t.translation_text.trim().length > 0
       );
-      const enFiltered = list.filter(
-        (t) =>
-          t.language === "en" &&
-          t.translation_text.trim().length > 0 &&
-          (selectedEnSlugs.size === 0 || selectedEnSlugs.has(t.source_slug))
+      const enList = list.filter(
+        (t) => t.language === "en" && t.translation_text.trim().length > 0
       );
 
+      const bnFiltered = bnList.filter(
+        (t) => selectedBnSlugs.size === 0 || selectedBnSlugs.has(t.source_slug)
+      );
+      const enFiltered = enList.filter(
+        (t) => selectedEnSlugs.size === 0 || selectedEnSlugs.has(t.source_slug)
+      );
+
+      // Only fall back to primary legacy columns when no normalized translations exist AND user hasn't unchecked taisirul/saheeh
       const bn =
         bnFiltered.length > 0
           ? bnFiltered
-          : ayah.translation_bn
+          : bnList.length === 0 &&
+              ayah.translation_bn &&
+              (selectedBnSlugs.size === 0 || selectedBnSlugs.has("taisirul"))
             ? [
                 {
                   source_slug: "taisirul",
@@ -302,7 +306,9 @@ export function SurahPage() {
       const en =
         enFiltered.length > 0
           ? enFiltered
-          : ayah.translation_en
+          : enList.length === 0 &&
+              ayah.translation_en &&
+              (selectedEnSlugs.size === 0 || selectedEnSlugs.has("saheeh"))
             ? [
                 {
                   source_slug: "saheeh",
@@ -951,8 +957,18 @@ export function SurahPage() {
                 const isCopied = copiedKey === ayah.verse_key;
                 const visibleTranslations = getTranslationsForAyah(ayah);
 
-                const bnBlock = readingPrefs.showBengaliTranslation &&
-                  visibleTranslations.bn.length > 0 && (
+                const selectedBnSourcesPending =
+                  visibleTranslations.bn.length === 0
+                    ? bnSources.filter((s) => selectedBnSlugs.has(s.slug))
+                    : [];
+                const selectedEnSourcesPending =
+                  visibleTranslations.en.length === 0
+                    ? enSources.filter((s) => selectedEnSlugs.has(s.slug))
+                    : [];
+
+                const bnBlock =
+                  readingPrefs.showBengaliTranslation &&
+                  (visibleTranslations.bn.length > 0 ? (
                     <div className="space-y-2.5">
                       {visibleTranslations.bn.map((tr) => (
                         <div
@@ -975,10 +991,35 @@ export function SurahPage() {
                         </div>
                       ))}
                     </div>
-                  );
+                  ) : selectedBnSourcesPending.length > 0 ? (
+                    <div className="rounded-xl border border-dashed border-emerald-700/20 bg-emerald-700/[0.02] px-4 py-2.5 dark:border-white/15 dark:bg-white/[0.02]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-emerald-800 dark:text-[#E0CEBA]">
+                        <span className="font-bengali">
+                          {lang === "en"
+                            ? `Bengali — ${selectedBnSourcesPending.map((s) => s.name_en).join(", ")}`
+                            : `বাংলা অনুবাদ — ${selectedBnSourcesPending.map((s) => s.name_bn).join(", ")}`}
+                        </span>
+                        {user?.role === "admin" && (
+                          <Link
+                            to={`/admin?tab=quran&surah=${ayah.surah_number}&ayah=${ayah.ayah_number}`}
+                            className="underline hover:opacity-80"
+                          >
+                            {t("অনুবাদ লিখুন", "Add Translation")}
+                          </Link>
+                        )}
+                      </div>
+                      <p className="mt-1 font-bengali text-xs italic text-[var(--text-secondary)]">
+                        {t(
+                          "এই আয়াতের নিজস্ব অনুবাদ পর্যায়ক্রমে যুক্ত করা হচ্ছে...",
+                          "Translation for this Ayah is being added progressively..."
+                        )}
+                      </p>
+                    </div>
+                  ) : null);
 
-                const enBlock = readingPrefs.showEnglishTranslation &&
-                  visibleTranslations.en.length > 0 && (
+                const enBlock =
+                  readingPrefs.showEnglishTranslation &&
+                  (visibleTranslations.en.length > 0 ? (
                     <div className="space-y-2.5">
                       {visibleTranslations.en.map((tr) => (
                         <div
@@ -997,7 +1038,26 @@ export function SurahPage() {
                         </div>
                       ))}
                     </div>
-                  );
+                  ) : selectedEnSourcesPending.length > 0 ? (
+                    <div className="rounded-xl border border-dashed border-[var(--border-soft)] bg-[var(--bg-subtle)]/20 px-4 py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-secondary)]">
+                        <span>
+                          English — {selectedEnSourcesPending.map((s) => s.name_en).join(", ")}
+                        </span>
+                        {user?.role === "admin" && (
+                          <Link
+                            to={`/admin?tab=quran&surah=${ayah.surah_number}&ayah=${ayah.ayah_number}`}
+                            className="underline hover:opacity-80"
+                          >
+                            Add Translation
+                          </Link>
+                        )}
+                      </div>
+                      <p className="mt-1 text-xs italic text-[var(--text-secondary)]">
+                        Translation for this Ayah is being added progressively...
+                      </p>
+                    </div>
+                  ) : null);
 
                 return (
                   <article
