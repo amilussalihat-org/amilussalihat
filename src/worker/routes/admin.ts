@@ -23,10 +23,12 @@ import {
 } from "../../shared/post-html";
 import {
   buildFallbackTranslationsForAyah,
+  clearIsolateStatsCache,
   hydrateSurahIntoDb,
   isMissingTableError,
   loadActiveTranslationSources,
   loadQuranStats,
+  loadSurahWithAyahs,
   refreshAyahSearchEntry,
   refreshQuranStatsCache,
   refreshSurahSearchEntries,
@@ -189,6 +191,47 @@ adminRoutes.get("/overview", async (c) => {
       ...(dynamicRow ?? {}),
     },
   });
+});
+
+// GET /api/admin/surahs/:number - Always load live fresh Surah + Ayahs + Translations straight from D1 (bypasses Edge cache)
+adminRoutes.get("/surahs/:number", async (c) => {
+  const surahNumber = Number.parseInt(c.req.param("number"), 10);
+  if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
+    return c.json({ error: "Invalid Surah number. Expected 1 to 114." }, 400);
+  }
+  const { surah, ayahs, translation_sources } = await loadSurahWithAyahs(
+    c.env.DB,
+    surahNumber
+  );
+  if (!surah) {
+    return c.json({ error: "Surah not found." }, 404);
+  }
+  return c.json({
+    surah,
+    ayahs,
+    translation_sources,
+    source: "d1-admin-direct",
+  });
+});
+
+// POST /api/admin/cache/purge - Purge Edge & L1 caches (e.g. after direct Cloudflare D1 Studio SQL edits)
+adminRoutes.post("/cache/purge", async (c) => {
+  const body = await c.req.json().catch(() => ({})) as { surahNumber?: number; refreshSearch?: boolean };
+  const surahNum =
+    typeof body.surahNumber === "number" && Number.isInteger(body.surahNumber) && body.surahNumber >= 1 && body.surahNumber <= 114
+      ? body.surahNumber
+      : undefined;
+
+  clearIsolateStatsCache();
+  await Promise.all([
+    surahNum ? refreshSurahSearchEntries(c.env.DB, surahNum) : Promise.resolve(),
+    refreshQuranStatsCache(c.env.DB),
+    purgeQuranCache(c, surahNum),
+    purgeArticlesCache(c),
+    purgeWelfareCache(c),
+  ]);
+
+  return c.json({ ok: true, purgedSurah: surahNum ?? null });
 });
 
 // PUT /api/admin/surahs/:number - Edit Surah metadata

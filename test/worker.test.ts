@@ -962,5 +962,42 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       .bind(ayah1.id)
       .first<{ cnt: number }>();
     expect(afterClearCounts?.cnt).toBe(2);
+
+    // Direct D1 SQL update appears immediately in /api/admin/surahs/1 and on public route after /api/admin/cache/purge
+    const warmPublic = await exports.default.fetch("http://example.com/api/surahs/1");
+    expect(warmPublic.status).toBe(200);
+
+    const directSqlText = "(আরম্ভ করছি) পরম করুণাময় অসীম দয়াময় আল্লাহর নামে।";
+    await testEnv.DB.prepare(
+      "UPDATE ayah_translations SET translation_text = ? WHERE ayah_id = ? AND source_slug = 'amilus_bn'"
+    )
+      .bind(directSqlText, ayah1.id)
+      .run();
+
+    const adminDirectRes = await exports.default.fetch("http://example.com/api/admin/surahs/1", {
+      headers: { Cookie: adminCookie },
+    });
+    expect(adminDirectRes.status).toBe(200);
+    const adminDirectData = (await adminDirectRes.json()) as typeof s1Before & { source: string };
+    expect(adminDirectData.source).toBe("d1-admin-direct");
+    expect(
+      adminDirectData.ayahs[0].translations.find((t) => t.source_slug === "amilus_bn")
+        ?.translation_text
+    ).toBe(directSqlText);
+
+    const purgeRes = await exports.default.fetch("http://example.com/api/admin/cache/purge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ surahNumber: 1 }),
+    });
+    expect(purgeRes.status).toBe(200);
+
+    const refreshedPublic = await exports.default.fetch("http://example.com/api/surahs/1");
+    expect(refreshedPublic.status).toBe(200);
+    expect(refreshedPublic.headers.get("x-edge-cache")).toBe("MISS");
+    const refreshedData = (await refreshedPublic.json()) as typeof s1Before;
+    expect(
+      refreshedData.ayahs[0].translations.find((t) => t.source_slug === "amilus_bn")?.translation_text
+    ).toBe(directSqlText);
   });
 });

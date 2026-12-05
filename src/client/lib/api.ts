@@ -3,22 +3,31 @@ interface ClientCacheEntry {
   expiresAt: number;
 }
 
-const SESSION_PREFIX = "amilus_api_v1:";
+const LEGACY_SESSION_PREFIX = "amilus_api_v1:";
 const clientCache = new Map<string, ClientCacheEntry>();
 const MAX_CLIENT_CACHE_ENTRIES = 60;
 
-function getClientCacheTtlMs(path: string): number {
-  if (/^\/api\/(?:surahs|translations)(?:\/|\?|$)/.test(path)) {
-    return 30 * 60 * 1000; // 30 minutes in-session for Quran directory & chapters
+// Clean any legacy sessionStorage cache entries so reloads reflect fresh Edge/D1 updates immediately
+if (typeof sessionStorage !== "undefined") {
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith(LEGACY_SESSION_PREFIX)) {
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Ignore storage errors
   }
-  if (/^\/api\/(?:search|articles|funds|activities|health)(?:\/|\?|$)/.test(path)) {
-    return 5 * 60 * 1000; // 5 minutes for public content & searches
-  }
-  return 0;
 }
 
-function shouldPersistInSession(path: string): boolean {
-  return /^\/api\/(?:surahs|translations)(?:\/\d+|\?|$)/.test(path);
+function getClientCacheTtlMs(path: string): number {
+  if (/^\/api\/(?:surahs|translations)(?:\/|\?|$)/.test(path)) {
+    return 30 * 60 * 1000; // 30 minutes in-memory SPA cache during active session
+  }
+  if (/^\/api\/(?:search|articles|funds|activities|health)(?:\/|\?|$)/.test(path)) {
+    return 5 * 60 * 1000; // 5 minutes in-memory SPA cache for public content & searches
+  }
+  return 0;
 }
 
 function readClientCache(key: string): unknown | undefined {
@@ -29,22 +38,6 @@ function readClientCache(key: string): unknown | undefined {
       return mem.data;
     }
     clientCache.delete(key);
-  }
-
-  if (typeof sessionStorage !== "undefined" && shouldPersistInSession(key)) {
-    try {
-      const raw = sessionStorage.getItem(`${SESSION_PREFIX}${key}`);
-      if (raw) {
-        const parsed = JSON.parse(raw) as ClientCacheEntry;
-        if (parsed && parsed.expiresAt > now) {
-          clientCache.set(key, parsed);
-          return parsed.data;
-        }
-        sessionStorage.removeItem(`${SESSION_PREFIX}${key}`);
-      }
-    } catch {
-      // Ignore storage errors
-    }
   }
   return undefined;
 }
@@ -57,32 +50,10 @@ function writeClientCache(key: string, data: unknown, ttlMs: number): void {
     if (oldest !== undefined) clientCache.delete(oldest);
   }
   clientCache.set(key, entry);
-
-  if (typeof sessionStorage !== "undefined" && shouldPersistInSession(key)) {
-    try {
-      const serialized = JSON.stringify(entry);
-      if (serialized.length < 1_500_000) {
-        sessionStorage.setItem(`${SESSION_PREFIX}${key}`, serialized);
-      }
-    } catch {
-      // Ignore quota exceeded in sessionStorage
-    }
-  }
 }
 
 export function clearClientApiCache(): void {
   clientCache.clear();
-  if (typeof sessionStorage !== "undefined") {
-    try {
-      for (const key of Object.keys(sessionStorage)) {
-        if (key.startsWith(SESSION_PREFIX)) {
-          sessionStorage.removeItem(key);
-        }
-      }
-    } catch {
-      // Ignore storage errors
-    }
-  }
 }
 
 export async function apiFetch<T>(

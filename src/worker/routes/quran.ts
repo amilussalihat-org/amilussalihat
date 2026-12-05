@@ -12,7 +12,7 @@ export const quranRoutes = new Hono<AppEnv>();
 
 // GET /api/translations - List active Bengali & English Quran translation sources stored in D1
 quranRoutes.get("/translations", (c) =>
-  withEdgeCache(c, 86400, async () => {
+  withEdgeCache(c, 300, async () => {
     const [sources, counts] = await Promise.all([
       loadActiveTranslationSources(c.env.DB),
       c.env.DB.prepare(
@@ -94,7 +94,7 @@ quranRoutes.get("/surahs", (c) =>
 
 // GET /api/surahs/:number - Fetch Surah + Ayahs + Multi-Translations + WBW strictly from D1
 quranRoutes.get("/surahs/:number", (c) =>
-  withEdgeCache(c, 86400, async () => {
+  withEdgeCache(c, 300, async () => {
     const surahNumber = Number.parseInt(c.req.param("number"), 10);
     if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
       return c.json({ error: "Invalid Surah number. Expected 1 to 114." }, 400);
@@ -119,7 +119,7 @@ quranRoutes.get("/surahs/:number", (c) =>
 
 // GET /api/search?q=... - Unified indexed search across Surahs, Ayahs (FTS5 trigram), & Articles
 quranRoutes.get("/search", (c) =>
-  withEdgeCache(c, 3600, async () => {
+  withEdgeCache(c, 600, async () => {
     const q = (c.req.query("q") ?? "").trim();
     if (!q || (q.length < 2 && !/^\d+$/.test(q))) {
       return c.json({ surahs: [], ayahs: [], articles: [] });

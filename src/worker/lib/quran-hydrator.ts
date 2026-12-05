@@ -519,6 +519,10 @@ export interface QuranStatsSnapshot {
 const STATS_ISOLATE_TTL_MS = 60 * 60 * 1000;
 let isolateStatsCache: { stats: QuranStatsSnapshot; expiresAt: number } | null = null;
 
+export function clearIsolateStatsCache(): void {
+  isolateStatsCache = null;
+}
+
 function isIgnorableMaintenanceWriteError(err: unknown): boolean {
   if (isMissingTableError(err)) return true;
   const msg = String(err instanceof Error ? err.message : err).toLowerCase();

@@ -134,6 +134,7 @@ export function AdminPage() {
     words: Array<Omit<AyahWord, "id" | "ayah_id" | "surah_number" | "ayah_number"> & { id?: number }>;
   } | null>(null);
   const [quranSaving, setQuranSaving] = useState(false);
+  const [purgingCache, setPurgingCache] = useState(false);
   const [quranStatus, setQuranStatus] = useState<string | null>(null);
 
   // Articles Manager
@@ -207,7 +208,7 @@ export function AdminPage() {
         surah: Surah;
         ayahs: Ayah[];
         translation_sources?: TranslationSource[];
-      }>(`/api/surahs/${num}`);
+      }>(`/api/admin/surahs/${num}`);
       setSurahMeta(res.surah);
       setAyahs(res.ayahs);
       setTranslationSources(res.translation_sources ?? []);
@@ -500,6 +501,28 @@ export function AdminPage() {
       setQuranStatus(err instanceof Error ? err.message : "Failed to save Ayah.");
     } finally {
       setQuranSaving(false);
+    }
+  }
+
+  async function handlePurgeSurahCache() {
+    setPurgingCache(true);
+    setQuranStatus(null);
+    try {
+      await apiFetch("/api/admin/cache/purge", {
+        method: "POST",
+        body: JSON.stringify({ surahNumber: selectedSurahNum }),
+      });
+      await loadSurahForEditor(selectedSurahNum);
+      setQuranStatus(
+        t(
+          "সূরার D1 ডেটা, সার্চ ইনডেক্স ও Edge ক্যাশ রিফ্রেশ হয়েছে।",
+          "Surah D1 data, search index & Edge cache purged."
+        )
+      );
+    } catch (err) {
+      setQuranStatus(err instanceof Error ? err.message : "Failed to purge cache.");
+    } finally {
+      setPurgingCache(false);
     }
   }
 
@@ -966,7 +989,20 @@ export function AdminPage() {
                 </select>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handlePurgeSurahCache()}
+                  disabled={purgingCache}
+                  title={t(
+                    "সরাসরি D1 কনসোলে এডিট করলে সাথে সাথে লাইভ করতে ক্লিক করুন",
+                    "Refresh Edge cache & search index directly from D1"
+                  )}
+                  className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${purgingCache ? "animate-spin" : ""}`} />
+                  <span>{t("ক্যাশ রিফ্রেশ", "Purge Cache")}</span>
+                </button>
                 <button
                   type="button"
                   onClick={startNewAyah}

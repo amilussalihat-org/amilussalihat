@@ -65,7 +65,7 @@ function getEdgeCache(): Cache | null {
   return null;
 }
 
-const EDGE_CACHE_VERSION = "3";
+const EDGE_CACHE_VERSION = "4";
 
 function normalizeCacheUrl(rawUrl: string): string {
   const url = new URL(rawUrl);
@@ -82,7 +82,7 @@ function normalizeCacheUrl(rawUrl: string): string {
 }
 
 export interface EdgeCacheOptions {
-  /** Browser max-age override in seconds (defaults to min(1800, ttlSeconds)) */
+  /** Browser max-age override in seconds (defaults to 0 so F5 reloads & cache purges reflect immediately while Edge s-maxage handles CDN caching) */
   browserMaxAge?: number;
 }
 
@@ -128,7 +128,7 @@ export async function withEdgeCache(
         const contentType = cached.headers.get("Content-Type") || "application/json; charset=utf-8";
         const cacheControl =
           cached.headers.get("Cache-Control") ||
-          `public, max-age=${options.browserMaxAge ?? Math.min(1800, ttlSeconds)}, s-maxage=${ttlSeconds}`;
+          `public, max-age=${options.browserMaxAge ?? 0}, s-maxage=${ttlSeconds}`;
         setMemoryCache(normalizedUrl, {
           body: bodyText,
           contentType,
@@ -152,7 +152,7 @@ export async function withEdgeCache(
 
   const fresh = await compute();
   if (fresh.status === 200) {
-    const browserTtl = options.browserMaxAge ?? Math.min(1800, ttlSeconds);
+    const browserTtl = options.browserMaxAge ?? 0;
     const cacheControl = `public, max-age=${browserTtl}, s-maxage=${ttlSeconds}, stale-while-revalidate=${Math.max(ttlSeconds, 3600)}`;
     const bodyText = await fresh.text();
     const contentType = fresh.headers.get("Content-Type") || "application/json; charset=utf-8";
