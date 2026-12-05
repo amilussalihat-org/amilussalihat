@@ -270,10 +270,16 @@ export function SurahPage() {
     (ayah: Ayah): { bn: AyahTranslation[]; en: AyahTranslation[] } => {
       const list = ayah.translations ?? [];
       const bnFiltered = list.filter(
-        (t) => t.language === "bn" && (selectedBnSlugs.size === 0 || selectedBnSlugs.has(t.source_slug))
+        (t) =>
+          t.language === "bn" &&
+          t.translation_text.trim().length > 0 &&
+          (selectedBnSlugs.size === 0 || selectedBnSlugs.has(t.source_slug))
       );
       const enFiltered = list.filter(
-        (t) => t.language === "en" && (selectedEnSlugs.size === 0 || selectedEnSlugs.has(t.source_slug))
+        (t) =>
+          t.language === "en" &&
+          t.translation_text.trim().length > 0 &&
+          (selectedEnSlugs.size === 0 || selectedEnSlugs.has(t.source_slug))
       );
 
       const bn =

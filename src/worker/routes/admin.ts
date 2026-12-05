@@ -389,7 +389,8 @@ async function syncAyahTranslationsInDb(
       const src = sourceBySlug.get(tr.source_slug);
       if (!src) continue;
       const text = tr.translation_text.trim();
-      if (!text) {
+      const isEditorialSource = src.external_resource_id == null;
+      if (!text && !isEditorialSource) {
         stmts.push(
           db
             .prepare("DELETE FROM ayah_translations WHERE ayah_id = ? AND source_slug = ?")
@@ -416,6 +417,21 @@ async function syncAyahTranslationsInDb(
             )
         );
       }
+    }
+  }
+
+  // Guarantee custom editorial sources (e.g. আমিলুস সালিহাত / Amilus Salihat) always retain a row per Ayah
+  const providedSlugs = new Set((input.translations ?? []).map((t) => t.source_slug));
+  for (const src of sources) {
+    if (src.external_resource_id == null && !providedSlugs.has(src.slug)) {
+      stmts.push(
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO ayah_translations (ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text)
+             VALUES (?, ?, ?, ?, ?, ?, '')`
+          )
+          .bind(ayah.id, ayah.surah_number, ayah.ayah_number, ayah.verse_key, src.slug, src.language)
+      );
     }
   }
 
@@ -468,7 +484,7 @@ async function loadSingleAyahWithDetails(db: D1Database, ayahId: number): Promis
                 ts.author_bn, ts.author_en, at.translation_text
          FROM ayah_translations at
          JOIN translation_sources ts ON ts.slug = at.source_slug
-         WHERE at.ayah_id = ? AND ts.is_active = 1
+         WHERE at.ayah_id = ? AND ts.is_active = 1 AND TRIM(at.translation_text) <> ''
          ORDER BY ts.language ASC, ts.sort_order ASC`
       )
       .bind(ayahId)

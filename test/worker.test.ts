@@ -87,8 +87,14 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     const enSlugs = sourcesData.translations
       .filter((t) => t.language === "en")
       .map((t) => t.slug);
-    expect(bnSlugs).toEqual(expect.arrayContaining(["taisirul", "mujibur", "rawai", "zakaria"]));
-    expect(enSlugs).toEqual(expect.arrayContaining(["saheeh", "haleem", "usmani", "yusufali"]));
+    expect(bnSlugs).toEqual(
+      expect.arrayContaining(["amilus_bn", "taisirul", "mujibur", "rawai", "zakaria"])
+    );
+    expect(enSlugs).toEqual(
+      expect.arrayContaining(["amilus_en", "saheeh", "haleem", "usmani", "yusufali"])
+    );
+    expect(bnSlugs[0]).toBe("amilus_bn");
+    expect(enSlugs[0]).toBe("amilus_en");
 
     const s1Res = await exports.default.fetch("http://example.com/api/surahs/1");
     expect(s1Res.status).toBe(200);
@@ -100,7 +106,7 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       }>;
     };
     expect(s1Data.source).toBe("d1");
-    expect(s1Data.translation_sources).toHaveLength(8);
+    expect(s1Data.translation_sources).toHaveLength(10);
     expect(s1Data.ayahs[0].translations?.filter((t) => t.language === "bn")).toHaveLength(4);
     expect(s1Data.ayahs[0].translations?.filter((t) => t.language === "en")).toHaveLength(4);
 
@@ -844,5 +850,117 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(res3.status).toBe(200);
     const updatedS1 = (await res3.json()) as { surah: { summary_bn: string } };
     expect(updatedS1.surah.summary_bn).toBe("ক্যাশ রিফ্রেশ পরীক্ষা");
+  });
+
+  it("provisions আমিলুস সালিহাত and Amilus Salihat rows per Ayah, hides blanks publicly, and supports Admin live edits", async () => {
+    const dbCounts = await testEnv.DB.prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM ayahs) AS ayah_count,
+         (SELECT COUNT(*) FROM ayah_translations WHERE source_slug = 'amilus_bn') AS bn_rows,
+         (SELECT COUNT(*) FROM ayah_translations WHERE source_slug = 'amilus_en') AS en_rows`
+    ).first<{ ayah_count: number; bn_rows: number; en_rows: number }>();
+
+    expect(dbCounts).toBeTruthy();
+    expect(dbCounts!.bn_rows).toBe(dbCounts!.ayah_count);
+    expect(dbCounts!.en_rows).toBe(dbCounts!.ayah_count);
+
+    const loginRes = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    expect(loginRes.status).toBe(200);
+    const adminCookie = extractSessionCookie(loginRes);
+
+    const s1Before = (await (
+      await exports.default.fetch("http://example.com/api/surahs/1")
+    ).json()) as {
+      ayahs: Array<{
+        id: number;
+        arabic_text: string;
+        transliteration: string;
+        transliteration_bn: string;
+        translation_bn: string;
+        translation_en: string;
+        translations: Array<{ source_slug: string; language: string; translation_text: string }>;
+      }>;
+    };
+    const ayah1 = s1Before.ayahs[0];
+    expect(ayah1.translations.some((t) => t.source_slug === "amilus_bn")).toBe(false);
+    expect(ayah1.translations.some((t) => t.source_slug === "amilus_en")).toBe(false);
+
+    const editorialBn = "শুরু করছি পরম করুণাময় ও অসীম দয়ালু আল্লাহর নামে (আমিলুস সালিহাত)।";
+    const editorialEn = "In the name of Allah, the All-Compassionate, Ever-Merciful (Amilus Salihat).";
+
+    const putRes = await exports.default.fetch(`http://example.com/api/admin/ayahs/${ayah1.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        arabic_text: ayah1.arabic_text,
+        transliteration: ayah1.transliteration,
+        transliteration_bn: ayah1.transliteration_bn,
+        translation_bn: ayah1.translation_bn,
+        translation_en: ayah1.translation_en,
+        translations: [
+          ...ayah1.translations.map((t) => ({
+            source_slug: t.source_slug,
+            translation_text: t.translation_text,
+          })),
+          { source_slug: "amilus_bn", translation_text: editorialBn },
+          { source_slug: "amilus_en", translation_text: editorialEn },
+        ],
+      }),
+    });
+    expect(putRes.status).toBe(200);
+
+    const s1After = (await (
+      await exports.default.fetch("http://example.com/api/surahs/1")
+    ).json()) as typeof s1Before;
+    const bnList = s1After.ayahs[0].translations.filter((t) => t.language === "bn");
+    const enList = s1After.ayahs[0].translations.filter((t) => t.language === "en");
+    expect(bnList[0].source_slug).toBe("amilus_bn");
+    expect(bnList[0].translation_text).toBe(editorialBn);
+    expect(enList[0].source_slug).toBe("amilus_en");
+    expect(enList[0].translation_text).toBe(editorialEn);
+
+    // Search immediately indexes newly added editorial translation
+    const searchEditorial = (await (
+      await exports.default.fetch(
+        `http://example.com/api/search?q=${encodeURIComponent("All-Compassionate, Ever-Merciful")}`
+      )
+    ).json()) as { ayahs: Array<{ verse_key: string }> };
+    expect(searchEditorial.ayahs.some((a) => a.verse_key === "1:1")).toBe(true);
+
+    // Clearing text resets content to '' while keeping the persistent D1 rows intact
+    const clearRes = await exports.default.fetch(`http://example.com/api/admin/ayahs/${ayah1.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        arabic_text: ayah1.arabic_text,
+        transliteration: ayah1.transliteration,
+        transliteration_bn: ayah1.transliteration_bn,
+        translation_bn: ayah1.translation_bn,
+        translation_en: ayah1.translation_en,
+        translations: [
+          ...ayah1.translations.map((t) => ({
+            source_slug: t.source_slug,
+            translation_text: t.translation_text,
+          })),
+          { source_slug: "amilus_bn", translation_text: "" },
+          { source_slug: "amilus_en", translation_text: "" },
+        ],
+      }),
+    });
+    expect(clearRes.status).toBe(200);
+
+    const afterClearCounts = await testEnv.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM ayah_translations WHERE ayah_id = ? AND source_slug IN ('amilus_bn', 'amilus_en')`
+    )
+      .bind(ayah1.id)
+      .first<{ cnt: number }>();
+    expect(afterClearCounts?.cnt).toBe(2);
   });
 });

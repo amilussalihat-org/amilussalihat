@@ -1192,33 +1192,48 @@ export function AdminPage() {
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           {translationSources
                             .filter((s) => s.language === "bn")
-                            .map((src) => (
-                              <div key={src.slug}>
-                                <label className="block text-xs font-semibold mb-1">
-                                  {lang === "en" ? src.name_en : src.name_bn}{" "}
-                                  <span className="font-normal text-[var(--text-secondary)]">
-                                    ({lang === "en" ? src.author_en : src.author_bn})
-                                  </span>
-                                </label>
-                                <textarea
-                                  rows={3}
-                                  value={ayahDraft.translations[src.slug] ?? ""}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setAyahDraft({
-                                      ...ayahDraft,
-                                      translation_bn:
-                                        src.slug === "taisirul" ? val : ayahDraft.translation_bn,
-                                      translations: {
-                                        ...ayahDraft.translations,
-                                        [src.slug]: val,
-                                      },
-                                    });
-                                  }}
-                                  className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
-                                />
-                              </div>
-                            ))}
+                            .map((src) => {
+                              const isEditorial = src.external_resource_id == null;
+                              return (
+                                <div key={src.slug}>
+                                  <label className="block text-xs font-semibold mb-1">
+                                    {lang === "en" ? src.name_en : src.name_bn}{" "}
+                                    <span className="font-normal text-[var(--text-secondary)]">
+                                      ({lang === "en" ? src.author_en : src.author_bn})
+                                    </span>
+                                  </label>
+                                  <textarea
+                                    rows={3}
+                                    value={ayahDraft.translations[src.slug] ?? ""}
+                                    placeholder={
+                                      isEditorial
+                                        ? t(
+                                            "আমিলুস সালিহাতের নিজস্ব বাংলা অনুবাদ এখানে লিখুন...",
+                                            "Enter Amilus Salihat Bengali translation..."
+                                          )
+                                        : undefined
+                                    }
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setAyahDraft({
+                                        ...ayahDraft,
+                                        translation_bn:
+                                          src.slug === "taisirul" ? val : ayahDraft.translation_bn,
+                                        translations: {
+                                          ...ayahDraft.translations,
+                                          [src.slug]: val,
+                                        },
+                                      });
+                                    }}
+                                    className={`font-bengali w-full rounded-xl border px-3 py-2 text-sm bg-[var(--bg-canvas)] ${
+                                      isEditorial
+                                        ? "border-emerald-600/45 ring-1 ring-emerald-600/15 dark:border-[#E0CEBA]/45 dark:ring-[#E0CEBA]/15"
+                                        : "border-[var(--border-soft)]"
+                                    }`}
+                                  />
+                                </div>
+                              );
+                            })}
                         </div>
                       </div>
 
@@ -1229,30 +1244,47 @@ export function AdminPage() {
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           {translationSources
                             .filter((s) => s.language === "en")
-                            .map((src) => (
-                              <div key={src.slug}>
-                                <label className="block text-xs font-semibold mb-1">
-                                  {src.name_en}
-                                </label>
-                                <textarea
-                                  rows={3}
-                                  value={ayahDraft.translations[src.slug] ?? ""}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setAyahDraft({
-                                      ...ayahDraft,
-                                      translation_en:
-                                        src.slug === "saheeh" ? val : ayahDraft.translation_en,
-                                      translations: {
-                                        ...ayahDraft.translations,
-                                        [src.slug]: val,
-                                      },
-                                    });
-                                  }}
-                                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
-                                />
-                              </div>
-                            ))}
+                            .map((src) => {
+                              const isEditorial = src.external_resource_id == null;
+                              return (
+                                <div key={src.slug}>
+                                  <label className="block text-xs font-semibold mb-1">
+                                    {src.name_en}{" "}
+                                    {src.author_en && (
+                                      <span className="font-normal text-[var(--text-secondary)]">
+                                        ({src.author_en})
+                                      </span>
+                                    )}
+                                  </label>
+                                  <textarea
+                                    rows={3}
+                                    value={ayahDraft.translations[src.slug] ?? ""}
+                                    placeholder={
+                                      isEditorial
+                                        ? "Enter Amilus Salihat English translation..."
+                                        : undefined
+                                    }
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setAyahDraft({
+                                        ...ayahDraft,
+                                        translation_en:
+                                          src.slug === "saheeh" ? val : ayahDraft.translation_en,
+                                        translations: {
+                                          ...ayahDraft.translations,
+                                          [src.slug]: val,
+                                        },
+                                      });
+                                    }}
+                                    className={`w-full rounded-xl border px-3 py-2 text-sm bg-[var(--bg-canvas)] ${
+                                      isEditorial
+                                        ? "border-emerald-600/45 ring-1 ring-emerald-600/15 dark:border-[#E0CEBA]/45 dark:ring-[#E0CEBA]/15"
+                                        : "border-[var(--border-soft)]"
+                                    }`}
+                                  />
+                                </div>
+                              );
+                            })}
                         </div>
                       </div>
                     </div>

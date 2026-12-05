@@ -10,8 +10,8 @@ interface MemoryCacheEntry {
 }
 
 const MAX_MEMORY_CACHE_ENTRIES = 80;
-const MAX_MEMORY_ENTRY_BYTES = 4_500_000;
-const MAX_MEMORY_TOTAL_BYTES = 24_000_000;
+const MAX_MEMORY_ENTRY_BYTES = 6_000_000;
+const MAX_MEMORY_TOTAL_BYTES = 30_000_000;
 const isolateCache = new Map<string, MemoryCacheEntry>();
 let isolateCacheTotalBytes = 0;
 

@@ -69,8 +69,8 @@ export function buildFallbackTranslationsForAyah(
 ): AyahTranslation[] {
   const bySlug = new Map(existing.map((t) => [t.source_slug, t]));
 
-  const primaryBn = sources.find((s) => s.language === "bn" && s.is_default === 1) ??
-    sources.find((s) => s.language === "bn") ?? {
+  const primaryBn = sources.find((s) => s.slug === "taisirul") ??
+    sources.find((s) => s.language === "bn" && s.external_resource_id !== null) ?? {
       slug: "taisirul",
       language: "bn" as const,
       name_bn: "তায়সীরুল কুরআন",
@@ -93,8 +93,8 @@ export function buildFallbackTranslationsForAyah(
     });
   }
 
-  const primaryEn = sources.find((s) => s.language === "en" && s.is_default === 1) ??
-    sources.find((s) => s.language === "en") ?? {
+  const primaryEn = sources.find((s) => s.slug === "saheeh") ??
+    sources.find((s) => s.language === "en" && s.external_resource_id !== null) ?? {
       slug: "saheeh",
       language: "en" as const,
       name_bn: "সহীহ ইন্টারন্যাশনাল",
@@ -173,7 +173,7 @@ export async function loadSurahWithAyahs(
                   ts.name_bn, ts.name_en, ts.author_bn, ts.author_en, at.translation_text
            FROM ayah_translations at
            JOIN translation_sources ts ON ts.slug = at.source_slug
-           WHERE at.surah_number = ? AND ts.is_active = 1
+           WHERE at.surah_number = ? AND ts.is_active = 1 AND TRIM(at.translation_text) <> ''
            ORDER BY at.ayah_number ASC, ts.language ASC, ts.sort_order ASC`
         )
         .bind(surahNumber)
@@ -379,11 +379,25 @@ export async function hydrateSurahIntoDb(
   );
 
   const transRowsInput: Array<Array<string | number>> = [];
+  const editorialPlaceholderRowsInput: Array<Array<string | number>> = [];
+  const editorialSources = sources.filter((s) => s.external_resource_id == null);
   const wordRowsInput: Array<Array<string | number>> = [];
 
   for (const v of bnVerses) {
     const ayahId = ayahIdByVerseKey.get(v.verse_key);
     if (!ayahId) continue;
+
+    for (const src of editorialSources) {
+      editorialPlaceholderRowsInput.push([
+        ayahId,
+        surahNumber,
+        v.verse_number,
+        v.verse_key,
+        src.slug,
+        src.language,
+        "",
+      ]);
+    }
 
     for (const tr of v.translations ?? []) {
       const src = sourceByResourceId.get(tr.resource_id);
@@ -466,8 +480,21 @@ export async function hydrateSurahIntoDb(
     9
   );
 
+  const editorialPlaceholderStmts = buildMultiRowInserts(
+    db,
+    "INSERT OR IGNORE INTO ayah_translations (ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text)",
+    "",
+    7,
+    editorialPlaceholderRowsInput,
+    12
+  );
+
   for (let i = 0; i < transStmts.length; i += 50) {
     await db.batch(transStmts.slice(i, i + 50));
+  }
+
+  for (let i = 0; i < editorialPlaceholderStmts.length; i += 50) {
+    await db.batch(editorialPlaceholderStmts.slice(i, i + 50));
   }
 
   for (let i = 0; i < wordStmts.length; i += 50) {

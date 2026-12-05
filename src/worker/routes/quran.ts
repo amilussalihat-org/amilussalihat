@@ -18,6 +18,7 @@ quranRoutes.get("/translations", (c) =>
       c.env.DB.prepare(
         `SELECT source_slug, COUNT(*) AS ayah_count
          FROM ayah_translations
+         WHERE TRIM(translation_text) <> ''
          GROUP BY source_slug`
       )
         .all<{ source_slug: string; ayah_count: number }>()

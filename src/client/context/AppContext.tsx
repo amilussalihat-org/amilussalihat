@@ -12,8 +12,8 @@ const DEFAULT_READING_PREFS: ReadingPreferences = {
   showEnglishTranslation: true,
   showWordMeaningBn: true,
   showWordMeaningEn: true,
-  selectedBnTranslations: ["taisirul", "mujibur"],
-  selectedEnTranslations: ["saheeh", "haleem"],
+  selectedBnTranslations: ["amilus_bn", "taisirul", "mujibur"],
+  selectedEnTranslations: ["amilus_en", "saheeh", "haleem"],
   arabicFontScale: 1,
   readingMode: "verse-by-verse",
 };
@@ -65,19 +65,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const raw = localStorage.getItem("amilus_reading_prefs");
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<ReadingPreferences>;
+        let selectedBn =
+          Array.isArray(parsed.selectedBnTranslations) && parsed.selectedBnTranslations.length > 0
+            ? parsed.selectedBnTranslations
+            : DEFAULT_READING_PREFS.selectedBnTranslations;
+        let selectedEn =
+          Array.isArray(parsed.selectedEnTranslations) && parsed.selectedEnTranslations.length > 0
+            ? parsed.selectedEnTranslations
+            : DEFAULT_READING_PREFS.selectedEnTranslations;
+
+        const migrated = localStorage.getItem("amilus_editorial_sources_v1") === "1";
+        if (!migrated) {
+          if (!selectedBn.includes("amilus_bn")) selectedBn = ["amilus_bn", ...selectedBn];
+          if (!selectedEn.includes("amilus_en")) selectedEn = ["amilus_en", ...selectedEn];
+          const upgraded = {
+            ...DEFAULT_READING_PREFS,
+            ...parsed,
+            selectedBnTranslations: selectedBn,
+            selectedEnTranslations: selectedEn,
+          };
+          localStorage.setItem("amilus_reading_prefs", JSON.stringify(upgraded));
+          localStorage.setItem("amilus_editorial_sources_v1", "1");
+          return upgraded;
+        }
+
         return {
           ...DEFAULT_READING_PREFS,
           ...parsed,
-          selectedBnTranslations:
-            Array.isArray(parsed.selectedBnTranslations) && parsed.selectedBnTranslations.length > 0
-              ? parsed.selectedBnTranslations
-              : DEFAULT_READING_PREFS.selectedBnTranslations,
-          selectedEnTranslations:
-            Array.isArray(parsed.selectedEnTranslations) && parsed.selectedEnTranslations.length > 0
-              ? parsed.selectedEnTranslations
-              : DEFAULT_READING_PREFS.selectedEnTranslations,
+          selectedBnTranslations: selectedBn,
+          selectedEnTranslations: selectedEn,
         };
       }
+      localStorage.setItem("amilus_editorial_sources_v1", "1");
     } catch {
       // Ignore storage errors
     }
