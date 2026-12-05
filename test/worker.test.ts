@@ -36,6 +36,11 @@ import {
   searchLemmasAndWords,
   searchRoots,
 } from "../src/client/lib/quran-concordance";
+import {
+  mergeSurahWithOverlay,
+  type StaticSurahBundle,
+  type SurahOverlayResponse,
+} from "../src/client/lib/api";
 
 type TestEnv = Env & { TEST_MIGRATIONS: D1Migration[] };
 const testEnv = env as TestEnv;
@@ -1184,5 +1189,85 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     };
     expect(batchData.ayahs.map((a) => a.verse_key)).toEqual(["1:1", "1:3"]);
     expect(batchData.ayahs[0].translation_bn).toBeTruthy();
+  });
+
+  it("serves slim /api/surahs/:number/overlay and merges Amilus Salihat & admin edits onto static Surah JSON cleanly", async () => {
+    const baseSurah = (await exports.default.fetch("http://example.com/api/surahs/1").then((r) =>
+      r.json()
+    )) as StaticSurahBundle;
+
+    // Seed an Amilus Salihat custom translation on 1:4 as admin
+    const loginRes = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    expect(loginRes.status).toBe(200);
+    const cookie = extractSessionCookie(loginRes);
+    const ayah4 = baseSurah.ayahs.find((a) => a.ayah_number === 4)!;
+
+    const editRes = await exports.default.fetch(`http://example.com/api/admin/ayahs/${ayah4.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        arabic_text: ayah4.arabic_text,
+        transliteration: ayah4.transliteration,
+        transliteration_bn: ayah4.transliteration_bn,
+        translation_bn: ayah4.translation_bn,
+        translation_en: ayah4.translation_en,
+        tafsir_note_bn: "কাস্টম তাফসীর নোট",
+        tafsir_note_en: ayah4.tafsir_note_en ?? "",
+        translations: [
+          {
+            source_slug: "amilus_bn",
+            translation_text: "পর্যায়ক্রমিক জীবনব্যবস্থার আধিপতি",
+          },
+          {
+            source_slug: "amilus_en",
+            translation_text: "Master of the Day of Judgment",
+          },
+        ],
+      }),
+    });
+    expect(editRes.status).toBe(200);
+
+    const overlayRes = await exports.default.fetch("http://example.com/api/surahs/1/overlay");
+    expect(overlayRes.status).toBe(200);
+    const overlay = (await overlayRes.json()) as SurahOverlayResponse;
+    expect(overlay.surah?.surah_number).toBe(1);
+    expect(overlay.custom_translations.some((c) => c.source_slug === "amilus_bn" && c.ayah_number === 4)).toBe(true);
+
+    const staticMock: StaticSurahBundle = {
+      ...baseSurah,
+      ayahs: baseSurah.ayahs.map((a) => ({
+        ...a,
+        translations: (a.translations ?? []).filter(
+          (t) => t.source_slug !== "amilus_bn" && t.source_slug !== "amilus_en"
+        ),
+      })),
+      source: "static-cdn",
+    };
+
+    const merged = mergeSurahWithOverlay(staticMock, overlay);
+    expect(merged.source).toBe("static+overlay");
+    const mergedAyah4 = merged.ayahs.find((a) => a.ayah_number === 4)!;
+    expect(mergedAyah4.tafsir_note_bn).toBe("কাস্টম তাফসীর নোট");
+    expect(
+      mergedAyah4.translations?.find((t) => t.source_slug === "amilus_bn")?.translation_text
+    ).toBe("পর্যায়ক্রমিক জীবনব্যবস্থার আধিপতি");
+    expect(
+      mergedAyah4.translations?.find((t) => t.source_slug === "amilus_en")?.translation_text
+    ).toBe("Master of the Day of Judgment");
+
+    // Verify rowid-based FTS update preserved searchability cleanly
+    const searchRes = await exports.default.fetch(
+      `http://example.com/api/search?q=${encodeURIComponent("পর্যায়ক্রমিক জীবনব্যবস্থার")}`
+    );
+    expect(searchRes.status).toBe(200);
+    const searchData = (await searchRes.json()) as { ayahs: Array<{ verse_key: string }> };
+    expect(searchData.ayahs.some((a) => a.verse_key === "1:4")).toBe(true);
   });
 });

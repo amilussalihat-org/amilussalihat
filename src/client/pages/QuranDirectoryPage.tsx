@@ -5,7 +5,7 @@ import type { QuranSearchResult, Surah } from "../../shared/types";
 import { WordConcordanceModal } from "../components/WordConcordanceModal";
 import { useApp } from "../context/AppContext";
 import { localizeDigits, translateSurahNameBnToEn } from "../lib/auto-translate";
-import { apiFetch } from "../lib/api";
+import { apiFetch, fetchStaticJson } from "../lib/api";
 
 type SurahWithCount = Surah & { loaded_ayahs?: number };
 
@@ -68,7 +68,8 @@ export function QuranDirectoryPage() {
       // Ignore storage error
     }
 
-    apiFetch<{ surahs: SurahWithCount[] }>("/api/surahs")
+    fetchStaticJson<{ surahs: SurahWithCount[] }>("/data/surahs/index.json")
+      .catch(() => apiFetch<{ surahs: SurahWithCount[] }>("/api/surahs"))
       .then((res) => setSurahs(res.surahs))
       .finally(() => setLoading(false));
   }, []);

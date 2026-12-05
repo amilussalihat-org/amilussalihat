@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import type { Surah } from "../../shared/types";
 import { useApp } from "../context/AppContext";
-import { apiFetch } from "../lib/api";
+import { apiFetch, fetchStaticJson } from "../lib/api";
 import { localizeDigits } from "../lib/auto-translate";
 import { tokenizeArabicTextWithPositions } from "../lib/quran-audio";
 import {
@@ -175,11 +175,12 @@ export function WordConcordanceModal({
     };
   }, [modalVisible, dataset]);
 
-  // Load cached Surah names only when caller didn't supply them
+  // Load cached Surah names only when caller didn't supply them (0 D1 reads via static CDN)
   useEffect(() => {
     if (!modalVisible || surahs.length > 0 || fetchedSurahs.length > 0) return;
     let active = true;
-    apiFetch<{ surahs: Surah[] }>("/api/surahs")
+    fetchStaticJson<{ surahs: Surah[] }>("/data/surahs/index.json")
+      .catch(() => apiFetch<{ surahs: Surah[] }>("/api/surahs"))
       .then((res) => {
         if (active && Array.isArray(res.surahs)) {
           setFetchedSurahs(res.surahs);

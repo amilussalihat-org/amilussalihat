@@ -9,9 +9,9 @@ interface MemoryCacheEntry {
   expiresAt: number;
 }
 
-const MAX_MEMORY_CACHE_ENTRIES = 80;
+const MAX_MEMORY_CACHE_ENTRIES = 160;
 const MAX_MEMORY_ENTRY_BYTES = 6_000_000;
-const MAX_MEMORY_TOTAL_BYTES = 30_000_000;
+const MAX_MEMORY_TOTAL_BYTES = 45_000_000;
 const isolateCache = new Map<string, MemoryCacheEntry>();
 let isolateCacheTotalBytes = 0;
 
@@ -161,7 +161,7 @@ export async function withEdgeCache(
       body: bodyText,
       contentType,
       cacheControl,
-      expiresAt: Date.now() + Math.min(ttlSeconds, 3600) * 1000,
+      expiresAt: Date.now() + Math.min(ttlSeconds, 21600) * 1000,
     });
 
     const toReturn = new Response(bodyText, {

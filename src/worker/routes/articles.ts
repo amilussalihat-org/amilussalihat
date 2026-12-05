@@ -72,7 +72,8 @@ articleRoutes.get("/articles", (c) =>
     }
 
     if (q) {
-      const pattern = `%${q}%`;
+      const safeToken = q.replace(/[%_]/g, " ").trim().slice(0, 14).trim() || q.slice(0, 14);
+      const pattern = `%${safeToken}%`;
       sql += " AND (title LIKE ? OR title_bn LIKE ? OR excerpt LIKE ? OR content LIKE ?)";
       params.push(pattern, pattern, pattern, pattern);
     }

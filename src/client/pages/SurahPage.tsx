@@ -33,7 +33,14 @@ import type {
 } from "../../shared/types";
 import { toArabicIndicDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
-import { apiFetch, clearClientApiCache } from "../lib/api";
+import {
+  apiFetch,
+  clearClientApiCache,
+  fetchStaticJson,
+  mergeSurahWithOverlay,
+  type StaticSurahBundle,
+  type SurahOverlayResponse,
+} from "../lib/api";
 import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
 import {
   DEFAULT_RECITER_ID,
@@ -221,9 +228,10 @@ export function SurahPage() {
     return () => observer.disconnect();
   }, [surahNum, loading]);
 
-  // Load Surah index once
+  // Load Surah index once from Cloudflare Static CDN (0 D1 reads)
   useEffect(() => {
-    apiFetch<{ surahs: Surah[] }>("/api/surahs")
+    fetchStaticJson<{ surahs: Surah[] }>("/data/surahs/index.json")
+      .catch(() => apiFetch<{ surahs: Surah[] }>("/api/surahs"))
       .then((res) => setAllSurahs(res.surahs))
       .catch(() => {});
   }, []);
@@ -251,30 +259,53 @@ export function SurahPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch<{
-        surah: Surah;
-        ayahs: Ayah[];
-        translation_sources?: TranslationSource[];
-      }>(`/api/surahs/${surahNum}`, forceRefresh ? { cache: "no-store" } : {});
-      setSurah(res.surah);
-      setAyahs(res.ayahs);
-      setTranslationSources(res.translation_sources ?? []);
+      let baseBundle: StaticSurahBundle | null = null;
+      try {
+        baseBundle = await fetchStaticJson<StaticSurahBundle>(`/data/surahs/${surahNum}.json`);
+      } catch {
+        baseBundle = await apiFetch<StaticSurahBundle>(
+          `/api/surahs/${surahNum}`,
+          forceRefresh ? { cache: "no-store" } : {}
+        );
+      }
+
+      setSurah(baseBundle.surah);
+      setAyahs(baseBundle.ayahs);
+      setTranslationSources(baseBundle.translation_sources ?? []);
+      setLoading(false);
+
       try {
         localStorage.setItem(
           "amilus_last_read",
           JSON.stringify({
-            surah: res.surah.surah_number,
+            surah: baseBundle.surah.surah_number,
             ayah: targetAyahParam > 0 ? targetAyahParam : 1,
-            name: res.surah.name_bengali,
-            nameEn: res.surah.name_simple,
+            name: baseBundle.surah.name_bengali,
+            nameEn: baseBundle.surah.name_simple,
           })
         );
       } catch {
         // Ignore
       }
+
+      if (baseBundle.source === "static-cdn") {
+        apiFetch<SurahOverlayResponse>(
+          `/api/surahs/${surahNum}/overlay`,
+          forceRefresh ? { cache: "no-store" } : {}
+        )
+          .then((overlay) => {
+            if (!baseBundle) return;
+            const merged = mergeSurahWithOverlay(baseBundle, overlay);
+            setSurah(merged.surah);
+            setAyahs(merged.ayahs);
+            setTranslationSources(merged.translation_sources ?? []);
+          })
+          .catch(() => {
+            // Keep static CDN Surah active gracefully even if D1 overlay is temporarily limited
+          });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load Surah.");
-    } finally {
       setLoading(false);
     }
   }, [surahNum, targetAyahParam]);

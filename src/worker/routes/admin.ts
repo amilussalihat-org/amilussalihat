@@ -47,7 +47,10 @@ async function purgeQuranCache(c: Context<AppEnv>, surahNumber?: number): Promis
     "/api/translations",
     "/api/health",
   ];
-  if (surahNumber) paths.push(`/api/surahs/${surahNumber}`);
+  if (surahNumber) {
+    paths.push(`/api/surahs/${surahNumber}`);
+    paths.push(`/api/surahs/${surahNumber}/overlay`);
+  }
   await purgeEdgeCache(c, paths, ["/api/search", "/api/surahs", "/api/ayahs/by-keys"]);
 }
 
@@ -225,7 +228,6 @@ adminRoutes.post("/cache/purge", async (c) => {
   clearIsolateStatsCache();
   await Promise.all([
     surahNum ? refreshSurahSearchEntries(c.env.DB, surahNum) : Promise.resolve(),
-    refreshQuranStatsCache(c.env.DB),
     purgeQuranCache(c, surahNum),
     purgeArticlesCache(c),
     purgeWelfareCache(c),
@@ -299,6 +301,9 @@ adminRoutes.post("/surahs/:number/sync", async (c) => {
 
   const result = await hydrateSurahIntoDb(c.env.DB, surahNumber, { overwrite });
   await Promise.all([
+    c.env.DB.prepare("UPDATE surahs SET updated_at = datetime('now') WHERE surah_number = ?")
+      .bind(surahNumber)
+      .run(),
     refreshSurahSearchEntries(c.env.DB, surahNumber),
     refreshQuranStatsCache(c.env.DB),
     purgeQuranCache(c, surahNumber),
@@ -369,6 +374,9 @@ adminRoutes.post("/ayahs", async (c) => {
       translations: d.translations,
     });
     await Promise.all([
+      c.env.DB.prepare("UPDATE surahs SET updated_at = datetime('now') WHERE surah_number = ?")
+        .bind(d.surah_number)
+        .run(),
       refreshAyahSearchEntry(c.env.DB, savedAyah.id),
       refreshQuranStatsCache(c.env.DB),
     ]);
@@ -610,8 +618,10 @@ adminRoutes.put("/ayahs/:id", async (c) => {
   });
 
   await Promise.all([
+    c.env.DB.prepare("UPDATE surahs SET updated_at = datetime('now') WHERE surah_number = ?")
+      .bind(existing.surah_number)
+      .run(),
     refreshAyahSearchEntry(c.env.DB, ayahId),
-    d.words !== undefined ? refreshQuranStatsCache(c.env.DB) : Promise.resolve(),
     purgeQuranCache(c, existing.surah_number),
   ]);
   return c.json({ ayah: await loadSingleAyahWithDetails(c.env.DB, ayahId) });
@@ -627,7 +637,18 @@ adminRoutes.delete("/ayahs/:id", async (c) => {
     .bind(ayahId)
     .first<{ surah_number: number }>();
   await c.env.DB.prepare("DELETE FROM ayahs WHERE id = ?").bind(ayahId).run();
-  await c.env.DB.prepare("DELETE FROM ayah_search_fts WHERE ayah_id = ?").bind(ayahId).run().catch(() => {});
+  const delFts = await c.env.DB.prepare("DELETE FROM ayah_search_fts WHERE rowid = ?")
+    .bind(ayahId)
+    .run()
+    .catch(() => null);
+  if (!delFts?.meta?.changes) {
+    await c.env.DB.prepare("DELETE FROM ayah_search_fts WHERE ayah_id = ?").bind(ayahId).run().catch(() => {});
+  }
+  if (row?.surah_number) {
+    await c.env.DB.prepare("UPDATE surahs SET updated_at = datetime('now') WHERE surah_number = ?")
+      .bind(row.surah_number)
+      .run();
+  }
   await refreshQuranStatsCache(c.env.DB);
   await purgeQuranCache(c, row?.surah_number);
   return c.json({ ok: true });
@@ -674,7 +695,12 @@ adminRoutes.put("/words/:id", async (c) => {
     .first<AyahWord>();
 
   if (word) {
-    await refreshAyahSearchEntry(c.env.DB, word.ayah_id);
+    await Promise.all([
+      c.env.DB.prepare("UPDATE surahs SET updated_at = datetime('now') WHERE surah_number = ?")
+        .bind(word.surah_number)
+        .run(),
+      refreshAyahSearchEntry(c.env.DB, word.ayah_id),
+    ]);
   }
   await purgeQuranCache(c, word?.surah_number);
   return c.json({ word });

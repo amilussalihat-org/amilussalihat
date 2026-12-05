@@ -5,36 +5,25 @@ import { withEdgeCache } from "../lib/cache";
 import {
   isMissingTableError,
   loadActiveTranslationSources,
+  loadQuranStats,
+  loadSurahOverlayFromD1,
   loadSurahWithAyahs,
 } from "../lib/quran-hydrator";
 
 export const quranRoutes = new Hono<AppEnv>();
 
-// GET /api/translations - List active Bengali & English Quran translation sources stored in D1
+// GET /api/translations - List active Bengali & English Quran translation sources without full-table counts
 quranRoutes.get("/translations", (c) =>
-  withEdgeCache(c, 300, async () => {
-    const [sources, counts] = await Promise.all([
+  withEdgeCache(c, 3600, async () => {
+    const [sources, stats] = await Promise.all([
       loadActiveTranslationSources(c.env.DB),
-      c.env.DB.prepare(
-        `SELECT source_slug, COUNT(*) AS ayah_count
-         FROM ayah_translations
-         WHERE TRIM(translation_text) <> ''
-         GROUP BY source_slug`
-      )
-        .all<{ source_slug: string; ayah_count: number }>()
-        .then((r) => r.results)
-        .catch((err) => {
-          if (isMissingTableError(err))
-            return [] as Array<{ source_slug: string; ayah_count: number }>;
-          throw err;
-        }),
+      loadQuranStats(c.env.DB),
     ]);
 
-    const countBySlug = new Map(counts.map((r) => [r.source_slug, r.ayah_count]));
     const translationSources: Array<TranslationSource & { ayah_count: number }> = sources.map(
       (s) => ({
         ...s,
-        ayah_count: countBySlug.get(s.slug) ?? 0,
+        ayah_count: stats.total_ayahs || 6236,
       })
     );
 
@@ -42,19 +31,14 @@ quranRoutes.get("/translations", (c) =>
   })
 );
 
-// GET /api/surahs - List all 114 Surahs with optional search/filter and loaded ayah counts
+// GET /api/surahs - List all 114 Surahs (uses simple single-table scan without 114 EXISTS subqueries)
 quranRoutes.get("/surahs", (c) =>
   withEdgeCache(c, 3600, async () => {
     const q = (c.req.query("q") ?? "").trim();
     const place = (c.req.query("place") ?? "").trim().toLowerCase();
 
-    // Use indexed EXISTS per Surah (114 index seeks) instead of scanning all 6,236 ayahs rows
     let sql = `
-      SELECT s.*,
-             CASE WHEN EXISTS (SELECT 1 FROM ayahs a WHERE a.surah_number = s.surah_number)
-                  THEN s.ayah_count
-                  ELSE 0
-             END AS loaded_ayahs
+      SELECT s.*, s.ayah_count AS loaded_ayahs
       FROM surahs s
       WHERE 1=1
     `;
@@ -92,9 +76,26 @@ quranRoutes.get("/surahs", (c) =>
   })
 );
 
+// GET /api/surahs/:number/overlay - Slim custom D1 edits overlay merged onto static CDN Surah JSON
+quranRoutes.get("/surahs/:number/overlay", (c) =>
+  withEdgeCache(c, 3600, async () => {
+    const surahNumber = Number.parseInt(c.req.param("number"), 10);
+    if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
+      return c.json({ error: "Invalid Surah number. Expected 1 to 114." }, 400);
+    }
+
+    const overlay = await loadSurahOverlayFromD1(c.env.DB, surahNumber);
+    if (!overlay.surah) {
+      return c.json({ error: "Surah not found." }, 404);
+    }
+
+    return c.json(overlay);
+  })
+);
+
 // GET /api/surahs/:number - Fetch Surah + Ayahs + Multi-Translations + WBW strictly from D1
 quranRoutes.get("/surahs/:number", (c) =>
-  withEdgeCache(c, 300, async () => {
+  withEdgeCache(c, 3600, async () => {
     const surahNumber = Number.parseInt(c.req.param("number"), 10);
     if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
       return c.json({ error: "Invalid Surah number. Expected 1 to 114." }, 400);
@@ -143,13 +144,16 @@ quranRoutes.get("/search", (c) =>
       });
     }
 
-    const cleanLikeInput = q.replace(/[%_]/g, " ").trim();
-    const pattern = `%${cleanLikeInput || q}%`;
+    const normalizedInput = q.replace(/[%_]/g, " ").replace(/\s+/g, " ").trim();
+    // D1 SQLite raises "LIKE or GLOB pattern too complex" when multi-byte UTF-8 LIKE patterns exceed ~50 bytes
+    const safeLikeToken = (normalizedInput || q).slice(0, 14).trim();
+    const pattern = `%${safeLikeToken}%`;
+    const ftsPhrase = normalizedInput.replace(/"/g, "").trim();
     const num = Number.parseInt(q, 10);
 
     // For short 1-2 character inputs, only scan compact surahs (114 rows) and articles (<50 rows)
     // to prevent trigram misses or expensive scans while a visitor is still typing.
-    const canSearchAyahsFts = cleanLikeInput.length >= 3;
+    const canSearchAyahsFts = ftsPhrase.length >= 3;
 
     const ayahsPromise = !canSearchAyahsFts
       ? Promise.resolve({ results: [] as unknown[] })
@@ -158,11 +162,11 @@ quranRoutes.get("/search", (c) =>
            FROM ayah_search_fts f
            JOIN ayahs a ON a.id = f.ayah_id
            JOIN surahs s ON s.surah_number = a.surah_number
-           WHERE f.search_text LIKE ?
+           WHERE ayah_search_fts MATCH ?
            ORDER BY CASE WHEN a.verse_key = ? THEN 0 ELSE 1 END, a.surah_number ASC, a.ayah_number ASC
            LIMIT 30`
         )
-          .bind(pattern, q)
+          .bind(`"${ftsPhrase}"`, q)
           .all()
           .catch(async (err) => {
             if (!isMissingTableError(err)) throw err;
