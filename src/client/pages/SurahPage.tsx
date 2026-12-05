@@ -10,9 +10,15 @@ import {
   Edit3,
   Eye,
   List,
+  Loader2,
   Minus,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
+  Repeat,
+  SkipBack,
+  SkipForward,
   SlidersHorizontal,
   Volume2,
   X,
@@ -28,6 +34,11 @@ import { toArabicIndicDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
 import { apiFetch, clearClientApiCache } from "../lib/api";
 import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
+import {
+  DEFAULT_RECITER_ID,
+  QURAN_RECITERS,
+  buildAyahAudioUrls,
+} from "../lib/quran-audio";
 
 export function SurahPage() {
   const { number } = useParams();
@@ -51,13 +62,61 @@ export function SurahPage() {
   const [sidebarQuery, setSidebarQuery] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<Set<string>>(new Set());
+  const [playingAyahNum, setPlayingAyahNum] = useState<number | null>(null);
+  const [isAudioPaused, setIsAudioPaused] = useState(false);
+  const [audioLoadingAyah, setAudioLoadingAyah] = useState<number | null>(null);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [autoAdvanceAudio, setAutoAdvanceAudio] = useState(true);
+  const [loopAyahAudio, setLoopAyahAudio] = useState(false);
+  const [reciterId, setReciterId] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem("amilus_reciter");
+      if (saved && QURAN_RECITERS.some((r) => r.id === saved)) return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return DEFAULT_RECITER_ID;
+  });
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const nextAudioPreloadRef = useRef<HTMLAudioElement | null>(null);
+  const playbackTokenRef = useRef<number>(0);
+  const ayahsRef = useRef<Ayah[]>([]);
+  const autoAdvanceRef = useRef<boolean>(true);
+  const loopAyahRef = useRef<boolean>(false);
+  const reciterRef = useRef<string>(DEFAULT_RECITER_ID);
   const controlsCardRef = useRef<HTMLDivElement | null>(null);
   const lastNavScrollKeyRef = useRef<string>("");
 
+  ayahsRef.current = ayahs;
+  autoAdvanceRef.current = autoAdvanceAudio;
+  loopAyahRef.current = loopAyahAudio;
+  reciterRef.current = reciterId;
+
+  const stopAyahAudio = useCallback(() => {
+    playbackTokenRef.current += 1;
+    if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current.onplaying = null;
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (nextAudioPreloadRef.current) {
+      nextAudioPreloadRef.current.src = "";
+      nextAudioPreloadRef.current = null;
+    }
+    setPlayingAyahNum(null);
+    setIsAudioPaused(false);
+    setAudioLoadingAyah(null);
+    setAudioError(null);
+  }, []);
+
   useEffect(() => {
     setFloatingControlsOpen(false);
-  }, [surahNum]);
+    stopAyahAudio();
+  }, [surahNum, stopAyahAudio]);
+
+  useEffect(() => () => stopAyahAudio(), [stopAyahAudio]);
 
   useEffect(() => {
     const el = controlsCardRef.current;
@@ -164,12 +223,173 @@ export function SurahPage() {
     }
   }, [loading, surah?.surah_number, surahNum, targetAyahParam]);
 
+  const playAyahByNumber = useCallback(
+    async (ayahNumber: number, scrollToView = false, candidateIdx = 0) => {
+      const list = ayahsRef.current;
+      const targetExists = list.some((a) => a.ayah_number === ayahNumber);
+      if (!targetExists) {
+        stopAyahAudio();
+        return;
+      }
+
+      const urls = buildAyahAudioUrls(surahNum, ayahNumber, reciterRef.current);
+      const url = urls[candidateIdx];
+      if (!url) {
+        setAudioLoadingAyah(null);
+        setIsAudioPaused(true);
+        setAudioError(
+          t(
+            "এই আয়াতের অডিও এই মুহূর্তে প্লে করা যায়নি।",
+            "Unable to load recitation audio for this Ayah right now."
+          )
+        );
+        return;
+      }
+
+      playbackTokenRef.current += 1;
+      const token = playbackTokenRef.current;
+
+      if (audioRef.current) {
+        audioRef.current.onended = null;
+        audioRef.current.onerror = null;
+        audioRef.current.onplaying = null;
+        audioRef.current.pause();
+      }
+
+      setPlayingAyahNum(ayahNumber);
+      setIsAudioPaused(false);
+      setAudioLoadingAyah(ayahNumber);
+      setAudioError(null);
+
+      if (scrollToView) {
+        document.getElementById(`ayah-${ayahNumber}`)?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }
+
+      const audio = new Audio(url);
+      audio.preload = "auto";
+      audioRef.current = audio;
+
+      // Gently preload next Ayah for seamless continuous recitation
+      if (autoAdvanceRef.current && candidateIdx === 0) {
+        const currentIndex = list.findIndex((a) => a.ayah_number === ayahNumber);
+        const nextAyah = currentIndex >= 0 ? list[currentIndex + 1] : undefined;
+        if (nextAyah) {
+          const nextUrls = buildAyahAudioUrls(surahNum, nextAyah.ayah_number, reciterRef.current);
+          if (nextUrls[0]) {
+            const preloadAudio = new Audio(nextUrls[0]);
+            preloadAudio.preload = "auto";
+            nextAudioPreloadRef.current = preloadAudio;
+          }
+        }
+      }
+
+      audio.onplaying = () => {
+        if (playbackTokenRef.current !== token) return;
+        setAudioLoadingAyah(null);
+      };
+
+      audio.onended = () => {
+        if (playbackTokenRef.current !== token) return;
+        if (loopAyahRef.current) {
+          void playAyahByNumber(ayahNumber, false, 0);
+          return;
+        }
+        if (autoAdvanceRef.current) {
+          const currentIndex = ayahsRef.current.findIndex((a) => a.ayah_number === ayahNumber);
+          const nextAyah = currentIndex >= 0 ? ayahsRef.current[currentIndex + 1] : undefined;
+          if (nextAyah) {
+            void playAyahByNumber(nextAyah.ayah_number, true, 0);
+            return;
+          }
+        }
+        stopAyahAudio();
+      };
+
+      audio.onerror = () => {
+        if (playbackTokenRef.current !== token) return;
+        if (candidateIdx + 1 < urls.length) {
+          void playAyahByNumber(ayahNumber, false, candidateIdx + 1);
+          return;
+        }
+        setAudioLoadingAyah(null);
+        setIsAudioPaused(true);
+        setAudioError(
+          t(
+            "তিলাওয়াত অডিও লোড করতে সমস্যা হয়েছে (নেটওয়ার্ক চেক করুন)।",
+            "Failed to stream audio. Please check your connection."
+          )
+        );
+      };
+
+      try {
+        await audio.play();
+        if (playbackTokenRef.current === token) {
+          setAudioLoadingAyah(null);
+        }
+      } catch {
+        if (playbackTokenRef.current !== token) return;
+        if (candidateIdx + 1 < urls.length) {
+          void playAyahByNumber(ayahNumber, false, candidateIdx + 1);
+        } else {
+          setAudioLoadingAyah(null);
+          setIsAudioPaused(true);
+        }
+      }
+    },
+    [surahNum, stopAyahAudio, t]
+  );
+
+  const togglePlayAyah = useCallback(
+    (ayahNumber: number) => {
+      if (playingAyahNum === ayahNumber && audioRef.current) {
+        if (audioRef.current.paused) {
+          setIsAudioPaused(false);
+          setAudioError(null);
+          void audioRef.current.play().catch(() => {
+            setIsAudioPaused(true);
+          });
+        } else {
+          audioRef.current.pause();
+          setIsAudioPaused(true);
+        }
+        return;
+      }
+      void playAyahByNumber(ayahNumber, false, 0);
+    },
+    [playingAyahNum, playAyahByNumber]
+  );
+
+  const togglePlaySurah = useCallback(() => {
+    if (playingAyahNum !== null) {
+      togglePlayAyah(playingAyahNum);
+      return;
+    }
+    const first = ayahs[0];
+    if (first) {
+      void playAyahByNumber(first.ayah_number, false, 0);
+    }
+  }, [ayahs, playingAyahNum, playAyahByNumber, togglePlayAyah]);
+
+  const handleReciterChange = (nextReciter: string) => {
+    setReciterId(nextReciter);
+    reciterRef.current = nextReciter;
+    try {
+      localStorage.setItem("amilus_reciter", nextReciter);
+    } catch {
+      // Ignore storage errors
+    }
+    if (playingAyahNum !== null) {
+      void playAyahByNumber(playingAyahNum, false, 0);
+    }
+  };
+
   const playWordAudio = (audioUrl: string) => {
     if (!audioUrl) return;
     try {
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
+      stopAyahAudio();
       const audio = new Audio(audioUrl);
       audioRef.current = audio;
       void audio.play();
@@ -744,6 +964,44 @@ export function SurahPage() {
                         </button>
                       </div>
                     </div>
+
+                    <div className="flex flex-wrap items-center gap-3 w-full border-t border-[var(--border-soft)]/70 pt-2.5">
+                      <label className="inline-flex items-center gap-1.5">
+                        <span className="font-semibold text-[var(--text-secondary)]">
+                          {t("কারী:", "Reciter:")}
+                        </span>
+                        <select
+                          aria-label={t("কারী নির্বাচন করুন", "Select Reciter")}
+                          value={reciterId}
+                          onChange={(e) => handleReciterChange(e.target.value)}
+                          className="rounded-lg border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--text-primary)]"
+                        >
+                          {QURAN_RECITERS.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {lang === "en" ? r.nameEn : r.nameBn}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={autoAdvanceAudio}
+                          onChange={(e) => setAutoAdvanceAudio(e.target.checked)}
+                        />
+                        <span>{t("পরপর আয়াত প্লে", "Auto Next Ayah")}</span>
+                      </label>
+
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={loopAyahAudio}
+                          onChange={(e) => setLoopAyahAudio(e.target.checked)}
+                        />
+                        <span>{t("আয়াত রিপিট", "Repeat Ayah")}</span>
+                      </label>
+                    </div>
                   </div>
                 )}
               </>
@@ -783,24 +1041,55 @@ export function SurahPage() {
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {ayahs.length > 0 && (
-                        <select
-                          aria-label="Jump to Ayah"
-                          value={targetAyahParam > 0 ? String(targetAyahParam) : ""}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            if (!val) return;
-                            const el = document.getElementById(`ayah-${val}`);
-                            el?.scrollIntoView({ behavior: "smooth", block: "start" });
-                          }}
-                          className="max-w-[116px] sm:max-w-none rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1.5 text-xs text-[var(--text-primary)]"
-                        >
-                          <option value="">{t("আয়াতে যান (Jump)", "Jump to Ayah")}</option>
-                          {ayahs.map((a) => (
-                            <option key={a.verse_key} value={a.ayah_number}>
-                              {t("আয়াত", "Ayah")} {localizeDigits(a.ayah_number, lang)}
-                            </option>
-                          ))}
-                        </select>
+                        <>
+                          <button
+                            type="button"
+                            onClick={togglePlaySurah}
+                            data-testid="sticky-play-surah-btn"
+                            title={
+                              playingAyahNum !== null && !isAudioPaused
+                                ? t("তিলাওয়াত পজ করুন", "Pause Recitation")
+                                : t("সূরা তিলাওয়াত শুনুন", "Play Surah Recitation")
+                            }
+                            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                              playingAyahNum !== null && !isAudioPaused
+                                ? "btn-logo"
+                                : "border-[var(--border-soft)] text-emerald-800 hover:bg-[var(--bg-subtle)] dark:text-[#E0CEBA]"
+                            }`}
+                          >
+                            {audioLoadingAyah !== null ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : playingAyahNum !== null && !isAudioPaused ? (
+                              <Pause className="h-3.5 w-3.5 fill-current" />
+                            ) : (
+                              <Play className="h-3.5 w-3.5 fill-current" />
+                            )}
+                            <span className="hidden md:inline">
+                              {playingAyahNum !== null && !isAudioPaused
+                                ? t("পজ", "Pause")
+                                : t("শুনুন", "Listen")}
+                            </span>
+                          </button>
+
+                          <select
+                            aria-label="Jump to Ayah"
+                            value={targetAyahParam > 0 ? String(targetAyahParam) : ""}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (!val) return;
+                              const el = document.getElementById(`ayah-${val}`);
+                              el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                            }}
+                            className="max-w-[116px] sm:max-w-none rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1.5 text-xs text-[var(--text-primary)]"
+                          >
+                            <option value="">{t("আয়াতে যান (Jump)", "Jump to Ayah")}</option>
+                            {ayahs.map((a) => (
+                              <option key={a.verse_key} value={a.ayah_number}>
+                                {t("আয়াত", "Ayah")} {localizeDigits(a.ayah_number, lang)}
+                              </option>
+                            ))}
+                          </select>
+                        </>
                       )}
 
                       {controlsScrolledOut && (
@@ -872,6 +1161,40 @@ export function SurahPage() {
                 </p>
               )}
 
+              {ayahs.length > 0 && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={togglePlaySurah}
+                    data-testid="header-play-surah-btn"
+                    className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                      playingAyahNum !== null && !isAudioPaused
+                        ? "btn-logo shadow-sm"
+                        : "btn-logo-outline"
+                    }`}
+                  >
+                    {playingAyahNum !== null && !isAudioPaused ? (
+                      <>
+                        <Pause className="h-3.5 w-3.5 fill-current" />
+                        <span>
+                          {t("তিলাওয়াত পজ করুন", "Pause Recitation")} (
+                          {localizeDigits(playingAyahNum, lang)})
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <span>
+                          {playingAyahNum !== null
+                            ? t("পুনরায় চালু করুন", "Resume Recitation")
+                            : t("সূরা তিলাওয়াত শুনুন", "Listen to Surah")}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+
               {surah.bismillah_pre === 1 && surah.surah_number !== 1 && surah.surah_number !== 9 && (
                 <div className="pt-4 border-t border-[var(--border-soft)]/70">
                   <p
@@ -939,18 +1262,38 @@ export function SurahPage() {
                 lang="ar"
                 dir="rtl"
               >
-                {ayahs.map((ayah) => (
-                  <span
-                    key={ayah.verse_key}
-                    id={`ayah-${ayah.ayah_number}`}
-                    className="inline hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors"
-                  >
-                    {ayah.arabic_text}{" "}
-                    <span className="mx-1.5 inline-flex items-center justify-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-base text-amber-800 dark:border-white/30 dark:bg-white/10 dark:text-[#E0CEBA]">
-                      ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
-                    </span>{" "}
-                  </span>
-                ))}
+                {ayahs.map((ayah) => {
+                  const isPlayingThis = playingAyahNum === ayah.ayah_number;
+                  return (
+                    <span
+                      key={ayah.verse_key}
+                      id={`ayah-${ayah.ayah_number}`}
+                      className={`inline transition-colors ${
+                        isPlayingThis
+                          ? "text-emerald-800 dark:text-[#E0CEBA]"
+                          : "hover:text-emerald-700 dark:hover:text-[#E0CEBA]"
+                      }`}
+                    >
+                      {ayah.arabic_text}{" "}
+                      <button
+                        type="button"
+                        onClick={() => togglePlayAyah(ayah.ayah_number)}
+                        title={
+                          isPlayingThis && !isAudioPaused
+                            ? t("পজ করুন", "Pause")
+                            : t("আয়াতটি শুনুন", "Play Ayah")
+                        }
+                        className={`mx-1.5 inline-flex items-center justify-center rounded-full border px-2 py-0.5 text-base transition-colors cursor-pointer ${
+                          isPlayingThis
+                            ? "border-emerald-600 bg-emerald-700/15 text-emerald-900 dark:border-[#E0CEBA] dark:bg-white/20 dark:text-[#E0CEBA]"
+                            : "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:border-white/30 dark:bg-white/10 dark:text-[#E0CEBA]"
+                        }`}
+                      >
+                        ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
+                      </button>{" "}
+                    </span>
+                  );
+                })}
               </div>
               <div className="mt-6 flex justify-end">
                 <button
@@ -968,6 +1311,9 @@ export function SurahPage() {
             <div className="space-y-5">
               {ayahs.map((ayah) => {
                 const isHighlighted = targetAyahParam === ayah.ayah_number;
+                const isPlayingThis = playingAyahNum === ayah.ayah_number;
+                const isActivelyReciting = isPlayingThis && !isAudioPaused;
+                const isBufferingThis = audioLoadingAyah === ayah.ayah_number;
                 const isBookmarked = bookmarks.has(ayah.verse_key);
                 const isCopied = copiedKey === ayah.verse_key;
                 const visibleTranslations = getTranslationsForAyah(ayah);
@@ -1079,14 +1425,16 @@ export function SurahPage() {
                     key={ayah.verse_key}
                     id={`ayah-${ayah.ayah_number}`}
                     className={`scroll-mt-56 lg:scroll-mt-44 rounded-2xl border bg-[var(--bg-surface)] p-5 sm:p-6 transition-all ${
-                      isHighlighted
-                        ? "border-emerald-600 ring-2 ring-emerald-500/20 dark:border-white/60 dark:ring-white/20"
-                        : "border-[var(--border-soft)]"
+                      isPlayingThis
+                        ? "border-emerald-600 ring-2 ring-emerald-600/25 dark:border-[#E0CEBA] dark:ring-[#E0CEBA]/25"
+                        : isHighlighted
+                          ? "border-emerald-600 ring-2 ring-emerald-500/20 dark:border-white/60 dark:ring-white/20"
+                          : "border-[var(--border-soft)]"
                     }`}
                   >
                     {/* Ayah Top Action Bar */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[var(--border-soft)]/70">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="inline-flex items-center rounded-lg bg-emerald-700/10 px-2.5 py-1 text-xs font-bold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
                           {ayah.verse_key}
                           {lang === "bn"
@@ -1097,9 +1445,54 @@ export function SurahPage() {
                           {t("পারা", "Juz")} {localizeDigits(ayah.juz_number, lang)} •{" "}
                           {t("পৃষ্ঠা", "Page")} {localizeDigits(ayah.page_number, lang)}
                         </span>
+                        {isActivelyReciting && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-600/30 bg-emerald-700/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:border-[#E0CEBA]/35 dark:bg-white/10 dark:text-[#E0CEBA] animate-pulse">
+                            <Volume2 className="h-3 w-3" />
+                            <span>{t("তিলাওয়াত চলছে", "Reciting")}</span>
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => togglePlayAyah(ayah.ayah_number)}
+                          data-testid={`play-ayah-${ayah.ayah_number}`}
+                          title={
+                            isActivelyReciting
+                              ? t("তিলাওয়াত পজ করুন", "Pause Ayah")
+                              : isPlayingThis
+                                ? t("পুনরায় শুনুন", "Resume Ayah")
+                                : t("এই আয়াত থেকে তিলাওয়াত শুনুন", "Play recitation from this Ayah")
+                          }
+                          aria-label={
+                            isActivelyReciting
+                              ? t("পজ", "Pause")
+                              : t("শুনুন", "Play")
+                          }
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold border transition-colors cursor-pointer ${
+                            isPlayingThis
+                              ? "btn-logo"
+                              : "border-[var(--border-soft)] text-emerald-800 hover:bg-emerald-700/8 dark:text-[#E0CEBA] dark:hover:bg-white/10"
+                          }`}
+                        >
+                          {isBufferingThis ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : isActivelyReciting ? (
+                            <Pause className="h-3.5 w-3.5 fill-current" />
+                          ) : (
+                            <Play className="h-3.5 w-3.5 fill-current" />
+                          )}
+                          <span>
+                            {isBufferingThis
+                              ? t("লোড হচ্ছে", "Loading")
+                              : isActivelyReciting
+                                ? t("পজ", "Pause")
+                                : isPlayingThis
+                                  ? t("চালু করুন", "Resume")
+                                  : t("শুনুন", "Play")}
+                          </span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => void toggleBookmark(ayah)}
@@ -1370,6 +1763,123 @@ export function SurahPage() {
           </div>
         </div>
       </div>
+
+      {/* Floating Ayah Recitation Mini Player */}
+      {playingAyahNum !== null && (
+        <div
+          data-testid="ayah-mini-player"
+          className="fixed bottom-[68px] lg:bottom-4 left-3 right-3 sm:left-auto sm:right-6 sm:w-[430px] z-40 rounded-2xl border border-emerald-700/25 bg-[var(--bg-surface)]/95 p-3 shadow-2xl backdrop-blur-md dark:border-[#E0CEBA]/30"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800 dark:text-[#E0CEBA] truncate">
+                <Volume2 className={`h-3.5 w-3.5 shrink-0 ${!isAudioPaused ? "animate-pulse" : ""}`} />
+                <span className="font-bengali truncate">
+                  {lang === "en"
+                    ? `${surah?.name_simple ?? `Surah ${surahNum}`} • Ayah ${playingAyahNum}`
+                    : `সূরা ${surah?.name_bengali ?? localizeDigits(surahNum, "bn")} • আয়াত ${localizeDigits(playingAyahNum, "bn")}`}
+                </span>
+              </div>
+              <div className="mt-1 flex items-center gap-1.5">
+                <select
+                  aria-label={t("কারী নির্বাচন করুন", "Select Reciter")}
+                  value={reciterId}
+                  onChange={(e) => handleReciterChange(e.target.value)}
+                  className="max-w-[205px] truncate rounded-lg border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                >
+                  {QURAN_RECITERS.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {lang === "en" ? r.nameEn : r.nameBn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const idx = ayahs.findIndex((a) => a.ayah_number === playingAyahNum);
+                  if (idx > 0) void playAyahByNumber(ayahs[idx - 1].ayah_number, true, 0);
+                }}
+                disabled={ayahs.findIndex((a) => a.ayah_number === playingAyahNum) <= 0}
+                title={t("পূর্ববর্তী আয়াত", "Previous Ayah")}
+                aria-label={t("পূর্ববর্তী আয়াত", "Previous Ayah")}
+                className="rounded-lg border border-[var(--border-soft)] p-1.5 text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+              >
+                <SkipBack className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => togglePlayAyah(playingAyahNum)}
+                title={!isAudioPaused ? t("পজ করুন", "Pause") : t("চালু করুন", "Play")}
+                aria-label={!isAudioPaused ? t("পজ", "Pause") : t("শুনুন", "Play")}
+                className="btn-logo rounded-xl p-2 cursor-pointer"
+              >
+                {audioLoadingAyah !== null ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : !isAudioPaused ? (
+                  <Pause className="h-4 w-4 fill-current" />
+                ) : (
+                  <Play className="h-4 w-4 fill-current" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const idx = ayahs.findIndex((a) => a.ayah_number === playingAyahNum);
+                  if (idx >= 0 && idx + 1 < ayahs.length) {
+                    void playAyahByNumber(ayahs[idx + 1].ayah_number, true, 0);
+                  }
+                }}
+                disabled={(() => {
+                  const idx = ayahs.findIndex((a) => a.ayah_number === playingAyahNum);
+                  return idx < 0 || idx + 1 >= ayahs.length;
+                })()}
+                title={t("পরবর্তী আয়াত", "Next Ayah")}
+                aria-label={t("পরবর্তী আয়াত", "Next Ayah")}
+                className="rounded-lg border border-[var(--border-soft)] p-1.5 text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+              >
+                <SkipForward className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setLoopAyahAudio((v) => !v)}
+                aria-pressed={loopAyahAudio}
+                title={t("আয়াত রিপিট টগল", "Toggle Repeat Ayah")}
+                aria-label={t("আয়াত রিপিট", "Repeat Ayah")}
+                className={`rounded-lg border p-1.5 transition-colors cursor-pointer ${
+                  loopAyahAudio
+                    ? "btn-logo"
+                    : "border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Repeat className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={stopAyahAudio}
+                title={t("প্লেয়ার বন্ধ করুন", "Stop and close player")}
+                aria-label={t("বন্ধ করুন", "Close player")}
+                className="rounded-lg border border-[var(--border-soft)] p-1.5 text-[var(--text-secondary)] hover:text-rose-600 dark:hover:text-[#E0CEBA] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {audioError && (
+            <p className="mt-1.5 font-bengali text-[11px] text-rose-600 dark:text-amber-300">
+              {audioError}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }

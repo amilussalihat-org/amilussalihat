@@ -18,6 +18,7 @@ import {
   toAsciiDigits,
   translateSurahNameBnToEn,
 } from "../src/client/lib/auto-translate";
+import { QURAN_RECITERS, buildAyahAudioUrls } from "../src/client/lib/quran-audio";
 
 type TestEnv = Env & { TEST_MIGRATIONS: D1Migration[] };
 const testEnv = env as TestEnv;
@@ -999,5 +1000,21 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(
       refreshedData.ayahs[0].translations.find((t) => t.source_slug === "amilus_bn")?.translation_text
     ).toBe(directSqlText);
+  });
+
+  it("builds valid zero-padded primary and fallback Ayah audio URLs for supported Qaris", () => {
+    expect(QURAN_RECITERS.length).toBeGreaterThanOrEqual(3);
+    expect(buildAyahAudioUrls(1, 1, "Alafasy_128kbps")).toEqual([
+      "https://everyayah.com/data/Alafasy_128kbps/001001.mp3",
+      "https://verses.quran.com/Alafasy/mp3/001001.mp3",
+    ]);
+    expect(buildAyahAudioUrls(36, 83, "Husary_128kbps")).toEqual([
+      "https://everyayah.com/data/Husary_128kbps/036083.mp3",
+      "https://everyayah.com/data/Alafasy_128kbps/036083.mp3",
+    ]);
+    expect(buildAyahAudioUrls(2, 255, "unknown-reciter")).toEqual([
+      "https://everyayah.com/data/Alafasy_128kbps/002255.mp3",
+      "https://verses.quran.com/Alafasy/mp3/002255.mp3",
+    ]);
   });
 });
