@@ -311,7 +311,7 @@ async function resolveStaticFallbackFor503(input: string): Promise<unknown | und
       const featured = u.searchParams.get("featured") === "1";
       return {
         funds: featured ? fallback.funds.filter((f) => f.is_featured === 1) : fallback.funds,
-        total_raised: fallback.total_raised,
+        summary: { total_raised: fallback.total_raised },
       };
     }
 
