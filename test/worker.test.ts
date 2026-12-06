@@ -23,6 +23,7 @@ import {
   buildAyahAudioUrls,
   buildWordAudioCandidates,
   buildWordAudioUrl,
+  computePlaybackElementScrollTop,
   computeTrimmedAudioWindow,
   findActiveWordPosition,
   parseQdcVerseTimings,
@@ -1108,6 +1109,57 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       1, 2, 3, 4, 5, 6, 7,
     ]);
     expect(tokens.some((t) => t.text === "ۛ" && t.wordPos === null)).toBe(true);
+
+    // Viewport-step auto-scroll keeps active highlighted words visible on long Ayahs (Desktop & Mobile)
+    expect(
+      computePlaybackElementScrollTop({
+        wordRect: { top: 260, bottom: 372, height: 112 },
+        scrollY: 1200,
+        viewportHeight: 800,
+        safeTop: 140,
+        safeBottom: 688,
+      })
+    ).toBeNull();
+
+    // Desktop: when word drops below safeBottom, steps upward to ~upper-mid viewport while keeping row context above
+    const desktopStep = computePlaybackElementScrollTop({
+      wordRect: { top: 610, bottom: 722, height: 112 },
+      scrollY: 1200,
+      viewportHeight: 800,
+      safeTop: 140,
+      safeBottom: 688,
+      maxScrollY: 5000,
+    });
+    expect(desktopStep).not.toBeNull();
+    expect(desktopStep!).toBeGreaterThan(1200);
+    const landedDesktopTop = 610 - (desktopStep! - 1200);
+    expect(landedDesktopTop).toBeGreaterThanOrEqual(140);
+    expect(landedDesktopTop + 112).toBeLessThanOrEqual(688);
+
+    // Mobile: accounts for sticky double-header top + bottom nav/mini-player cleanly
+    const mobileStep = computePlaybackElementScrollTop({
+      wordRect: { top: 590, bottom: 704, height: 114 },
+      scrollY: 800,
+      viewportHeight: 844,
+      safeTop: 168,
+      safeBottom: 676,
+      maxScrollY: 5000,
+    });
+    expect(mobileStep).not.toBeNull();
+    const landedMobileTop = 590 - (mobileStep! - 800);
+    expect(landedMobileTop).toBeGreaterThanOrEqual(168);
+    expect(landedMobileTop + 114).toBeLessThanOrEqual(676);
+
+    // Obscured above sticky bar: scrolls smoothly back down to reveal below safeTop
+    const revealTop = computePlaybackElementScrollTop({
+      wordRect: { top: 40, bottom: 150, height: 110 },
+      scrollY: 1500,
+      viewportHeight: 800,
+      safeTop: 140,
+      safeBottom: 688,
+    });
+    expect(revealTop).not.toBeNull();
+    expect(revealTop!).toBeLessThan(1500);
   });
 
   it("supports GTAF-style Arabic root, derived lemma, base word & exact word concordance lookup plus batched /api/ayahs/by-keys", async () => {

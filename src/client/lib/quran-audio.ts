@@ -478,3 +478,76 @@ export function tokenizeArabicTextWithPositions(
   }
   return tokens;
 }
+
+export interface ViewportRectLike {
+  top: number;
+  bottom: number;
+  height: number;
+}
+
+export interface ComputePlaybackScrollParams {
+  wordRect: ViewportRectLike;
+  scrollY: number;
+  viewportHeight: number;
+  safeTop: number;
+  safeBottom: number;
+  maxScrollY?: number;
+}
+
+/**
+ * Computes the next vertical scrollY to keep the active highlighted WBW word comfortably
+ * inside `[safeTop, safeBottom]`, advancing one gentle step upward whenever recitation
+ * reaches the lower edge of the viewport on long Ayahs (e.g. 2:25-26) for Mobile & Desktop.
+ * Returns null if the element is already comfortably visible.
+ */
+export function computePlaybackElementScrollTop({
+  wordRect,
+  scrollY,
+  viewportHeight,
+  safeTop,
+  safeBottom,
+  maxScrollY,
+}: ComputePlaybackScrollParams): number | null {
+  if (viewportHeight <= 0) return null;
+
+  const clampedSafeTop = Math.max(0, Math.min(safeTop, viewportHeight * 0.45));
+  const minBand = Math.max(wordRect.height + 24, 96);
+  const clampedSafeBottom = Math.max(
+    clampedSafeTop + minBand,
+    Math.min(safeBottom, viewportHeight - 12)
+  );
+  const bandHeight = clampedSafeBottom - clampedSafeTop;
+
+  if (wordRect.top >= clampedSafeTop && wordRect.bottom <= clampedSafeBottom) {
+    return null;
+  }
+
+  let desiredScreenTop: number;
+  if (wordRect.bottom > clampedSafeBottom) {
+    // Advance one comfortable step upward: keep ~1 previous row context above and reveal upcoming rows below
+    const maxLanding = Math.max(8, bandHeight - wordRect.height - 18);
+    const stepOffset =
+      wordRect.height >= bandHeight - 24
+        ? 12
+        : Math.min(Math.round(bandHeight * 0.34), 170, maxLanding);
+    desiredScreenTop = clampedSafeTop + stepOffset;
+  } else {
+    // Revealed from behind top sticky bar: land gently below safeTop
+    const topMargin = Math.min(28, Math.max(8, Math.round((bandHeight - wordRect.height) * 0.15)));
+    desiredScreenTop = Math.min(
+      clampedSafeTop + topMargin,
+      Math.max(clampedSafeTop, clampedSafeBottom - wordRect.height - 8)
+    );
+  }
+
+  let targetTop = Math.max(0, Math.round(scrollY + wordRect.top - desiredScreenTop));
+  if (typeof maxScrollY === "number" && Number.isFinite(maxScrollY)) {
+    targetTop = Math.min(targetTop, Math.max(0, Math.round(maxScrollY)));
+  }
+
+  if (Math.abs(targetTop - scrollY) < 8) {
+    return null;
+  }
+
+  return targetTop;
+}

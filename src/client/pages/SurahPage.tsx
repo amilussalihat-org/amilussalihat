@@ -47,6 +47,7 @@ import {
   QURAN_RECITERS,
   buildAyahAudioUrls,
   buildWordAudioUrl,
+  computePlaybackElementScrollTop,
   findActiveWordPosition,
   loadSurahAudioTimings,
   playWordPronunciation,
@@ -112,6 +113,11 @@ export function SurahPage() {
   const reciterRef = useRef<string>(DEFAULT_RECITER_ID);
   const controlsCardRef = useRef<HTMLDivElement | null>(null);
   const lastNavScrollKeyRef = useRef<string>("");
+  const smoothScrollLockRef = useRef<{
+    untilMs: number;
+    ayahNum: number;
+    docRowTop: number;
+  }>({ untilMs: 0, ayahNum: 0, docRowTop: -1 });
 
   ayahsRef.current = ayahs;
   autoAdvanceRef.current = autoAdvanceAudio;
@@ -321,16 +327,31 @@ export function SurahPage() {
     }
   }, [surahNum, targetAyahParam]);
 
+  const getSafeTopClearance = useCallback(() => {
+    const stickyBar = document.querySelector<HTMLElement>('[data-testid="sticky-surah-bar"]');
+    if (stickyBar) {
+      return Math.max(120, Math.ceil(stickyBar.getBoundingClientRect().bottom) + 12);
+    }
+    return window.innerWidth >= 1024 ? 144 : 172;
+  }, []);
+
+  const getPlaybackSafeBounds = useCallback(() => {
+    const vh = window.innerHeight;
+    const isDesktop = window.innerWidth >= 1024;
+    const safeTop = floatingControlsOpen ? (isDesktop ? 144 : 172) : getSafeTopClearance();
+    const miniPlayer = document.querySelector<HTMLElement>('[data-testid="ayah-mini-player"]');
+    const fallbackSafeBottom = isDesktop ? vh - 112 : vh - 168;
+    const safeBottom = miniPlayer
+      ? Math.min(Math.floor(miniPlayer.getBoundingClientRect().top) - 16, fallbackSafeBottom)
+      : fallbackSafeBottom;
+    return { safeTop, safeBottom };
+  }, [floatingControlsOpen, getSafeTopClearance]);
+
   const scrollAyahToVisibleTop = useCallback(
     (ayahNumber: number, onlyIfObscured = false) => {
       const el = document.getElementById(`ayah-${ayahNumber}`);
       if (!el) return;
-      const stickyBar = document.querySelector<HTMLElement>('[data-testid="sticky-surah-bar"]');
-      const safeTopClearance = stickyBar
-        ? Math.max(120, Math.ceil(stickyBar.getBoundingClientRect().bottom) + 12)
-        : window.innerWidth >= 1024
-          ? 144
-          : 172;
+      const safeTopClearance = getSafeTopClearance();
       const rect = el.getBoundingClientRect();
       if (
         onlyIfObscured &&
@@ -340,10 +361,108 @@ export function SurahPage() {
         return;
       }
       const targetTop = Math.max(0, window.scrollY + rect.top - safeTopClearance);
-      window.scrollTo({ top: targetTop, behavior: "smooth" });
+      const prefersReducedMotion =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      smoothScrollLockRef.current = {
+        untilMs: Date.now() + (prefersReducedMotion ? 50 : 560),
+        ayahNum: ayahNumber,
+        docRowTop: -1,
+      };
+      window.scrollTo({
+        top: targetTop,
+        behavior: prefersReducedMotion ? "auto" : "smooth",
+      });
     },
-    []
+    [getSafeTopClearance]
   );
+
+  // Keep the actively highlighted word comfortably inside the viewport on long Ayahs (e.g. 2:25-26)
+  // across both Desktop and Mobile by stepping smoothly upward before words dip behind the bottom bar/player.
+  useEffect(() => {
+    if (playingAyahNum === null || isAudioPaused) return;
+    let timerId: number | null = null;
+
+    const syncViewportToActivePlayback = () => {
+      const isWbwActive =
+        readingPrefs.readingMode !== "mushaf-clean" &&
+        readingPrefs.showWordByWord &&
+        activeWordPos !== null;
+
+      const targetEl = isWbwActive
+        ? document.querySelector<HTMLElement>(
+            `[data-testid="wbw-word-${playingAyahNum}-${activeWordPos}"]`
+          )
+        : readingPrefs.readingMode === "mushaf-clean"
+          ? document.getElementById(`ayah-${playingAyahNum}`)
+          : document.querySelector<HTMLElement>(`#ayah-${playingAyahNum} p.font-arabic`);
+
+      if (!targetEl) return;
+
+      const rect = targetEl.getBoundingClientRect();
+      const docRowTop = window.scrollY + rect.top;
+      const lock = smoothScrollLockRef.current;
+      const now = Date.now();
+
+      if (now < lock.untilMs) {
+        const sameRowInProgress =
+          lock.ayahNum === playingAyahNum &&
+          lock.docRowTop >= 0 &&
+          Math.abs(docRowTop - lock.docRowTop) < 36;
+        if (sameRowInProgress) {
+          return;
+        }
+        timerId = window.setTimeout(
+          syncViewportToActivePlayback,
+          Math.max(50, lock.untilMs - now + 30)
+        );
+        return;
+      }
+
+      const { safeTop, safeBottom } = getPlaybackSafeBounds();
+      const maxScrollY = Math.max(
+        0,
+        document.documentElement.scrollHeight - window.innerHeight
+      );
+      const nextTop = computePlaybackElementScrollTop({
+        wordRect: { top: rect.top, bottom: rect.bottom, height: rect.height },
+        scrollY: window.scrollY,
+        viewportHeight: window.innerHeight,
+        safeTop,
+        safeBottom,
+        maxScrollY,
+      });
+
+      if (nextTop === null) return;
+
+      const prefersReducedMotion =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      smoothScrollLockRef.current = {
+        untilMs: Date.now() + (prefersReducedMotion ? 50 : 540),
+        ayahNum: playingAyahNum,
+        docRowTop,
+      };
+
+      window.scrollTo({
+        top: nextTop,
+        behavior: prefersReducedMotion ? "auto" : "smooth",
+      });
+    };
+
+    syncViewportToActivePlayback();
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [
+    playingAyahNum,
+    activeWordPos,
+    isAudioPaused,
+    readingPrefs.readingMode,
+    readingPrefs.showWordByWord,
+    getPlaybackSafeBounds,
+  ]);
 
   // Once the target Surah's ayahs are rendered, ensure scroll sits cleanly at top or target ?ayah=N
   useEffect(() => {
