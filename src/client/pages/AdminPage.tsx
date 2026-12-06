@@ -494,7 +494,11 @@ export function AdminPage() {
               body: JSON.stringify(payload),
             });
 
-      await loadSurahForEditor(selectedSurahNum);
+      if (selectedAyahId === "new") {
+        await loadSurahForEditor(selectedSurahNum);
+      } else if (res.ayah) {
+        setAyahs((prev) => prev.map((a) => (a.id === res.ayah.id ? res.ayah : a)));
+      }
       if (res.ayah) selectAyahForEdit(res.ayah);
       setQuranStatus(`Ayah ${ayahDraft.surah_number}:${ayahDraft.ayah_number} & WBW saved to D1.`);
     } catch (err) {

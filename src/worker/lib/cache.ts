@@ -65,10 +65,9 @@ function getEdgeCache(): Cache | null {
   return null;
 }
 
-const EDGE_CACHE_VERSION = "4";
+const EDGE_CACHE_VERSION = "5";
 
-function normalizeCacheUrl(rawUrl: string): string {
-  const url = new URL(rawUrl);
+function buildSortedSearch(url: URL): string {
   const params = new URLSearchParams(url.search);
   const sorted = new URLSearchParams();
   for (const key of Array.from(params.keys()).sort()) {
@@ -77,7 +76,17 @@ function normalizeCacheUrl(rawUrl: string): string {
     }
   }
   sorted.set("_cv", EDGE_CACHE_VERSION);
-  url.search = sorted.toString();
+  return sorted.toString();
+}
+
+function getIsolateCacheKey(rawUrl: string): string {
+  const url = new URL(rawUrl, "https://amilussalihat.org");
+  return `${url.pathname}?${buildSortedSearch(url)}`;
+}
+
+function normalizeCacheUrl(rawUrl: string): string {
+  const url = new URL(rawUrl);
+  url.search = buildSortedSearch(url);
   return url.toString();
 }
 
@@ -100,10 +109,11 @@ export async function withEdgeCache(
     return compute();
   }
 
+  const isolateKey = getIsolateCacheKey(c.req.url);
   const normalizedUrl = normalizeCacheUrl(c.req.url);
 
-  // L1: Warm Worker isolate in-memory LRU cache (0ms, 0 D1 reads)
-  const memHit = getMemoryCache(normalizedUrl);
+  // L1: Warm Worker isolate in-memory LRU cache shared across custom domain & workers.dev (0ms, 0 D1 reads)
+  const memHit = getMemoryCache(isolateKey);
   if (memHit) {
     return new Response(memHit.body, {
       status: 200,
@@ -129,11 +139,11 @@ export async function withEdgeCache(
         const cacheControl =
           cached.headers.get("Cache-Control") ||
           `public, max-age=${options.browserMaxAge ?? 0}, s-maxage=${ttlSeconds}`;
-        setMemoryCache(normalizedUrl, {
+        setMemoryCache(isolateKey, {
           body: bodyText,
           contentType,
           cacheControl,
-          expiresAt: Date.now() + Math.min(ttlSeconds, 3600) * 1000,
+          expiresAt: Date.now() + Math.min(ttlSeconds, 21600) * 1000,
         });
         return new Response(bodyText, {
           status: 200,
@@ -157,7 +167,7 @@ export async function withEdgeCache(
     const bodyText = await fresh.text();
     const contentType = fresh.headers.get("Content-Type") || "application/json; charset=utf-8";
 
-    setMemoryCache(normalizedUrl, {
+    setMemoryCache(isolateKey, {
       body: bodyText,
       contentType,
       cacheControl,
@@ -195,7 +205,7 @@ export async function purgeEdgeCache(
   // Always clear matching L1 Worker isolate cache entries immediately
   for (const existingKey of Array.from(isolateCache.keys())) {
     try {
-      const u = new URL(existingKey);
+      const u = new URL(existingKey, "https://amilussalihat.org");
       if (prefixes.some((p) => u.pathname.startsWith(p))) {
         deleteMemoryEntry(existingKey);
       }
@@ -205,20 +215,29 @@ export async function purgeEdgeCache(
   }
 
   const cache = getEdgeCache();
-  let origin: string;
+  let currentOrigin: string;
   try {
-    origin = new URL(c.req.url).origin;
+    currentOrigin = new URL(c.req.url).origin;
   } catch {
     return;
   }
 
+  const originsToPurge =
+    currentOrigin === "https://amilussalihat.org"
+      ? [currentOrigin]
+      : [currentOrigin, "https://amilussalihat.org"];
+
   await Promise.all(
     relativePaths.map(async (path) => {
       try {
-        const target = normalizeCacheUrl(new URL(path, origin).toString());
-        deleteMemoryEntry(target);
+        deleteMemoryEntry(getIsolateCacheKey(path));
         if (cache) {
-          await cache.delete(new Request(target, { method: "GET" }));
+          await Promise.all(
+            originsToPurge.map((origin) => {
+              const target = normalizeCacheUrl(new URL(path, origin).toString());
+              return cache.delete(new Request(target, { method: "GET" })).catch(() => {});
+            })
+          );
         }
       } catch {
         // Ignore single delete failures

@@ -16,6 +16,10 @@ import {
   X,
 } from "lucide-react";
 import type { Surah } from "../../shared/types";
+import {
+  getPreviewBucketForSurah,
+  type StaticAyahPreviewMap,
+} from "../../shared/quran-overlay";
 import { useApp } from "../context/AppContext";
 import { apiFetch, fetchStaticJson } from "../lib/api";
 import { localizeDigits } from "../lib/auto-translate";
@@ -61,8 +65,13 @@ export interface WordConcordanceModalProps {
 
 interface AyahTranslationPreview {
   verse_key: string;
+  surah_number?: number;
+  ayah_number?: number;
+  arabic_text?: string;
   translation_bn?: string;
   translation_en?: string;
+  amilus_bn?: string;
+  amilus_en?: string;
 }
 
 type ExplorerTab = "root" | "lemma" | "word";
@@ -389,7 +398,8 @@ export function WordConcordanceModal({
     return activeSummary.items.slice(start, start + PAGE_SIZE);
   }, [activeSummary, clampedPage]);
 
-  // Batch-load Bengali & English translations ONLY for currently visible rows
+  // Batch-load Bengali & English translations from immutable static CDN shards (0 D1 reads)
+  // and only overlay flagged Surahs if live custom edits exist beyond the static build.
   useEffect(() => {
     if (!modalVisible || visibleItems.length === 0) return;
     const missingKeys = visibleItems
@@ -399,14 +409,75 @@ export function WordConcordanceModal({
 
     let cancelled = false;
     setLoadingTranslations(true);
-    apiFetch<{ ayahs?: AyahTranslationPreview[] }>(
-      `/api/ayahs/by-keys?keys=${encodeURIComponent(missingKeys.join(","))}`
-    )
-      .then((res) => {
-        if (cancelled || !Array.isArray(res.ayahs)) return;
+
+    const resolveFromStaticShards = async (): Promise<AyahTranslationPreview[]> => {
+      const buckets = Array.from(
+        new Set(
+          missingKeys
+            .map((k) => Number.parseInt(k.split(":")[0], 10))
+            .filter((n) => n >= 1 && n <= 114)
+            .map((n) => getPreviewBucketForSurah(n))
+        )
+      );
+      const shards = await Promise.all(
+        buckets.map((b) => fetchStaticJson<StaticAyahPreviewMap>(`/data/previews/${b}.json`))
+      );
+      const merged: StaticAyahPreviewMap = Object.assign({}, ...shards);
+      const rawPreviews: Array<AyahTranslationPreview | null> = missingKeys.map((verseKey) => {
+        const entry = merged[verseKey];
+        if (!entry) return null;
+        const [sStr, aStr] = verseKey.split(":");
+        return {
+          verse_key: verseKey,
+          surah_number: Number.parseInt(sStr, 10),
+          ayah_number: Number.parseInt(aStr, 10),
+          arabic_text: entry.a,
+          translation_bn: entry.b,
+          translation_en: entry.e,
+          amilus_bn: entry.cb ?? "",
+          amilus_en: entry.ce ?? "",
+        };
+      });
+      const previews = rawPreviews.filter((x): x is AyahTranslationPreview => x !== null);
+
+      if (previews.length !== missingKeys.length) {
+        throw new Error("Missing preview entries in static shard");
+      }
+
+      // Check cached overlay manifest once (at most 1 edge-cached lookup per 30 min) to apply any live post-build edits
+      try {
+        const manifest = await apiFetch<{ flaggedSurahs?: number[] }>(
+          "/api/surahs/overlay-manifest"
+        );
+        const flaggedSet = new Set(manifest.flaggedSurahs ?? []);
+        const flaggedKeys = previews
+          .filter((p) => typeof p.surah_number === "number" && flaggedSet.has(p.surah_number))
+          .map((p) => p.verse_key);
+        if (flaggedKeys.length > 0) {
+          const liveRes = await apiFetch<{ ayahs?: AyahTranslationPreview[] }>(
+            `/api/ayahs/by-keys?keys=${encodeURIComponent(flaggedKeys.join(","))}`
+          );
+          const byKey = new Map((liveRes.ayahs ?? []).map((a) => [a.verse_key, a]));
+          return previews.map((p) => byKey.get(p.verse_key) ?? p);
+        }
+      } catch {
+        // Static previews already include all baked translations gracefully
+      }
+
+      return previews;
+    };
+
+    resolveFromStaticShards()
+      .catch(() =>
+        apiFetch<{ ayahs?: AyahTranslationPreview[] }>(
+          `/api/ayahs/by-keys?keys=${encodeURIComponent(missingKeys.join(","))}`
+        ).then((res) => res.ayahs ?? [])
+      )
+      .then((ayahs) => {
+        if (cancelled || ayahs.length === 0) return;
         setTranslationsByKey((prev) => {
           const next = { ...prev };
-          for (const a of res.ayahs || []) {
+          for (const a of ayahs) {
             next[a.verse_key] = a;
           }
           return next;

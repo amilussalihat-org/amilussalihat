@@ -24,6 +24,7 @@ import {
 import {
   buildFallbackTranslationsForAyah,
   clearIsolateStatsCache,
+  type CustomTranslationRowInput,
   hydrateSurahIntoDb,
   isMissingTableError,
   loadActiveTranslationSources,
@@ -31,7 +32,10 @@ import {
   loadSurahWithAyahs,
   refreshAyahSearchEntry,
   refreshQuranStatsCache,
+  refreshSurahOverlayFlag,
   refreshSurahSearchEntries,
+  resyncSurahCustomTranslationsFromDb,
+  upsertCustomTranslationOverlayRows,
 } from "../lib/quran-hydrator";
 
 export const adminRoutes = new Hono<AppEnv>();
@@ -40,10 +44,12 @@ export const adminRoutes = new Hono<AppEnv>();
 adminRoutes.use("*", requireAdmin);
 
 async function purgeQuranCache(c: Context<AppEnv>, surahNumber?: number): Promise<void> {
+  clearIsolateStatsCache();
   const paths = [
     "/api/surahs",
     "/api/surahs?place=makkah",
     "/api/surahs?place=madinah",
+    "/api/surahs/overlay-manifest",
     "/api/translations",
     "/api/health",
   ];
@@ -226,8 +232,16 @@ adminRoutes.post("/cache/purge", async (c) => {
       : undefined;
 
   clearIsolateStatsCache();
+  if (surahNum) {
+    await resyncSurahCustomTranslationsFromDb(c.env.DB, surahNum);
+  }
   await Promise.all([
-    surahNum ? refreshSurahSearchEntries(c.env.DB, surahNum) : Promise.resolve(),
+    surahNum
+      ? Promise.all([
+          refreshSurahSearchEntries(c.env.DB, surahNum),
+          refreshSurahOverlayFlag(c.env.DB, surahNum, { recomputeFromTables: true }),
+        ])
+      : Promise.resolve(),
     purgeQuranCache(c, surahNum),
     purgeArticlesCache(c),
     purgeWelfareCache(c),
@@ -286,6 +300,7 @@ adminRoutes.put("/surahs/:number", async (c) => {
     .bind(surahNumber)
     .first();
 
+  await refreshSurahOverlayFlag(c.env.DB, surahNumber, { markFullEdits: true });
   await purgeQuranCache(c, surahNumber);
   return c.json({ surah });
 });
@@ -306,6 +321,7 @@ adminRoutes.post("/surahs/:number/sync", async (c) => {
       .run(),
     refreshSurahSearchEntries(c.env.DB, surahNumber),
     refreshQuranStatsCache(c.env.DB),
+    refreshSurahOverlayFlag(c.env.DB, surahNumber, { markFullEdits: true }),
     purgeQuranCache(c, surahNumber),
   ]);
   return c.json({ surahNumber, overwrite, ...result });
@@ -379,6 +395,10 @@ adminRoutes.post("/ayahs", async (c) => {
         .run(),
       refreshAyahSearchEntry(c.env.DB, savedAyah.id),
       refreshQuranStatsCache(c.env.DB),
+      refreshSurahOverlayFlag(c.env.DB, d.surah_number, {
+        markEditedAyahs: true,
+        markFullEdits: true,
+      }),
     ]);
   }
 
@@ -390,11 +410,41 @@ async function replaceAyahWords(
   db: D1Database,
   ayah: Pick<Ayah, "id" | "surah_number" | "ayah_number">,
   words: Array<z.infer<typeof wordInputSchema>>
-): Promise<void> {
-  await db.prepare("DELETE FROM ayah_words WHERE ayah_id = ?").bind(ayah.id).run();
-  if (words.length === 0) return;
-
+): Promise<boolean> {
   const sorted = [...words].sort((a, b) => a.word_position - b.word_position);
+  const { results: existingWords } = await db
+    .prepare(
+      `SELECT word_position, arabic_word, transliteration, transliteration_bn, meaning_bn, meaning_en, audio_url
+       FROM ayah_words
+       WHERE ayah_id = ?
+       ORDER BY word_position ASC`
+    )
+    .bind(ayah.id)
+    .all<Omit<AyahWord, "id" | "ayah_id" | "surah_number" | "ayah_number">>();
+
+  const unchanged =
+    existingWords.length === sorted.length &&
+    sorted.every((w, idx) => {
+      const ex = existingWords[idx];
+      if (!ex) return false;
+      return (
+        ex.word_position === (w.word_position || idx + 1) &&
+        ex.arabic_word === w.arabic_word &&
+        (ex.transliteration ?? "") === (w.transliteration ?? "") &&
+        (ex.transliteration_bn ?? "") === (w.transliteration_bn ?? "") &&
+        (ex.meaning_bn ?? "") === (w.meaning_bn ?? "") &&
+        (ex.meaning_en ?? "") === (w.meaning_en ?? "") &&
+        (ex.audio_url ?? "") === (w.audio_url ?? "")
+      );
+    });
+
+  if (unchanged) {
+    return false;
+  }
+
+  await db.prepare("DELETE FROM ayah_words WHERE ayah_id = ?").bind(ayah.id).run();
+  if (sorted.length === 0) return true;
+
   const stmts = sorted.map((w, idx) =>
     db
       .prepare(
@@ -420,6 +470,7 @@ async function replaceAyahWords(
   for (let i = 0; i < stmts.length; i += 50) {
     await db.batch(stmts.slice(i, i + 50));
   }
+  return true;
 }
 
 async function syncAyahTranslationsInDb(
@@ -430,24 +481,63 @@ async function syncAyahTranslationsInDb(
     translation_en?: string;
     translations?: Array<{ source_slug: string; translation_text: string }>;
   }
-): Promise<void> {
-  const sources = await loadActiveTranslationSources(db);
+): Promise<{ changedCustom: boolean; changedExternal: boolean }> {
+  const [sources, existingRowsRes] = await Promise.all([
+    loadActiveTranslationSources(db),
+    db
+      .prepare("SELECT source_slug, translation_text FROM ayah_translations WHERE ayah_id = ?")
+      .bind(ayah.id)
+      .all<{ source_slug: string; translation_text: string }>()
+      .catch((err) => {
+        if (isMissingTableError(err)) {
+          return { results: [] as Array<{ source_slug: string; translation_text: string }> };
+        }
+        throw err;
+      }),
+  ]);
+
   const sourceBySlug = new Map(sources.map((s) => [s.slug, s]));
+  const existingBySlug = new Map(
+    existingRowsRes.results.map((r) => [r.source_slug, r.translation_text])
+  );
+
   const stmts: D1PreparedStatement[] = [];
+  const customOverlayRows: CustomTranslationRowInput[] = [];
+  let changedCustom = false;
+  let changedExternal = false;
 
   if (input.translations && input.translations.length > 0) {
     for (const tr of input.translations) {
       const src = sourceBySlug.get(tr.source_slug);
       if (!src) continue;
       const text = tr.translation_text.trim();
+      const prevText = existingBySlug.get(src.slug);
       const isEditorialSource = src.external_resource_id == null;
+
       if (!text && !isEditorialSource) {
-        stmts.push(
-          db
-            .prepare("DELETE FROM ayah_translations WHERE ayah_id = ? AND source_slug = ?")
-            .bind(ayah.id, src.slug)
-        );
-      } else {
+        if (prevText !== undefined) {
+          changedExternal = true;
+          stmts.push(
+            db
+              .prepare("DELETE FROM ayah_translations WHERE ayah_id = ? AND source_slug = ?")
+              .bind(ayah.id, src.slug)
+          );
+        }
+      } else if (prevText === undefined || prevText.trim() !== text) {
+        if (isEditorialSource) {
+          changedCustom = true;
+          customOverlayRows.push({
+            ayah_id: ayah.id,
+            surah_number: ayah.surah_number,
+            ayah_number: ayah.ayah_number,
+            verse_key: ayah.verse_key,
+            source_slug: src.slug,
+            language: src.language,
+            translation_text: text,
+          });
+        } else {
+          changedExternal = true;
+        }
         stmts.push(
           db
             .prepare(
@@ -471,10 +561,14 @@ async function syncAyahTranslationsInDb(
     }
   }
 
-  // Guarantee custom editorial sources (e.g. আমিলুস সালিহাত / Amilus Salihat) always retain a row per Ayah
+  // Guarantee custom editorial sources (e.g. আমিলুস সালিহাত / Amilus Salihat) always retain a row per Ayah when missing
   const providedSlugs = new Set((input.translations ?? []).map((t) => t.source_slug));
   for (const src of sources) {
-    if (src.external_resource_id == null && !providedSlugs.has(src.slug)) {
+    if (
+      src.external_resource_id == null &&
+      !providedSlugs.has(src.slug) &&
+      !existingBySlug.has(src.slug)
+    ) {
       stmts.push(
         db
           .prepare(
@@ -486,9 +580,16 @@ async function syncAyahTranslationsInDb(
     }
   }
 
-  // Always keep primary translation_bn/en synced in ayah_translations when present
+  // Always keep primary translation_bn/en synced in ayah_translations when changed
   const hasTaisirulInArray = input.translations?.some((t) => t.source_slug === "taisirul");
-  if (!hasTaisirulInArray && input.translation_bn?.trim() && sourceBySlug.has("taisirul")) {
+  const nextTaisirul = input.translation_bn?.trim() ?? "";
+  if (
+    !hasTaisirulInArray &&
+    nextTaisirul &&
+    sourceBySlug.has("taisirul") &&
+    (existingBySlug.get("taisirul") ?? "").trim() !== nextTaisirul
+  ) {
+    changedExternal = true;
     stmts.push(
       db
         .prepare(
@@ -498,12 +599,19 @@ async function syncAyahTranslationsInDb(
              translation_text = excluded.translation_text,
              updated_at = datetime('now')`
         )
-        .bind(ayah.id, ayah.surah_number, ayah.ayah_number, ayah.verse_key, input.translation_bn.trim())
+        .bind(ayah.id, ayah.surah_number, ayah.ayah_number, ayah.verse_key, nextTaisirul)
     );
   }
 
   const hasSaheehInArray = input.translations?.some((t) => t.source_slug === "saheeh");
-  if (!hasSaheehInArray && input.translation_en?.trim() && sourceBySlug.has("saheeh")) {
+  const nextSaheeh = input.translation_en?.trim() ?? "";
+  if (
+    !hasSaheehInArray &&
+    nextSaheeh &&
+    sourceBySlug.has("saheeh") &&
+    (existingBySlug.get("saheeh") ?? "").trim() !== nextSaheeh
+  ) {
+    changedExternal = true;
     stmts.push(
       db
         .prepare(
@@ -513,13 +621,19 @@ async function syncAyahTranslationsInDb(
              translation_text = excluded.translation_text,
              updated_at = datetime('now')`
         )
-        .bind(ayah.id, ayah.surah_number, ayah.ayah_number, ayah.verse_key, input.translation_en.trim())
+        .bind(ayah.id, ayah.surah_number, ayah.ayah_number, ayah.verse_key, nextSaheeh)
     );
   }
 
   for (let i = 0; i < stmts.length; i += 40) {
     await db.batch(stmts.slice(i, i + 40));
   }
+
+  if (customOverlayRows.length > 0) {
+    await upsertCustomTranslationOverlayRows(db, customOverlayRows);
+  }
+
+  return { changedCustom, changedExternal };
 }
 
 async function loadSingleAyahWithDetails(db: D1Database, ayahId: number): Promise<Ayah | null> {
@@ -583,45 +697,77 @@ adminRoutes.put("/ayahs/:id", async (c) => {
   const primaryBn = taisirulFromArray || d.translation_bn;
   const primaryEn = saheehFromArray || d.translation_en;
 
-  await c.env.DB.prepare(
-    `UPDATE ayahs SET
-       arabic_text = ?,
-       transliteration = ?,
-       transliteration_bn = ?,
-       translation_bn = ?,
-       translation_en = ?,
-       tafsir_note_bn = ?,
-       tafsir_note_en = ?,
-       updated_at = datetime('now')
-     WHERE id = ?`
-  )
-    .bind(
-      d.arabic_text,
-      d.transliteration,
-      d.transliteration_bn,
-      primaryBn,
-      primaryEn,
-      d.tafsir_note_bn,
-      d.tafsir_note_en,
-      ayahId
-    )
-    .run();
+  const scalarChanged =
+    existing.arabic_text !== d.arabic_text ||
+    (existing.transliteration ?? "") !== d.transliteration ||
+    (existing.transliteration_bn ?? "") !== d.transliteration_bn ||
+    (existing.translation_bn ?? "") !== primaryBn ||
+    (existing.translation_en ?? "") !== primaryEn ||
+    (existing.tafsir_note_bn ?? "") !== d.tafsir_note_bn ||
+    (existing.tafsir_note_en ?? "") !== d.tafsir_note_en;
 
-  if (d.words !== undefined) {
-    await replaceAyahWords(c.env.DB, existing, d.words);
+  if (scalarChanged) {
+    await c.env.DB.prepare(
+      `UPDATE ayahs SET
+         arabic_text = ?,
+         transliteration = ?,
+         transliteration_bn = ?,
+         translation_bn = ?,
+         translation_en = ?,
+         tafsir_note_bn = ?,
+         tafsir_note_en = ?,
+         updated_at = datetime('now')
+       WHERE id = ?`
+    )
+      .bind(
+        d.arabic_text,
+        d.transliteration,
+        d.transliteration_bn,
+        primaryBn,
+        primaryEn,
+        d.tafsir_note_bn,
+        d.tafsir_note_en,
+        ayahId
+      )
+      .run();
   }
 
-  await syncAyahTranslationsInDb(c.env.DB, existing, {
+  const wordsChanged =
+    d.words !== undefined ? await replaceAyahWords(c.env.DB, existing, d.words) : false;
+
+  const transDelta = await syncAyahTranslationsInDb(c.env.DB, existing, {
     translation_bn: primaryBn,
     translation_en: primaryEn,
     translations: d.translations,
   });
 
+  const needFullEdits =
+    wordsChanged ||
+    transDelta.changedExternal ||
+    existing.arabic_text !== d.arabic_text ||
+    (existing.transliteration ?? "") !== d.transliteration ||
+    (existing.transliteration_bn ?? "") !== d.transliteration_bn ||
+    (existing.translation_bn ?? "") !== primaryBn ||
+    (existing.translation_en ?? "") !== primaryEn;
+
+  const needEditedAyahFlag =
+    scalarChanged ||
+    Boolean(d.tafsir_note_bn.trim()) ||
+    Boolean(d.tafsir_note_en.trim());
+
   await Promise.all([
-    c.env.DB.prepare("UPDATE surahs SET updated_at = datetime('now') WHERE surah_number = ?")
-      .bind(existing.surah_number)
-      .run(),
-    refreshAyahSearchEntry(c.env.DB, ayahId),
+    needFullEdits
+      ? c.env.DB.prepare("UPDATE surahs SET updated_at = datetime('now') WHERE surah_number = ?")
+          .bind(existing.surah_number)
+          .run()
+      : Promise.resolve(),
+    refreshSurahOverlayFlag(c.env.DB, existing.surah_number, {
+      markEditedAyahs: needEditedAyahFlag,
+      markFullEdits: needFullEdits,
+    }),
+    scalarChanged || wordsChanged || transDelta.changedCustom || transDelta.changedExternal
+      ? refreshAyahSearchEntry(c.env.DB, ayahId)
+      : Promise.resolve(),
     purgeQuranCache(c, existing.surah_number),
   ]);
   return c.json({ ayah: await loadSingleAyahWithDetails(c.env.DB, ayahId) });
@@ -637,6 +783,11 @@ adminRoutes.delete("/ayahs/:id", async (c) => {
     .bind(ayahId)
     .first<{ surah_number: number }>();
   await c.env.DB.prepare("DELETE FROM ayahs WHERE id = ?").bind(ayahId).run();
+  await c.env.DB
+    .prepare("DELETE FROM quran_custom_translations WHERE ayah_id = ?")
+    .bind(ayahId)
+    .run()
+    .catch(() => {});
   const delFts = await c.env.DB.prepare("DELETE FROM ayah_search_fts WHERE rowid = ?")
     .bind(ayahId)
     .run()
@@ -645,9 +796,12 @@ adminRoutes.delete("/ayahs/:id", async (c) => {
     await c.env.DB.prepare("DELETE FROM ayah_search_fts WHERE ayah_id = ?").bind(ayahId).run().catch(() => {});
   }
   if (row?.surah_number) {
-    await c.env.DB.prepare("UPDATE surahs SET updated_at = datetime('now') WHERE surah_number = ?")
-      .bind(row.surah_number)
-      .run();
+    await Promise.all([
+      c.env.DB.prepare("UPDATE surahs SET updated_at = datetime('now') WHERE surah_number = ?")
+        .bind(row.surah_number)
+        .run(),
+      refreshSurahOverlayFlag(c.env.DB, row.surah_number, { recomputeFromTables: true }),
+    ]);
   }
   await refreshQuranStatsCache(c.env.DB);
   await purgeQuranCache(c, row?.surah_number);
@@ -699,6 +853,7 @@ adminRoutes.put("/words/:id", async (c) => {
       c.env.DB.prepare("UPDATE surahs SET updated_at = datetime('now') WHERE surah_number = ?")
         .bind(word.surah_number)
         .run(),
+      refreshSurahOverlayFlag(c.env.DB, word.surah_number, { markFullEdits: true }),
       refreshAyahSearchEntry(c.env.DB, word.ayah_id),
     ]);
   }

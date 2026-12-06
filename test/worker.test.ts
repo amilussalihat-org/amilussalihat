@@ -1183,7 +1183,7 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       "http://example.com/api/ayahs/by-keys?keys=1:1,1:3,bad-key,1:1"
     );
     expect(batchRes.status).toBe(200);
-    expect(batchRes.headers.get("cache-control")).toContain("s-maxage=600");
+    expect(batchRes.headers.get("cache-control")).toContain("s-maxage=3600");
     const batchData = (await batchRes.json()) as {
       ayahs: Array<{ verse_key: string; translation_bn: string; translation_en: string }>;
     };
@@ -1238,7 +1238,76 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(overlayRes.status).toBe(200);
     const overlay = (await overlayRes.json()) as SurahOverlayResponse;
     expect(overlay.surah?.surah_number).toBe(1);
+    expect(overlay.has_full_edits).toBe(true);
     expect(overlay.custom_translations.some((c) => c.source_slug === "amilus_bn" && c.ayah_number === 4)).toBe(true);
+
+    // Overlay manifest reports only actually edited Surahs (1), avoiding scans on unedited Surahs (2..114)
+    const manifestRes = await exports.default.fetch("http://example.com/api/surahs/overlay-manifest");
+    expect(manifestRes.status).toBe(200);
+    const manifest = (await manifestRes.json()) as {
+      flaggedSurahs: number[];
+      customSurahs: number[];
+      fullEditSurahs: number[];
+    };
+    expect(manifest.flaggedSurahs).toContain(1);
+    expect(manifest.customSurahs).toContain(1);
+    expect(manifest.flaggedSurahs).not.toContain(2);
+
+    const overlay2Res = await exports.default.fetch("http://example.com/api/surahs/2/overlay");
+    expect(overlay2Res.status).toBe(200);
+    const overlay2 = (await overlay2Res.json()) as SurahOverlayResponse;
+    expect(overlay2.has_full_edits).toBe(false);
+    expect(overlay2.custom_translations).toEqual([]);
+    expect(overlay2.edited_ayahs).toEqual([]);
+
+    // Editing ONLY amilus_bn (without modifying arabic/standard translations) keeps has_full_edits = false
+    await testEnv.DB.prepare(
+      "UPDATE quran_surah_overlay_flags SET has_full_edits = 0 WHERE surah_number = 1"
+    ).run();
+    await exports.default.fetch("http://example.com/api/admin/cache/purge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ surahNumber: 1 }),
+    });
+    const editorialOnlyRes = await exports.default.fetch(`http://example.com/api/admin/ayahs/${ayah4.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        arabic_text: ayah4.arabic_text,
+        transliteration: ayah4.transliteration,
+        transliteration_bn: ayah4.transliteration_bn,
+        translation_bn: ayah4.translation_bn,
+        translation_en: ayah4.translation_en,
+        tafsir_note_bn: "কাস্টম তাফসীর নোট",
+        tafsir_note_en: ayah4.tafsir_note_en ?? "",
+        translations: [
+          {
+            source_slug: "amilus_bn",
+            translation_text: "প্রতিদান দিবসের একমাত্র মালিক (আপডেটেড)",
+          },
+          {
+            source_slug: "amilus_en",
+            translation_text: "Master of the Day of Judgment",
+          },
+        ],
+      }),
+    });
+    expect(editorialOnlyRes.status).toBe(200);
+    const lightweightOverlayRes = await exports.default.fetch("http://example.com/api/surahs/1/overlay");
+    expect(lightweightOverlayRes.status).toBe(200);
+    const lightweightOverlay = (await lightweightOverlayRes.json()) as SurahOverlayResponse;
+    expect(lightweightOverlay.has_full_edits).toBe(false);
+    expect(
+      lightweightOverlay.custom_translations.find(
+        (c) => c.source_slug === "amilus_bn" && c.ayah_number === 4
+      )?.translation_text
+    ).toBe("প্রতিদান দিবসের একমাত্র মালিক (আপডেটেড)");
+
+    const { getPreviewBucketForSurah } = await import("../src/shared/quran-overlay");
+    expect(getPreviewBucketForSurah(1)).toBe(1);
+    expect(getPreviewBucketForSurah(10)).toBe(5);
+    expect(getPreviewBucketForSurah(91)).toBe(11);
+    expect(getPreviewBucketForSurah(114)).toBe(11);
 
     const staticMock: StaticSurahBundle = {
       ...baseSurah,
@@ -1251,20 +1320,20 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       source: "static-cdn",
     };
 
-    const merged = mergeSurahWithOverlay(staticMock, overlay);
+    const merged = mergeSurahWithOverlay(staticMock, lightweightOverlay);
     expect(merged.source).toBe("static+overlay");
     const mergedAyah4 = merged.ayahs.find((a) => a.ayah_number === 4)!;
     expect(mergedAyah4.tafsir_note_bn).toBe("কাস্টম তাফসীর নোট");
     expect(
       mergedAyah4.translations?.find((t) => t.source_slug === "amilus_bn")?.translation_text
-    ).toBe("পর্যায়ক্রমিক জীবনব্যবস্থার আধিপতি");
+    ).toBe("প্রতিদান দিবসের একমাত্র মালিক (আপডেটেড)");
     expect(
       mergedAyah4.translations?.find((t) => t.source_slug === "amilus_en")?.translation_text
     ).toBe("Master of the Day of Judgment");
 
     // Verify rowid-based FTS update preserved searchability cleanly
     const searchRes = await exports.default.fetch(
-      `http://example.com/api/search?q=${encodeURIComponent("পর্যায়ক্রমিক জীবনব্যবস্থার")}`
+      `http://example.com/api/search?q=${encodeURIComponent("একমাত্র মালিক (আপডেটেড)")}`
     );
     expect(searchRes.status).toBe(200);
     const searchData = (await searchRes.json()) as { ayahs: Array<{ verse_key: string }> };

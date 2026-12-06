@@ -32,7 +32,7 @@ app.use("/api/*", attachSessionMiddleware);
 
 // Health & diagnostics endpoint
 app.get("/api/health", (c) =>
-  withEdgeCache(c, 600, async () => {
+  withEdgeCache(c, 3600, async () => {
     const [quranStats, dynamicCounts] = await Promise.all([
       loadQuranStats(c.env.DB),
       c.env.DB.prepare(

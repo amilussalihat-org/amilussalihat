@@ -1,13 +1,23 @@
 import type {
   Article,
-  Ayah,
-  AyahTranslation,
-  AyahWord,
   DonationFund,
   SocialActivity,
   Surah,
   TranslationSource,
 } from "../../shared/types";
+import {
+  getPreviewBucketForSurah,
+  mergeSurahWithOverlay,
+  type StaticAyahPreviewMap,
+  type StaticSurahBundle,
+  type SurahOverlayResponse,
+} from "../../shared/quran-overlay";
+
+export {
+  mergeSurahWithOverlay,
+  type StaticSurahBundle,
+  type SurahOverlayResponse,
+};
 
 interface ClientCacheEntry {
   data: unknown;
@@ -88,115 +98,6 @@ export async function fetchStaticJson<T>(staticPath: string): Promise<T> {
   return json;
 }
 
-export interface StaticSurahBundle {
-  surah: Surah;
-  ayahs: Ayah[];
-  translation_sources: TranslationSource[];
-  source: string;
-}
-
-export interface SurahOverlayResponse {
-  surah: Surah | null;
-  translation_sources: TranslationSource[];
-  custom_translations: Array<{
-    ayah_number: number;
-    source_slug: string;
-    language: "bn" | "en";
-    translation_text: string;
-  }>;
-  edited_ayahs: Array<{
-    id: number;
-    ayah_number: number;
-    arabic_text: string;
-    transliteration: string;
-    transliteration_bn: string;
-    translation_bn: string;
-    translation_en: string;
-    tafsir_note_bn: string;
-    tafsir_note_en: string;
-    updated_at?: string;
-  }>;
-  edited_words: AyahWord[] | null;
-  has_full_edits: boolean;
-}
-
-/**
- * Merges tiny custom D1 edits (Amilus Salihat + Admin edits) on top of static CDN Surah JSON.
- */
-export function mergeSurahWithOverlay(
-  base: StaticSurahBundle,
-  overlay: SurahOverlayResponse | null | undefined
-): StaticSurahBundle {
-  if (!overlay) return base;
-
-  const translationSources =
-    overlay.translation_sources?.length > 0 ? overlay.translation_sources : base.translation_sources;
-  const sourceBySlug = new Map(translationSources.map((s) => [s.slug, s]));
-  const orderIndex = new Map(translationSources.map((s, idx) => [`${s.language}:${s.slug}`, idx]));
-
-  const customByAyah = new Map<number, typeof overlay.custom_translations>();
-  for (const row of overlay.custom_translations ?? []) {
-    const arr = customByAyah.get(row.ayah_number) ?? [];
-    arr.push(row);
-    customByAyah.set(row.ayah_number, arr);
-  }
-
-  const editedAyahByNum = new Map((overlay.edited_ayahs ?? []).map((a) => [a.ayah_number, a]));
-  const wordsByAyah = new Map<number, AyahWord[]>();
-  if (overlay.has_full_edits && overlay.edited_words) {
-    for (const w of overlay.edited_words) {
-      const arr = wordsByAyah.get(w.ayah_number) ?? [];
-      arr.push(w);
-      wordsByAyah.set(w.ayah_number, arr);
-    }
-  }
-
-  const mergedAyahs = base.ayahs.map((a) => {
-    const edited = editedAyahByNum.get(a.ayah_number);
-    const customRows = customByAyah.get(a.ayah_number);
-    const editedWords = wordsByAyah.get(a.ayah_number);
-
-    let translations = a.translations ?? [];
-    if (customRows && customRows.length > 0) {
-      const bySlug = new Map<string, AyahTranslation>(
-        translations.map((t) => [t.source_slug, t])
-      );
-      for (const c of customRows) {
-        const meta = sourceBySlug.get(c.source_slug);
-        if (!meta) continue;
-        bySlug.set(c.source_slug, {
-          source_slug: c.source_slug,
-          language: c.language,
-          name_bn: meta.name_bn,
-          name_en: meta.name_en,
-          author_bn: meta.author_bn,
-          author_en: meta.author_en,
-          translation_text: c.translation_text,
-        });
-      }
-      translations = Array.from(bySlug.values()).sort((x, y) => {
-        const ix = orderIndex.get(`${x.language}:${x.source_slug}`) ?? 999;
-        const iy = orderIndex.get(`${y.language}:${y.source_slug}`) ?? 999;
-        return ix - iy;
-      });
-    }
-
-    return {
-      ...a,
-      ...(edited ?? {}),
-      words: editedWords && editedWords.length > 0 ? editedWords : a.words,
-      translations,
-    };
-  });
-
-  return {
-    surah: overlay.surah ?? base.surah,
-    ayahs: mergedAyahs,
-    translation_sources: translationSources,
-    source: "static+overlay",
-  };
-}
-
 interface SiteFallbackBundle {
   articles: Article[];
   categories: string[];
@@ -248,31 +149,35 @@ async function resolveStaticFallbackFor503(input: string): Promise<unknown | und
         .split(",")
         .map((k) => k.trim())
         .filter((k) => /^\d{1,3}:\d{1,3}$/.test(k));
-      const surahNums = Array.from(
-        new Set(rawKeys.map((k) => Number.parseInt(k.split(":")[0], 10)))
-      ).filter((n) => n >= 1 && n <= 114);
-      const bundles = await Promise.all(
-        surahNums.map((n) => fetchStaticJson<StaticSurahBundle>(`/data/surahs/${n}.json`))
+      const buckets = Array.from(
+        new Set(
+          rawKeys
+            .map((k) => Number.parseInt(k.split(":")[0], 10))
+            .filter((n) => n >= 1 && n <= 114)
+            .map((n) => getPreviewBucketForSurah(n))
+        )
       );
-      const byKey = new Map<string, Ayah>();
-      for (const b of bundles) {
-        for (const a of b.ayahs) byKey.set(a.verse_key, a);
-      }
+      const shards = await Promise.all(
+        buckets.map((b) => fetchStaticJson<StaticAyahPreviewMap>(`/data/previews/${b}.json`))
+      );
+      const byKey: StaticAyahPreviewMap = Object.assign({}, ...shards);
       const ayahs = rawKeys
-        .map((k) => byKey.get(k))
-        .filter((a): a is Ayah => Boolean(a))
-        .map((a) => ({
-          verse_key: a.verse_key,
-          surah_number: a.surah_number,
-          ayah_number: a.ayah_number,
-          arabic_text: a.arabic_text,
-          translation_bn: a.translation_bn,
-          translation_en: a.translation_en,
-          amilus_bn:
-            a.translations?.find((t) => t.source_slug === "amilus_bn")?.translation_text ?? "",
-          amilus_en:
-            a.translations?.find((t) => t.source_slug === "amilus_en")?.translation_text ?? "",
-        }));
+        .map((k) => {
+          const entry = byKey[k];
+          if (!entry) return null;
+          const [sStr, aStr] = k.split(":");
+          return {
+            verse_key: k,
+            surah_number: Number.parseInt(sStr, 10),
+            ayah_number: Number.parseInt(aStr, 10),
+            arabic_text: entry.a,
+            translation_bn: entry.b,
+            translation_en: entry.e,
+            amilus_bn: entry.cb ?? "",
+            amilus_en: entry.ce ?? "",
+          };
+        })
+        .filter((a): a is NonNullable<typeof a> => a !== null);
       return { ayahs };
     }
 

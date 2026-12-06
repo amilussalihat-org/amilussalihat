@@ -3,6 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { latinToBengaliPronunciation } from "../src/shared/transliteration.ts";
+import {
+  getPreviewBucketForSurah,
+  mergeSurahWithOverlay,
+} from "../src/shared/quran-overlay.ts";
+
+const LIVE_ORIGIN = process.env.LIVE_ORIGIN || "https://amilussalihat.org";
+const REFRESH_WORDS = process.argv.includes("--refresh-words");
 
 const d1Dir = path.resolve(process.cwd(), ".wrangler/state/v3/d1/miniflare-D1DatabaseObject");
 const sqliteFile = fs
@@ -68,22 +75,40 @@ async function fetchSurahWordsFromQuranCom(surahNumber) {
 
 const outRoot = path.resolve(process.cwd(), "public/data");
 const surahsOutDir = path.join(outRoot, "surahs");
+const previewsOutDir = path.join(outRoot, "previews");
 fs.mkdirSync(surahsOutDir, { recursive: true });
+fs.mkdirSync(previewsOutDir, { recursive: true });
+
+async function fetchLiveJsonSafe(urlPath) {
+  try {
+    const res = await fetch(`${LIVE_ORIGIN}${urlPath}`, {
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
 
 const surahs = db
   .prepare("SELECT * FROM surahs ORDER BY surah_number ASC")
   .all()
   .map((s) => ({ ...s, loaded_ayahs: s.ayah_count }));
 
-const translationSources = db
-  .prepare(
-    `SELECT slug, external_resource_id, language, name_bn, name_en,
-            author_bn, author_en, is_default, is_active, sort_order
-     FROM translation_sources
-     WHERE is_active = 1
-     ORDER BY language ASC, sort_order ASC, slug ASC`
-  )
-  .all();
+const liveTranslations = await fetchLiveJsonSafe("/api/translations");
+const translationSources =
+  Array.isArray(liveTranslations?.translations) && liveTranslations.translations.length > 0
+    ? liveTranslations.translations.map(({ ayah_count: _ignored, ...rest }) => rest)
+    : db
+        .prepare(
+          `SELECT slug, external_resource_id, language, name_bn, name_en,
+                  author_bn, author_en, is_default, is_active, sort_order
+           FROM translation_sources
+           WHERE is_active = 1
+           ORDER BY language ASC, sort_order ASC, slug ASC`
+        )
+        .all();
 
 const sourceMetaBySlug = new Map(translationSources.map((s) => [s.slug, s]));
 const snapshotBuiltAt = new Date().toISOString();
@@ -102,8 +127,8 @@ fs.writeFileSync(
   })
 );
 
-// 2. Write public/data/site-fallback.json from local D1
-const articles = db
+// 2. Write public/data/site-fallback.json (preferring live production data when reachable)
+const localArticles = db
   .prepare(
     `SELECT id, slug, title, title_bn, excerpt, content, category, cover_image,
             author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
@@ -112,14 +137,31 @@ const articles = db
      ORDER BY COALESCE(published_at, created_at) DESC`
   )
   .all();
-const categories = [...new Set(articles.map((a) => a.category).filter(Boolean))].sort();
-const funds = db
-  .prepare("SELECT * FROM donation_funds WHERE is_active = 1 ORDER BY sort_order ASC, id ASC")
-  .all();
-const totalRaised = funds.reduce((sum, f) => sum + (Number(f.raised_amount) || 0), 0);
-const activities = db
-  .prepare("SELECT * FROM social_activities ORDER BY sort_order ASC, id ASC")
-  .all();
+const liveArticlesRes = await fetchLiveJsonSafe("/api/articles?limit=50");
+const articles =
+  Array.isArray(liveArticlesRes?.articles) && liveArticlesRes.articles.length > 0
+    ? liveArticlesRes.articles
+    : localArticles;
+const categories =
+  Array.isArray(liveArticlesRes?.categories) && liveArticlesRes.categories.length > 0
+    ? liveArticlesRes.categories
+    : [...new Set(articles.map((a) => a.category).filter(Boolean))].sort();
+
+const liveFundsRes = await fetchLiveJsonSafe("/api/funds");
+const funds =
+  Array.isArray(liveFundsRes?.funds) && liveFundsRes.funds.length > 0
+    ? liveFundsRes.funds
+    : db.prepare("SELECT * FROM donation_funds WHERE is_active = 1 ORDER BY sort_order ASC, id ASC").all();
+const totalRaised =
+  typeof liveFundsRes?.summary?.total_raised === "number"
+    ? liveFundsRes.summary.total_raised
+    : funds.reduce((sum, f) => sum + (Number(f.raised_amount) || 0), 0);
+
+const liveActivitiesRes = await fetchLiveJsonSafe("/api/activities");
+const activities =
+  Array.isArray(liveActivitiesRes?.activities) && liveActivitiesRes.activities.length > 0
+    ? liveActivitiesRes.activities
+    : db.prepare("SELECT * FROM social_activities ORDER BY sort_order ASC, id ASC").all();
 
 fs.writeFileSync(
   path.join(outRoot, "site-fallback.json"),
@@ -169,6 +211,10 @@ let totalStaticBytes = 0;
 let totalStaticGzip = 0;
 let totalWordsExported = 0;
 let syntheticWordId = 100000;
+const previewBuckets = new Map();
+
+// Known live custom-edited Surahs (also merges dynamically from live overlay endpoint)
+const OVERLAY_SURAHS = new Set([1, 10, 91]);
 
 const CONCURRENCY = 6;
 for (let start = 1; start <= 114; start += CONCURRENCY) {
@@ -176,13 +222,33 @@ for (let start = 1; start <= 114; start += CONCURRENCY) {
   for (let n = start; n < Math.min(115, start + CONCURRENCY); n++) batchNums.push(n);
 
   const remoteWordsResults = await Promise.all(
-    batchNums.map(async (sNum) => ({
-      sNum,
-      ...(await fetchSurahWordsFromQuranCom(sNum)),
-    }))
+    batchNums.map(async (sNum) => {
+      const existingPath = path.join(surahsOutDir, `${sNum}.json`);
+      if (!REFRESH_WORDS && fs.existsSync(existingPath)) {
+        try {
+          const existingJson = JSON.parse(fs.readFileSync(existingPath, "utf8"));
+          const existingWordsByAyah = new Map();
+          for (const a of existingJson.ayahs || []) {
+            if (Array.isArray(a.words) && a.words.length > 0) {
+              existingWordsByAyah.set(a.ayah_number, a.words);
+            }
+          }
+          if (existingWordsByAyah.size > 0) {
+            return { sNum, existingWordsByAyah, bnByVerse: null, enByVerse: null };
+          }
+        } catch {
+          // Fall back to fetching fresh words
+        }
+      }
+      return {
+        sNum,
+        existingWordsByAyah: null,
+        ...(await fetchSurahWordsFromQuranCom(sNum)),
+      };
+    })
   );
 
-  for (const { sNum, bnByVerse, enByVerse } of remoteWordsResults) {
+  for (const { sNum, existingWordsByAyah, bnByVerse, enByVerse } of remoteWordsResults) {
     const surah = surahs.find((s) => s.surah_number === sNum);
     const ayahRows = selectAyahs.all(sNum);
     const transRows = selectTrans.all(sNum);
@@ -218,13 +284,16 @@ for (let start = 1; start <= 114; start += CONCURRENCY) {
     );
 
     const ayahs = ayahRows.map((a) => {
-      const bnWords = bnByVerse.get(a.ayah_number) || [];
-      const enWords = enByVerse.get(a.ayah_number) || [];
-      const enByPos = new Map(enWords.map((w) => [w.position, w]));
+      const preExistingWords = existingWordsByAyah?.get(a.ayah_number);
       const localList = localWordsByAyah.get(a.ayah_number);
 
       let words;
-      if (bnWords.length > 0) {
+      if (preExistingWords && preExistingWords.length > 0) {
+        words = preExistingWords;
+      } else if (bnByVerse && (bnByVerse.get(a.ayah_number) || []).length > 0) {
+        const bnWords = bnByVerse.get(a.ayah_number) || [];
+        const enWords = enByVerse?.get(a.ayah_number) || [];
+        const enByPos = new Map(enWords.map((w) => [w.position, w]));
         words = bnWords.map((w, idx) => {
           const pos = w.position || idx + 1;
           const enW = enByPos.get(pos);
@@ -264,13 +333,45 @@ for (let start = 1; start <= 114; start += CONCURRENCY) {
       };
     });
 
-    const jsonStr = JSON.stringify({
+    let bundle = {
       surah,
       ayahs,
       translation_sources: translationSources,
       source: "static-cdn",
       snapshotBuiltAt,
-    });
+    };
+
+    if (OVERLAY_SURAHS.has(sNum)) {
+      const liveOverlay = await fetchLiveJsonSafe(`/api/surahs/${sNum}/overlay`);
+      if (liveOverlay && !liveOverlay.error) {
+        const merged = mergeSurahWithOverlay(bundle, liveOverlay);
+        bundle = {
+          ...merged,
+          source: "static-cdn",
+          snapshotBuiltAt,
+        };
+      }
+    }
+
+    const bucketId = getPreviewBucketForSurah(sNum);
+    if (!previewBuckets.has(bucketId)) previewBuckets.set(bucketId, {});
+    const bucketObj = previewBuckets.get(bucketId);
+    for (const a of bundle.ayahs) {
+      const amilusBn =
+        a.translations?.find((t) => t.source_slug === "amilus_bn")?.translation_text?.trim() || "";
+      const amilusEn =
+        a.translations?.find((t) => t.source_slug === "amilus_en")?.translation_text?.trim() || "";
+      const entry = {
+        a: a.arabic_text,
+        b: a.translation_bn,
+        e: a.translation_en,
+      };
+      if (amilusBn) entry.cb = amilusBn;
+      if (amilusEn) entry.ce = amilusEn;
+      bucketObj[a.verse_key] = entry;
+    }
+
+    const jsonStr = JSON.stringify(bundle);
     totalStaticBytes += Buffer.byteLength(jsonStr, "utf8");
     totalStaticGzip += zlib.gzipSync(Buffer.from(jsonStr, "utf8")).length;
 
@@ -279,12 +380,25 @@ for (let start = 1; start <= 114; start += CONCURRENCY) {
   console.log(`Built Surahs ${start}..${batchNums[batchNums.length - 1]}`);
 }
 
+let previewBytes = 0;
+let previewGzip = 0;
+for (const [bucketId, bucketObj] of previewBuckets.entries()) {
+  const str = JSON.stringify(bucketObj);
+  previewBytes += Buffer.byteLength(str, "utf8");
+  previewGzip += zlib.gzipSync(Buffer.from(str, "utf8")).length;
+  fs.writeFileSync(path.join(previewsOutDir, `${bucketId}.json`), str, "utf8");
+}
+
 console.log(
   JSON.stringify({
     surahs: surahs.length,
+    articles: articles.length,
     totalWordsExported,
     totalStaticBytes,
     totalStaticGzip,
+    previewShards: previewBuckets.size,
+    previewBytes,
+    previewGzip,
     snapshotBuiltAt,
   })
 );

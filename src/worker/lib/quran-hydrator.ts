@@ -42,9 +42,16 @@ export function isMissingTableError(err: unknown): boolean {
   return msg.toLowerCase().includes("no such table");
 }
 
+const META_ISOLATE_TTL_MS = 60 * 60 * 1000;
+let isolateSourcesCache: { sources: TranslationSource[]; expiresAt: number } | null = null;
+
 export async function loadActiveTranslationSources(
   db: D1Database
 ): Promise<TranslationSource[]> {
+  if (isolateSourcesCache && Date.now() < isolateSourcesCache.expiresAt) {
+    return isolateSourcesCache.sources;
+  }
+
   try {
     const { results } = await db
       .prepare(
@@ -55,6 +62,10 @@ export async function loadActiveTranslationSources(
          ORDER BY language ASC, sort_order ASC, slug ASC`
       )
       .all<TranslationSource>();
+    isolateSourcesCache = {
+      sources: results,
+      expiresAt: Date.now() + META_ISOLATE_TTL_MS,
+    };
     return results;
   } catch (err) {
     if (isMissingTableError(err)) return [];
@@ -519,8 +530,25 @@ export interface QuranStatsSnapshot {
   total_words: number;
 }
 
+export interface SurahOverlayFlagRow {
+  surah_number: number;
+  has_custom_translations: number;
+  has_edited_ayahs: number;
+  has_full_edits: number;
+}
+
+export interface CustomTranslationRowInput {
+  ayah_id: number;
+  surah_number: number;
+  ayah_number: number;
+  verse_key: string;
+  source_slug: string;
+  language: "bn" | "en";
+  translation_text: string;
+}
+
 const STATS_ISOLATE_TTL_MS = 60 * 60 * 1000;
-const STATIC_SURAH_CUTOFF = "2026-12-05 14:25:00";
+export const STATIC_SURAH_CUTOFF = "2026-12-06 01:02:00";
 const DEFAULT_QURAN_STATS: QuranStatsSnapshot = {
   total_surahs: 114,
   loaded_surahs: 114,
@@ -529,9 +557,227 @@ const DEFAULT_QURAN_STATS: QuranStatsSnapshot = {
   total_words: 77429,
 };
 let isolateStatsCache: { stats: QuranStatsSnapshot; expiresAt: number } | null = null;
+let isolateOverlayFlagsCache: {
+  flags: Map<number, SurahOverlayFlagRow>;
+  expiresAt: number;
+} | null = null;
 
 export function clearIsolateStatsCache(): void {
   isolateStatsCache = null;
+  isolateSourcesCache = null;
+  isolateOverlayFlagsCache = null;
+}
+
+/**
+ * Reads the tiny overlay flag table (<= 114 rows, ~3 rows in production) once per isolate hour.
+ * Returns null if migration 0012 has not been applied yet.
+ */
+export async function loadOverlayFlagsMap(
+  db: D1Database
+): Promise<Map<number, SurahOverlayFlagRow> | null> {
+  if (isolateOverlayFlagsCache && Date.now() < isolateOverlayFlagsCache.expiresAt) {
+    return isolateOverlayFlagsCache.flags;
+  }
+
+  try {
+    const { results } = await db
+      .prepare(
+        `SELECT surah_number, has_custom_translations, has_edited_ayahs, has_full_edits
+         FROM quran_surah_overlay_flags`
+      )
+      .all<SurahOverlayFlagRow>();
+    const map = new Map<number, SurahOverlayFlagRow>();
+    for (const row of results) {
+      map.set(row.surah_number, row);
+    }
+    isolateOverlayFlagsCache = {
+      flags: map,
+      expiresAt: Date.now() + STATS_ISOLATE_TTL_MS,
+    };
+    return map;
+  } catch (err) {
+    if (isMissingTableError(err)) return null;
+    throw err;
+  }
+}
+
+export async function loadCustomTranslationsByVerseKeys(
+  db: D1Database,
+  verseKeys: string[]
+): Promise<Array<{ verse_key: string; source_slug: string; translation_text: string }>> {
+  if (verseKeys.length === 0) return [];
+  const placeholders = verseKeys.map(() => "?").join(", ");
+  try {
+    const { results } = await db
+      .prepare(
+        `SELECT verse_key, source_slug, translation_text
+         FROM quran_custom_translations
+         WHERE verse_key IN (${placeholders})`
+      )
+      .bind(...verseKeys)
+      .all<{ verse_key: string; source_slug: string; translation_text: string }>();
+    return results;
+  } catch (err) {
+    if (!isMissingTableError(err)) throw err;
+    const { results } = await db
+      .prepare(
+        `SELECT verse_key, source_slug, translation_text
+         FROM ayah_translations
+         WHERE verse_key IN (${placeholders})
+           AND source_slug IN ('amilus_bn', 'amilus_en')
+           AND TRIM(translation_text) <> ''`
+      )
+      .bind(...verseKeys)
+      .all<{ verse_key: string; source_slug: string; translation_text: string }>();
+    return results;
+  }
+}
+
+export async function upsertCustomTranslationOverlayRows(
+  db: D1Database,
+  rows: CustomTranslationRowInput[]
+): Promise<void> {
+  if (rows.length === 0) return;
+  try {
+    const stmts = rows.map((row) => {
+      const trimmed = row.translation_text.trim();
+      if (!trimmed) {
+        return db
+          .prepare("DELETE FROM quran_custom_translations WHERE ayah_id = ? AND source_slug = ?")
+          .bind(row.ayah_id, row.source_slug);
+      }
+      return db
+        .prepare(
+          `INSERT INTO quran_custom_translations (
+             ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+           ON CONFLICT(ayah_id, source_slug) DO UPDATE SET
+             translation_text = excluded.translation_text,
+             updated_at = datetime('now')`
+        )
+        .bind(
+          row.ayah_id,
+          row.surah_number,
+          row.ayah_number,
+          row.verse_key,
+          row.source_slug,
+          row.language,
+          trimmed
+        );
+    });
+    for (let i = 0; i < stmts.length; i += 40) {
+      await db.batch(stmts.slice(i, i + 40));
+    }
+  } catch (err) {
+    if (!isIgnorableMaintenanceWriteError(err)) throw err;
+  }
+}
+
+export async function resyncSurahCustomTranslationsFromDb(
+  db: D1Database,
+  surahNumber: number
+): Promise<void> {
+  try {
+    await db
+      .prepare("DELETE FROM quran_custom_translations WHERE surah_number = ?")
+      .bind(surahNumber)
+      .run();
+    await db
+      .prepare(
+        `INSERT OR REPLACE INTO quran_custom_translations (
+           ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text, updated_at
+         )
+         SELECT
+           at.ayah_id,
+           at.surah_number,
+           at.ayah_number,
+           at.verse_key,
+           at.source_slug,
+           at.language,
+           at.translation_text,
+           COALESCE(at.updated_at, datetime('now'))
+         FROM ayah_translations at
+         WHERE at.surah_number = ?
+           AND at.source_slug IN (
+             SELECT slug FROM translation_sources WHERE external_resource_id IS NULL
+           )
+           AND TRIM(at.translation_text) <> ''`
+      )
+      .bind(surahNumber)
+      .run();
+  } catch (err) {
+    if (!isIgnorableMaintenanceWriteError(err)) throw err;
+  }
+}
+
+export async function refreshSurahOverlayFlag(
+  db: D1Database,
+  surahNumber: number,
+  options: {
+    markEditedAyahs?: boolean;
+    markFullEdits?: boolean;
+    recomputeFromTables?: boolean;
+  } = {}
+): Promise<void> {
+  try {
+    const [existingFlag, hasCustomRow] = await Promise.all([
+      db
+        .prepare(
+          "SELECT has_custom_translations, has_edited_ayahs, has_full_edits FROM quran_surah_overlay_flags WHERE surah_number = ?"
+        )
+        .bind(surahNumber)
+        .first<{
+          has_custom_translations: number;
+          has_edited_ayahs: number;
+          has_full_edits: number;
+        }>(),
+      db
+        .prepare("SELECT 1 AS ok FROM quran_custom_translations WHERE surah_number = ? LIMIT 1")
+        .bind(surahNumber)
+        .first<{ ok: number }>(),
+    ]);
+
+    const hasCustom = hasCustomRow ? 1 : 0;
+    let hasEditedAyahs = options.markEditedAyahs ? 1 : existingFlag?.has_edited_ayahs ?? 0;
+    const hasFullEdits = options.markFullEdits ? 1 : existingFlag?.has_full_edits ?? 0;
+
+    if (options.recomputeFromTables) {
+      const editedRow = await db
+        .prepare(
+          `SELECT 1 AS ok FROM ayahs
+           WHERE surah_number = ?
+             AND (TRIM(tafsir_note_bn) <> '' OR TRIM(tafsir_note_en) <> '')
+           LIMIT 1`
+        )
+        .bind(surahNumber)
+        .first<{ ok: number }>();
+      hasEditedAyahs = editedRow || existingFlag?.has_edited_ayahs === 1 ? 1 : 0;
+    }
+
+    if (hasCustom === 0 && hasEditedAyahs === 0 && hasFullEdits === 0) {
+      await db
+        .prepare("DELETE FROM quran_surah_overlay_flags WHERE surah_number = ?")
+        .bind(surahNumber)
+        .run();
+    } else {
+      await db
+        .prepare(
+          `INSERT INTO quran_surah_overlay_flags (
+             surah_number, has_custom_translations, has_edited_ayahs, has_full_edits, updated_at
+           ) VALUES (?, ?, ?, ?, datetime('now'))
+           ON CONFLICT(surah_number) DO UPDATE SET
+             has_custom_translations = excluded.has_custom_translations,
+             has_edited_ayahs = excluded.has_edited_ayahs,
+             has_full_edits = excluded.has_full_edits,
+             updated_at = datetime('now')`
+        )
+        .bind(surahNumber, hasCustom, hasEditedAyahs, hasFullEdits)
+        .run();
+    }
+    isolateOverlayFlagsCache = null;
+  } catch (err) {
+    if (!isIgnorableMaintenanceWriteError(err)) throw err;
+  }
 }
 
 function isIgnorableMaintenanceWriteError(err: unknown): boolean {
@@ -668,12 +914,140 @@ export interface SurahOverlayPayload {
  */
 export async function loadSurahOverlayFromD1(
   db: D1Database,
-  surahNumber: number
+  surahNumber: number,
+  options: { staticSurah?: Surah | null } = {}
 ): Promise<SurahOverlayPayload> {
-  const [surah, translationSources] = await Promise.all([
-    db.prepare("SELECT * FROM surahs WHERE surah_number = ?").bind(surahNumber).first<Surah>(),
+  const [flagsMap, translationSources] = await Promise.all([
+    loadOverlayFlagsMap(db),
     loadActiveTranslationSources(db),
   ]);
+
+  if (flagsMap !== null) {
+    const flag = flagsMap.get(surahNumber);
+    const needDbSurah = !options.staticSurah || Boolean(flag?.has_full_edits);
+    const surah = needDbSurah
+      ? await db.prepare("SELECT * FROM surahs WHERE surah_number = ?").bind(surahNumber).first<Surah>()
+      : (options.staticSurah ?? null);
+
+    if (!surah) {
+      return {
+        surah: null,
+        translation_sources: translationSources,
+        custom_translations: [],
+        edited_ayahs: [],
+        edited_words: null,
+        has_full_edits: false,
+      };
+    }
+
+    // Zero D1 scans on unedited Surahs (111+ out of 114 Surahs)
+    if (!flag) {
+      return {
+        surah,
+        translation_sources: translationSources,
+        custom_translations: [],
+        edited_ayahs: [],
+        edited_words: null,
+        has_full_edits: false,
+      };
+    }
+
+    const hasFullEdits = flag.has_full_edits === 1;
+    const [customTransRes, editedAyahsRes, editedWordsRes] = await Promise.all([
+      hasFullEdits
+        ? db
+            .prepare(
+              `SELECT ayah_number, source_slug, language, translation_text
+               FROM ayah_translations
+               WHERE surah_number = ? AND TRIM(translation_text) <> ''
+               ORDER BY ayah_number ASC`
+            )
+            .bind(surahNumber)
+            .all<{
+              ayah_number: number;
+              source_slug: string;
+              language: "bn" | "en";
+              translation_text: string;
+            }>()
+            .then((r) => r.results)
+            .catch((err) => {
+              if (isMissingTableError(err)) return [];
+              throw err;
+            })
+        : flag.has_custom_translations === 1
+          ? db
+              .prepare(
+                `SELECT ayah_number, source_slug, language, translation_text
+                 FROM quran_custom_translations
+                 WHERE surah_number = ?
+                 ORDER BY ayah_number ASC`
+              )
+              .bind(surahNumber)
+              .all<{
+                ayah_number: number;
+                source_slug: string;
+                language: "bn" | "en";
+                translation_text: string;
+              }>()
+              .then((r) => r.results)
+          : Promise.resolve([]),
+
+      flag.has_edited_ayahs === 1 || hasFullEdits
+        ? db
+            .prepare(
+              `SELECT id, ayah_number, arabic_text, transliteration, transliteration_bn,
+                      translation_bn, translation_en, tafsir_note_bn, tafsir_note_en, updated_at
+               FROM ayahs
+               WHERE surah_number = ?
+                 AND (TRIM(tafsir_note_bn) <> '' OR TRIM(tafsir_note_en) <> '' OR updated_at >= ?)
+               ORDER BY ayah_number ASC`
+            )
+            .bind(surahNumber, STATIC_SURAH_CUTOFF)
+            .all<{
+              id: number;
+              ayah_number: number;
+              arabic_text: string;
+              transliteration: string;
+              transliteration_bn: string;
+              translation_bn: string;
+              translation_en: string;
+              tafsir_note_bn: string;
+              tafsir_note_en: string;
+              updated_at?: string;
+            }>()
+            .then((r) => r.results)
+        : Promise.resolve([]),
+
+      hasFullEdits
+        ? db
+            .prepare(
+              `SELECT id, ayah_id, surah_number, ayah_number, word_position,
+                      arabic_word, transliteration, transliteration_bn,
+                      meaning_bn, meaning_en, audio_url, updated_at
+               FROM ayah_words
+               WHERE surah_number = ? AND updated_at >= ?
+               ORDER BY ayah_number ASC, word_position ASC`
+            )
+            .bind(surahNumber, STATIC_SURAH_CUTOFF)
+            .all<AyahWord>()
+            .then((r) => r.results)
+        : Promise.resolve(null),
+    ]);
+
+    return {
+      surah,
+      translation_sources: translationSources,
+      custom_translations: customTransRes,
+      edited_ayahs: editedAyahsRes,
+      edited_words: editedWordsRes,
+      has_full_edits: hasFullEdits,
+    };
+  }
+
+  // Legacy fallback only when migration 0012 tables do not yet exist
+  const surah =
+    options.staticSurah ??
+    (await db.prepare("SELECT * FROM surahs WHERE surah_number = ?").bind(surahNumber).first<Surah>());
 
   if (!surah) {
     return {

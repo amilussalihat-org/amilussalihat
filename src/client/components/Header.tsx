@@ -22,10 +22,10 @@ import {
   Users,
   X,
 } from "lucide-react";
-import type { QuranSearchResult } from "../../shared/types";
+import type { QuranSearchResult, Surah } from "../../shared/types";
 import { toBengaliDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
-import { apiFetch } from "../lib/api";
+import { apiFetch, fetchStaticJson } from "../lib/api";
 import { instantTranslateBnToEn } from "../lib/auto-translate";
 
 export function Header() {
@@ -107,11 +107,41 @@ export function Header() {
   useEffect(() => {
     if (!searchOpen) return;
     const trimmed = searchQuery.trim();
-    if (!trimmed || (trimmed.length < 2 && !/^\d+$/.test(trimmed))) {
+    const isExactKey = /^\d{1,3}:\d{1,3}$/.test(trimmed);
+    const isNumberQuery = /^\d+$/.test(trimmed);
+    if (!trimmed || (trimmed.length < 2 && !isNumberQuery)) {
       setSearchResult(null);
       return;
     }
+
     const controller = new AbortController();
+
+    // Short 1-2 character / numeric Surah lookups resolve locally from static index (0 D1 reads)
+    if (!isExactKey && (trimmed.length < 3 || isNumberQuery)) {
+      const qLower = trimmed.toLowerCase();
+      fetchStaticJson<{ surahs: Surah[] }>("/data/surahs/index.json")
+        .then((idx) => {
+          if (controller.signal.aborted) return;
+          const matchedSurahs = idx.surahs
+            .filter(
+              (s) =>
+                String(s.surah_number) === qLower ||
+                s.name_simple.toLowerCase().includes(qLower) ||
+                s.name_english.toLowerCase().includes(qLower) ||
+                s.name_bengali.toLowerCase().includes(qLower) ||
+                s.name_arabic.includes(trimmed)
+            )
+            .slice(0, 12);
+          setSearchResult({ surahs: matchedSurahs, ayahs: [], articles: [] });
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setSearchResult(null);
+        });
+      return () => {
+        controller.abort();
+      };
+    }
+
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
@@ -129,7 +159,7 @@ export function Header() {
           setSearching(false);
         }
       }
-    }, 380);
+    }, 440);
     return () => {
       clearTimeout(timer);
       controller.abort();
