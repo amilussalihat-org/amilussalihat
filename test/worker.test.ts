@@ -1355,11 +1355,26 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       )?.translation_text
     ).toBe("প্রতিদান দিবসের একমাত্র মালিক (আপডেটেড)");
 
-    const { getPreviewBucketForSurah } = await import("../src/shared/quran-overlay");
+    const { getPreviewBucketForSurah, resolvePackedTafsirText } = await import(
+      "../src/shared/quran-overlay"
+    );
     expect(getPreviewBucketForSurah(1)).toBe(1);
     expect(getPreviewBucketForSurah(10)).toBe(5);
     expect(getPreviewBucketForSurah(91)).toBe(11);
     expect(getPreviewBucketForSurah(114)).toBe(11);
+    expect(
+      resolvePackedTafsirText(
+        { texts: ["Shared commentary", "Specific ayah note"], map: { "1": 0, "2": 0, "3": 1 } },
+        2
+      )
+    ).toBe("Shared commentary");
+    expect(
+      resolvePackedTafsirText(
+        { texts: ["Shared commentary", "Specific ayah note"], map: { "1": 0, "2": 0, "3": 1 } },
+        3
+      )
+    ).toBe("Specific ayah note");
+    expect(resolvePackedTafsirText(undefined, 1)).toBe("");
 
     const staticMock: StaticSurahBundle = {
       ...baseSurah,

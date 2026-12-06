@@ -254,6 +254,8 @@ export interface QuranSearchResult {
   articles: Pick<Article, "id" | "slug" | "title" | "title_bn" | "excerpt" | "category" | "published_at">[];
 }
 
+export type TafsirSourceKey = "amilus_tafsir" | "ibn_kathir" | "jalalayn";
+
 export interface ReadingPreferences {
   showWordByWord: boolean;
   showTransliteration: boolean;
@@ -262,8 +264,13 @@ export interface ReadingPreferences {
   showEnglishTranslation: boolean;
   showWordMeaningBn: boolean;
   showWordMeaningEn: boolean;
+  showTafsir: boolean;
+  selectedTafsirSources: TafsirSourceKey[];
   selectedBnTranslations: string[];
   selectedEnTranslations: string[];
   arabicFontScale: number;
+  transliterationFontScale: number;
+  translationFontScale: number;
+  tafsirFontScale: number;
   readingMode: "verse-by-verse" | "mushaf-clean";
 }

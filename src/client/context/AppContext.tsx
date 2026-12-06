@@ -12,9 +12,14 @@ const DEFAULT_READING_PREFS: ReadingPreferences = {
   showEnglishTranslation: true,
   showWordMeaningBn: true,
   showWordMeaningEn: true,
+  showTafsir: true,
+  selectedTafsirSources: ["amilus_tafsir", "ibn_kathir", "jalalayn"],
   selectedBnTranslations: ["amilus_bn", "taisirul", "mujibur"],
   selectedEnTranslations: ["amilus_en", "saheeh", "haleem"],
   arabicFontScale: 1,
+  transliterationFontScale: 1,
+  translationFontScale: 1,
+  tafsirFontScale: 1,
   readingMode: "verse-by-verse",
 };
 
@@ -74,15 +79,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ? parsed.selectedEnTranslations
             : DEFAULT_READING_PREFS.selectedEnTranslations;
 
+        const selectedTafsirSources = Array.isArray(parsed.selectedTafsirSources)
+          ? parsed.selectedTafsirSources
+          : DEFAULT_READING_PREFS.selectedTafsirSources;
+        const clampScale = (v: unknown) =>
+          typeof v === "number" && Number.isFinite(v)
+            ? Math.min(1.6, Math.max(0.75, Math.round(v * 100) / 100))
+            : 1;
+
         const migrated = localStorage.getItem("amilus_editorial_sources_v2") === "1";
         if (!migrated) {
           if (!selectedBn.includes("amilus_bn")) selectedBn = ["amilus_bn", ...selectedBn];
           if (!selectedEn.includes("amilus_en")) selectedEn = ["amilus_en", ...selectedEn];
-          const upgraded = {
+          const upgraded: ReadingPreferences = {
             ...DEFAULT_READING_PREFS,
             ...parsed,
+            selectedTafsirSources,
             selectedBnTranslations: selectedBn,
             selectedEnTranslations: selectedEn,
+            arabicFontScale: clampScale(parsed.arabicFontScale),
+            transliterationFontScale: clampScale(parsed.transliterationFontScale),
+            translationFontScale: clampScale(parsed.translationFontScale),
+            tafsirFontScale: clampScale(parsed.tafsirFontScale),
           };
           localStorage.setItem("amilus_reading_prefs", JSON.stringify(upgraded));
           localStorage.setItem("amilus_editorial_sources_v2", "1");
@@ -92,8 +110,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return {
           ...DEFAULT_READING_PREFS,
           ...parsed,
+          selectedTafsirSources,
           selectedBnTranslations: selectedBn,
           selectedEnTranslations: selectedEn,
+          arabicFontScale: clampScale(parsed.arabicFontScale),
+          transliterationFontScale: clampScale(parsed.transliterationFontScale),
+          translationFontScale: clampScale(parsed.translationFontScale),
+          tafsirFontScale: clampScale(parsed.tafsirFontScale),
         };
       }
       localStorage.setItem("amilus_editorial_sources_v2", "1");

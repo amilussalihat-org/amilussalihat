@@ -1362,10 +1362,10 @@ export function AdminPage() {
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <label className="block text-xs font-semibold mb-1">
-                        {t("তাফসীর / সম্পাদকীয় নোট (বাংলা)", "Tafsir / Editorial Note (Bengali)")}
+                        {t("তাফসীর — আমিলুস সালিহাত (বাংলা)", "Tafsir — Amilus Salihat (Bengali)")}
                       </label>
                       <textarea
-                        rows={2}
+                        rows={4}
                         value={ayahDraft.tafsir_note_bn}
                         onChange={(e) =>
                           setAyahDraft({ ...ayahDraft, tafsir_note_bn: e.target.value })
@@ -1375,10 +1375,10 @@ export function AdminPage() {
                     </div>
                     <div>
                       <label className="block text-xs font-semibold mb-1">
-                        {t("তাফসীর / সম্পাদকীয় নোট (ইংরেজি)", "Tafsir / Editorial Note (English)")}
+                        {t("তাফসীর — আমিলুস সালিহাত (ইংরেজি)", "Tafsir — Amilus Salihat (English)")}
                       </label>
                       <textarea
-                        rows={2}
+                        rows={4}
                         value={ayahDraft.tafsir_note_en}
                         onChange={(e) =>
                           setAyahDraft({ ...ayahDraft, tafsir_note_en: e.target.value })

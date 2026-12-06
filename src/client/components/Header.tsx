@@ -729,7 +729,7 @@ export function Header() {
           data-testid="mobile-settings-sheet"
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-5 shadow-2xl space-y-4"
+            className="w-full max-w-md max-h-[82vh] overflow-y-auto rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-5 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[var(--border-soft)] pb-3">
@@ -795,6 +795,12 @@ export function Header() {
                     en: "English Meaning",
                     val: readingPrefs.showEnglishTranslation,
                   },
+                  {
+                    key: "showTafsir" as const,
+                    bn: "তাফসীর (Tafsir)",
+                    en: "Show Tafsir",
+                    val: readingPrefs.showTafsir,
+                  },
                 ].map((opt) => (
                   <button
                     key={opt.key}
@@ -811,36 +817,72 @@ export function Header() {
                 ))}
               </div>
 
-              <div className="flex items-center justify-between pt-1">
-                <span className="text-[var(--text-secondary)]">
-                  {t("আরবি ফন্ট সাইজ", "Arabic Font Size")}
-                </span>
-                <div className="flex items-center gap-2">
+              <div className="space-y-2 pt-2 border-t border-[var(--border-soft)]/70">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    {t("ফন্ট সাইজ", "Font Sizes")}
+                  </span>
                   <button
                     type="button"
                     onClick={() =>
                       updateReadingPrefs({
-                        arabicFontScale: Math.max(0.75, readingPrefs.arabicFontScale - 0.1),
+                        arabicFontScale: 1,
+                        transliterationFontScale: 1,
+                        translationFontScale: 1,
+                        tafsirFontScale: 1,
                       })
                     }
-                    className="rounded-lg border border-[var(--border-soft)] p-1.5 cursor-pointer"
-                    aria-label="Decrease Arabic font size"
+                    className="rounded border border-[var(--border-soft)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] cursor-pointer"
                   >
-                    <Minus className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateReadingPrefs({
-                        arabicFontScale: Math.min(1.6, readingPrefs.arabicFontScale + 0.1),
-                      })
-                    }
-                    className="rounded-lg border border-[var(--border-soft)] p-1.5 cursor-pointer"
-                    aria-label="Increase Arabic font size"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
+                    {t("রিসেট", "Reset")}
                   </button>
                 </div>
+                {(
+                  [
+                    { key: "arabicFontScale" as const, bn: "আরবি আয়াত", en: "Arabic Ayah" },
+                    { key: "transliterationFontScale" as const, bn: "উচ্চারণ", en: "Transliteration" },
+                    { key: "translationFontScale" as const, bn: "অনুবাদ", en: "Translation" },
+                    { key: "tafsirFontScale" as const, bn: "তাফসীর", en: "Tafsir" },
+                  ] as const
+                ).map((fc) => {
+                  const val = readingPrefs[fc.key] || 1;
+                  return (
+                    <div key={fc.key} className="flex items-center justify-between">
+                      <span className="text-[var(--text-secondary)]">{t(fc.bn, fc.en)}</span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateReadingPrefs({
+                              [fc.key]: Math.max(0.75, Math.round((val - 0.1) * 100) / 100),
+                            })
+                          }
+                          disabled={val <= 0.75}
+                          className="rounded-lg border border-[var(--border-soft)] p-1.5 disabled:opacity-40 cursor-pointer"
+                          aria-label={`Decrease ${fc.en} font size`}
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="w-10 text-center text-[11px] font-semibold tabular-nums text-[var(--text-primary)]">
+                          {Math.round(val * 100)}%
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateReadingPrefs({
+                              [fc.key]: Math.min(1.6, Math.round((val + 0.1) * 100) / 100),
+                            })
+                          }
+                          disabled={val >= 1.6}
+                          className="rounded-lg border border-[var(--border-soft)] p-1.5 disabled:opacity-40 cursor-pointer"
+                          aria-label={`Increase ${fc.en} font size`}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 

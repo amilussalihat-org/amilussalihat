@@ -53,6 +53,29 @@ export interface StaticAyahPreviewEntry {
 
 export type StaticAyahPreviewMap = Record<string, StaticAyahPreviewEntry>;
 
+export interface PackedTafsirEdition {
+  texts: string[];
+  map: Record<string, number>;
+}
+
+export interface StaticSurahTafsirBundle {
+  surah: number;
+  bn_ibn_kathir?: PackedTafsirEdition;
+  en_ibn_kathir?: PackedTafsirEdition;
+  en_jalalayn?: PackedTafsirEdition;
+  ar_jalalayn?: PackedTafsirEdition;
+}
+
+export function resolvePackedTafsirText(
+  edition: PackedTafsirEdition | undefined,
+  ayahNumber: number
+): string {
+  if (!edition) return "";
+  const idx = edition.map[String(ayahNumber)];
+  if (typeof idx !== "number" || idx < 0 || idx >= edition.texts.length) return "";
+  return edition.texts[idx] ?? "";
+}
+
 export const PREVIEW_BUCKET_MAX_SURAH = [
   2, 4, 6, 8, 11, 16, 22, 32, 46, 66, 114,
 ] as const;
