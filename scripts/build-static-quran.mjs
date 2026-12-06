@@ -10,6 +10,39 @@ import {
 
 const LIVE_ORIGIN = process.env.LIVE_ORIGIN || "https://amilussalihat.org";
 const REFRESH_WORDS = process.argv.includes("--refresh-words");
+const HEAD_ONLY = process.argv.includes("--head-only");
+const HEAD_CHUNK_AYAH_COUNT = 14;
+const HEAD_CHUNK_MIN_AYAHS = 17;
+
+if (HEAD_ONLY) {
+  const surahsOutDir = path.resolve(process.cwd(), "public/data/surahs");
+  let headFiles = 0;
+  let headRawBytes = 0;
+  let headGzipBytes = 0;
+  for (let sNum = 1; sNum <= 114; sNum++) {
+    const fullPath = path.join(surahsOutDir, `${sNum}.json`);
+    const headPath = path.join(surahsOutDir, `${sNum}.head.json`);
+    if (!fs.existsSync(fullPath)) continue;
+    const bundle = JSON.parse(fs.readFileSync(fullPath, "utf8"));
+    if (!Array.isArray(bundle.ayahs) || bundle.ayahs.length < HEAD_CHUNK_MIN_AYAHS) {
+      if (fs.existsSync(headPath)) fs.unlinkSync(headPath);
+      continue;
+    }
+    const headBundle = {
+      ...bundle,
+      ayahs: bundle.ayahs.slice(0, HEAD_CHUNK_AYAH_COUNT),
+      isPartial: true,
+      totalAyahs: bundle.ayahs.length,
+    };
+    const headStr = JSON.stringify(headBundle);
+    headFiles++;
+    headRawBytes += Buffer.byteLength(headStr, "utf8");
+    headGzipBytes += zlib.gzipSync(Buffer.from(headStr, "utf8")).length;
+    fs.writeFileSync(headPath, headStr, "utf8");
+  }
+  console.log(JSON.stringify({ headFiles, headRawBytes, headGzipBytes }));
+  process.exit(0);
+}
 
 const d1Dir = path.resolve(process.cwd(), ".wrangler/state/v3/d1/miniflare-D1DatabaseObject");
 const sqliteFile = fs
@@ -376,6 +409,19 @@ for (let start = 1; start <= 114; start += CONCURRENCY) {
     totalStaticGzip += zlib.gzipSync(Buffer.from(jsonStr, "utf8")).length;
 
     fs.writeFileSync(path.join(surahsOutDir, `${sNum}.json`), jsonStr, "utf8");
+
+    const headPath = path.join(surahsOutDir, `${sNum}.head.json`);
+    if (bundle.ayahs.length >= HEAD_CHUNK_MIN_AYAHS) {
+      const headStr = JSON.stringify({
+        ...bundle,
+        ayahs: bundle.ayahs.slice(0, HEAD_CHUNK_AYAH_COUNT),
+        isPartial: true,
+        totalAyahs: bundle.ayahs.length,
+      });
+      fs.writeFileSync(headPath, headStr, "utf8");
+    } else if (fs.existsSync(headPath)) {
+      fs.unlinkSync(headPath);
+    }
   }
   console.log(`Built Surahs ${start}..${batchNums[batchNums.length - 1]}`);
 }

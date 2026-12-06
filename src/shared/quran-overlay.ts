@@ -11,6 +11,36 @@ export interface StaticSurahBundle {
   ayahs: Ayah[];
   translation_sources: TranslationSource[];
   source: string;
+  isPartial?: boolean;
+  totalAyahs?: number;
+}
+
+export const HEAD_CHUNK_AYAH_COUNT = 14;
+
+/** Surahs with <= 16 Ayahs (29 short Surahs) fit comfortably in a single tiny file with no .head.json split. */
+export const SHORT_STATIC_SURAH_NUMBERS = new Set<number>([
+  1, 60, 61, 62, 63, 65, 66, 91, 93, 94, 95, 97, 98, 99,
+  100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114,
+]);
+
+export function hasSurahHeadChunk(surahNumber: number): boolean {
+  return (
+    Number.isInteger(surahNumber) &&
+    surahNumber >= 1 &&
+    surahNumber <= 114 &&
+    !SHORT_STATIC_SURAH_NUMBERS.has(surahNumber)
+  );
+}
+
+export function hasEffectiveSurahOverlay(
+  overlay: SurahOverlayResponse | null | undefined
+): boolean {
+  if (!overlay) return false;
+  return (
+    (overlay.custom_translations?.length ?? 0) > 0 ||
+    (overlay.edited_ayahs?.length ?? 0) > 0 ||
+    Boolean(overlay.edited_words && overlay.edited_words.length > 0)
+  );
 }
 
 export interface SurahOverlayResponse {
@@ -131,6 +161,10 @@ export function mergeSurahWithOverlay(
     const edited = editedAyahByNum.get(a.ayah_number);
     const customRows = customByAyah.get(a.ayah_number);
     const editedWords = wordsByAyah.get(a.ayah_number);
+
+    if (!edited && (!customRows || customRows.length === 0) && (!editedWords || editedWords.length === 0)) {
+      return a;
+    }
 
     let translations = a.translations ?? [];
     if (customRows && customRows.length > 0) {

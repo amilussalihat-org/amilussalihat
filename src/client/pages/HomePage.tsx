@@ -26,7 +26,7 @@ import type {
 import { ActivityCard } from "../components/ActivityCard";
 import { FundCard } from "../components/FundCard";
 import { useApp } from "../context/AppContext";
-import { apiFetch } from "../lib/api";
+import { apiFetch, prefetchSurah } from "../lib/api";
 import { instantTranslateBnToEn, localizeDigits, translateSurahNameBnToEn } from "../lib/auto-translate";
 import { formatBdt, formatNumber, toQuranVersePath } from "../lib/format";
 
@@ -710,6 +710,9 @@ export function HomePage() {
               </div>
               <Link
                 to={`/surah/${lastRead.surah}?ayah=${lastRead.ayah}`}
+                onMouseEnter={() => prefetchSurah(lastRead.surah)}
+                onTouchStart={() => prefetchSurah(lastRead.surah)}
+                onFocus={() => prefetchSurah(lastRead.surah)}
                 className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs"
               >
                 <span>{t("পাঠ চালিয়ে যান", "Continue Reading")}</span>
@@ -723,6 +726,9 @@ export function HomePage() {
               <Link
                 key={s.number}
                 to={`/surah/${s.number}`}
+                onMouseEnter={() => prefetchSurah(s.number)}
+                onTouchStart={() => prefetchSurah(s.number)}
+                onFocus={() => prefetchSurah(s.number)}
                 className="group flex items-center justify-between rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-4 hover:-translate-y-0.5 hover:border-emerald-600/50 dark:hover:border-white/40 transition-all"
               >
                 <div className="flex items-center gap-3 min-w-0">

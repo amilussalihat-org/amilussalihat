@@ -5,7 +5,7 @@ import type { QuranSearchResult, Surah } from "../../shared/types";
 import { WordConcordanceModal } from "../components/WordConcordanceModal";
 import { useApp } from "../context/AppContext";
 import { localizeDigits, translateSurahNameBnToEn } from "../lib/auto-translate";
-import { apiFetch, fetchStaticJson } from "../lib/api";
+import { apiFetch, fetchStaticJson, prefetchSurah } from "../lib/api";
 
 type SurahWithCount = Surah & { loaded_ayahs?: number };
 
@@ -239,6 +239,9 @@ export function QuranDirectoryPage() {
             <Link
               key={item.number}
               to={`/surah/${item.number}`}
+              onMouseEnter={() => prefetchSurah(item.number)}
+              onTouchStart={() => prefetchSurah(item.number)}
+              onFocus={() => prefetchSurah(item.number)}
               className="btn-logo-outline inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium"
             >
               <span className="text-emerald-800 dark:text-[#E0CEBA] font-bold">
@@ -276,6 +279,9 @@ export function QuranDirectoryPage() {
           </div>
           <Link
             to={`/surah/${lastRead.surah}?ayah=${lastRead.ayah}`}
+            onMouseEnter={() => prefetchSurah(lastRead.surah)}
+            onTouchStart={() => prefetchSurah(lastRead.surah)}
+            onFocus={() => prefetchSurah(lastRead.surah)}
             className="btn-logo inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm"
           >
             <span>{t("পাঠ চালিয়ে যান", "Continue Reading")}</span>
@@ -339,6 +345,9 @@ export function QuranDirectoryPage() {
               <Link
                 key={surah.surah_number}
                 to={`/surah/${surah.surah_number}`}
+                onMouseEnter={() => prefetchSurah(surah.surah_number)}
+                onTouchStart={() => prefetchSurah(surah.surah_number)}
+                onFocus={() => prefetchSurah(surah.surah_number)}
                 className="group flex items-center justify-between gap-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-4 transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 hover:shadow-md dark:hover:border-white/40 dark:hover:shadow-lg"
               >
                 <div className="flex items-center gap-3.5 min-w-0">

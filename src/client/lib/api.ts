@@ -7,6 +7,9 @@ import type {
 } from "../../shared/types";
 import {
   getPreviewBucketForSurah,
+  hasEffectiveSurahOverlay,
+  hasSurahHeadChunk,
+  HEAD_CHUNK_AYAH_COUNT,
   mergeSurahWithOverlay,
   type StaticAyahPreviewMap,
   type StaticSurahBundle,
@@ -14,10 +17,19 @@ import {
 } from "../../shared/quran-overlay";
 
 export {
+  hasEffectiveSurahOverlay,
+  hasSurahHeadChunk,
+  HEAD_CHUNK_AYAH_COUNT,
   mergeSurahWithOverlay,
   type StaticSurahBundle,
   type SurahOverlayResponse,
 };
+
+export interface OverlayManifestResponse {
+  flaggedSurahs: number[];
+  customSurahs: number[];
+  fullEditSurahs: number[];
+}
 
 interface ClientCacheEntry {
   data: unknown;
@@ -27,7 +39,9 @@ interface ClientCacheEntry {
 const LEGACY_SESSION_PREFIX = "amilus_api_v1:";
 const clientCache = new Map<string, ClientCacheEntry>();
 const staticAssetCache = new Map<string, unknown>();
+const staticAssetInFlight = new Map<string, Promise<unknown>>();
 const MAX_CLIENT_CACHE_ENTRIES = 80;
+const MAX_STATIC_CACHE_ENTRIES = 50;
 
 // Clean any legacy sessionStorage cache entries so reloads reflect fresh Edge/D1 updates immediately
 if (typeof sessionStorage !== "undefined") {
@@ -79,23 +93,68 @@ export function clearClientApiCache(): void {
 }
 
 /**
- * Fetches immutable static JSON directly from Cloudflare Static Assets CDN (0 D1 reads).
+ * Fetches immutable static JSON directly from Cloudflare Static Assets CDN (0 D1 reads),
+ * deduplicating concurrent requests and keeping a bounded LRU cache.
  */
 export async function fetchStaticJson<T>(staticPath: string): Promise<T> {
   const cached = staticAssetCache.get(staticPath);
   if (cached !== undefined) {
+    staticAssetCache.delete(staticPath);
+    staticAssetCache.set(staticPath, cached);
     return cached as T;
   }
-  const res = await fetch(staticPath, {
+
+  const pending = staticAssetInFlight.get(staticPath);
+  if (pending) {
+    return pending as Promise<T>;
+  }
+
+  const reqPromise = fetch(staticPath, {
     credentials: "same-origin",
     cache: "default",
-  });
-  if (!res.ok) {
-    throw new Error(`Static asset HTTP ${res.status} for ${staticPath}`);
+  })
+    .then(async (res) => {
+      if (!res.ok) {
+        throw new Error(`Static asset HTTP ${res.status} for ${staticPath}`);
+      }
+      const json = (await res.json()) as T;
+      if (staticAssetCache.size >= MAX_STATIC_CACHE_ENTRIES) {
+        const oldest = staticAssetCache.keys().next().value;
+        if (oldest !== undefined) staticAssetCache.delete(oldest);
+      }
+      staticAssetCache.set(staticPath, json);
+      return json;
+    })
+    .finally(() => {
+      staticAssetInFlight.delete(staticPath);
+    });
+
+  staticAssetInFlight.set(staticPath, reqPromise);
+  return reqPromise;
+}
+
+/**
+ * Warms static JSON cache on link hover/touch/focus so opening a Surah feels instant.
+ */
+export function prefetchSurah(surahNum: number): void {
+  if (!Number.isInteger(surahNum) || surahNum < 1 || surahNum > 114) return;
+  const targetPath = hasSurahHeadChunk(surahNum)
+    ? `/data/surahs/${surahNum}.head.json`
+    : `/data/surahs/${surahNum}.json`;
+  void fetchStaticJson(targetPath).catch(() => {});
+}
+
+export async function fetchOverlayManifest(
+  forceRefresh = false
+): Promise<OverlayManifestResponse | null> {
+  try {
+    return await apiFetch<OverlayManifestResponse>(
+      "/api/surahs/overlay-manifest",
+      forceRefresh ? { cache: "no-store" } : {}
+    );
+  } catch {
+    return null;
   }
-  const json = (await res.json()) as T;
-  staticAssetCache.set(staticPath, json);
-  return json;
 }
 
 interface SiteFallbackBundle {
