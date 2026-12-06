@@ -1603,4 +1603,46 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(adminMeData.user.personal_settings?.theme).toBe("dark");
     expect(adminMeData.user.personal_settings?.readingPrefs?.tafsirFontScale).toBe(1.35);
   });
+
+  it("translates SQLite placeholders safely for PostgreSQL Hyperdrive and reports hybrid parity status", async () => {
+    const { convertQuestionPlaceholders, isHybridPostgresEnabled } = await import(
+      "../src/worker/lib/hybrid-db"
+    );
+    const { SUPABASE_SCHEMA_STATEMENTS } = await import("../src/worker/lib/supabase-schema");
+
+    expect(
+      convertQuestionPlaceholders(
+        "SELECT * FROM articles WHERE slug = ? AND note != 'What''s up?' AND title = ?"
+      )
+    ).toBe("SELECT * FROM articles WHERE slug = $1 AND note != 'What''s up?' AND title = $2");
+
+    expect(isHybridPostgresEnabled(testEnv)).toBe(false);
+    expect(SUPABASE_SCHEMA_STATEMENTS.some((s) => s.includes("ENABLE ROW LEVEL SECURITY"))).toBe(
+      true
+    );
+
+    const adminLogin = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    const adminCookie = extractSessionCookie(adminLogin);
+
+    const statusRes = await exports.default.fetch("http://example.com/api/admin/hybrid/status", {
+      headers: { Cookie: adminCookie },
+    });
+    expect(statusRes.status).toBe(200);
+    const statusData = (await statusRes.json()) as {
+      mode: string;
+      d1Counts: { articles: number; donation_funds: number };
+      communityCounts: { articles: number; donation_funds: number };
+    };
+    expect(statusData.mode).toBe("d1-only");
+    expect(statusData.d1Counts.articles).toBeGreaterThanOrEqual(5);
+    expect(statusData.d1Counts.donation_funds).toBeGreaterThanOrEqual(5);
+    expect(statusData.communityCounts.articles).toBe(statusData.d1Counts.articles);
+  });
 });

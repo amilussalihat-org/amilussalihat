@@ -15,6 +15,7 @@ import {
   setNoStoreAuthHeaders,
 } from "../lib/auth";
 import { hashPassword, timingSafeStringEqual, verifyPassword } from "../lib/crypto";
+import { getCommunityDb, type HybridDb } from "../lib/hybrid-db";
 
 export const communityRoutes = new Hono<AppEnv>();
 
@@ -68,17 +69,18 @@ communityRoutes.post("/subscribers", async (c) => {
   }
 
   const email = parsed.data.email.toLowerCase();
-  await c.env.DB.prepare(
-    `INSERT INTO subscribers (email, name, preferred_language, status, source)
-     VALUES (?, ?, ?, 'active', ?)
+  const db = getCommunityDb(c);
+  const nowIso = db.now();
+  await db.run(
+    `INSERT INTO subscribers (email, name, preferred_language, status, source, created_at, updated_at)
+     VALUES (?, ?, ?, 'active', ?, ?, ?)
      ON CONFLICT(email) DO UPDATE SET
        name = CASE WHEN excluded.name != '' THEN excluded.name ELSE subscribers.name END,
        preferred_language = excluded.preferred_language,
        status = 'active',
-       updated_at = datetime('now')`
-  )
-    .bind(email, parsed.data.name, parsed.data.preferred_language, parsed.data.source)
-    .run();
+       updated_at = ?`,
+    [email, parsed.data.name, parsed.data.preferred_language, parsed.data.source, nowIso, nowIso, nowIso]
+  );
 
   return c.json(
     {
@@ -97,11 +99,11 @@ communityRoutes.post("/subscribers/unsubscribe", async (c) => {
     return c.json({ error: "Email is required." }, 400);
   }
 
-  await c.env.DB.prepare(
-    "UPDATE subscribers SET status = 'unsubscribed', updated_at = datetime('now') WHERE email = ?"
-  )
-    .bind(email)
-    .run();
+  const db = getCommunityDb(c);
+  await db.run(
+    "UPDATE subscribers SET status = 'unsubscribed', updated_at = ? WHERE email = ?",
+    [db.now(), email]
+  );
 
   return c.json({ message: "You have been unsubscribed." });
 });
@@ -116,9 +118,10 @@ communityRoutes.post("/auth/register", async (c) => {
   }
 
   const email = parsed.data.email.toLowerCase();
-  const existing = await c.env.DB.prepare("SELECT id FROM members WHERE email = ?")
-    .bind(email)
-    .first<{ id: number }>();
+  const db = getCommunityDb(c);
+  const existing = await db.first<{ id: number }>("SELECT id FROM members WHERE email = ?", [
+    email,
+  ]);
 
   if (existing) {
     return c.json({ error: "An account with this email already exists." }, 409);
@@ -127,16 +130,24 @@ communityRoutes.post("/auth/register", async (c) => {
   const passwordHash = await hashPassword(parsed.data.password);
   // Extensible billing readiness: free activates immediately; paid tiers start as 'pending' unless upgraded via billing/admin
   const initialStatus = parsed.data.membership_tier === "free" ? "active" : "pending";
+  const nowIso = db.now();
 
   let memberId: number;
   try {
-    const insertRes = await c.env.DB.prepare(
-      `INSERT INTO members (email, full_name, password_hash, role, membership_tier, membership_status, last_login_at)
-       VALUES (?, ?, ?, 'member', ?, ?, datetime('now'))`
-    )
-      .bind(email, parsed.data.full_name, passwordHash, parsed.data.membership_tier, initialStatus)
-      .run();
-    memberId = Number(insertRes.meta.last_row_id);
+    memberId = await db.insertReturningId(
+      `INSERT INTO members (email, full_name, password_hash, role, membership_tier, membership_status, last_login_at, created_at, updated_at)
+       VALUES (?, ?, ?, 'member', ?, ?, ?, ?, ?)`,
+      [
+        email,
+        parsed.data.full_name,
+        passwordHash,
+        parsed.data.membership_tier,
+        initialStatus,
+        nowIso,
+        nowIso,
+        nowIso,
+      ]
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes("limit") || msg.includes("D1_ERROR")) {
@@ -153,13 +164,12 @@ communityRoutes.post("/auth/register", async (c) => {
 
   if (parsed.data.subscribe_newsletter) {
     try {
-      await c.env.DB.prepare(
-        `INSERT INTO subscribers (email, name, preferred_language, status, source)
-         VALUES (?, ?, 'bn', 'active', 'membership_signup')
-         ON CONFLICT(email) DO UPDATE SET status = 'active', updated_at = datetime('now')`
-      )
-        .bind(email, parsed.data.full_name)
-        .run();
+      await db.run(
+        `INSERT INTO subscribers (email, name, preferred_language, status, source, created_at, updated_at)
+         VALUES (?, ?, 'bn', 'active', 'membership_signup', ?, ?)
+         ON CONFLICT(email) DO UPDATE SET status = 'active', updated_at = ?`,
+        [email, parsed.data.full_name, nowIso, nowIso, nowIso]
+      );
     } catch {
       // Non-fatal newsletter sync if write limit hit
     }
@@ -172,7 +182,7 @@ communityRoutes.post("/auth/register", async (c) => {
     role: "member",
   });
 
-  const user = await getMemberProfileForSession(c.env.DB, {
+  const user = await getMemberProfileForSession(db, {
     sessionIdHash: "",
     memberId,
     email,
@@ -194,6 +204,8 @@ communityRoutes.post("/auth/login", async (c) => {
 
   const email = parsed.data.email.toLowerCase();
   const password = parsed.data.password;
+  const db = getCommunityDb(c);
+  const nowIso = db.now();
 
   // 1. Check Worker secret-backed admin credentials (if configured)
   const envAdminEmail = (c.env.ADMIN_EMAIL ?? "").trim().toLowerCase();
@@ -206,21 +218,16 @@ communityRoutes.post("/auth/login", async (c) => {
     ]);
 
     if (emailMatches && passMatches) {
-      const dbAdmin = await c.env.DB.prepare(
-        "SELECT id, full_name FROM members WHERE email = ? AND role = 'admin'"
-      )
-        .bind(email)
-        .first<{ id: number; full_name: string }>();
+      const dbAdmin = await db.first<{ id: number; full_name: string }>(
+        "SELECT id, full_name FROM members WHERE email = ? AND role = 'admin'",
+        [email]
+      );
 
       if (dbAdmin) {
         try {
-          await c.env.DB.prepare(
-            "UPDATE members SET last_login_at = datetime('now') WHERE id = ?"
-          )
-            .bind(dbAdmin.id)
-            .run();
+          await db.run("UPDATE members SET last_login_at = ? WHERE id = ?", [nowIso, dbAdmin.id]);
         } catch {
-          // Non-fatal when D1 daily write quota is exhausted
+          // Non-fatal on read-only fallback
         }
       }
 
@@ -231,7 +238,7 @@ communityRoutes.post("/auth/login", async (c) => {
         role: "admin",
       });
 
-      const user = await getMemberProfileForSession(c.env.DB, {
+      const user = await getMemberProfileForSession(db, {
         sessionIdHash: "",
         memberId: dbAdmin?.id ?? null,
         email,
@@ -243,21 +250,20 @@ communityRoutes.post("/auth/login", async (c) => {
     }
   }
 
-  // 2. Check D1 members table (supports both 'member' and 'admin' roles)
-  const memberRow = await c.env.DB.prepare(
+  // 2. Check community members table (supports both 'member' and 'admin' roles)
+  const memberRow = await db.first<{
+    id: number;
+    email: string;
+    full_name: string;
+    password_hash: string;
+    role: "member" | "admin";
+    membership_status: string;
+  }>(
     `SELECT id, email, full_name, password_hash, role, membership_status
      FROM members
-     WHERE email = ?`
-  )
-    .bind(email)
-    .first<{
-      id: number;
-      email: string;
-      full_name: string;
-      password_hash: string;
-      role: "member" | "admin";
-      membership_status: string;
-    }>();
+     WHERE email = ?`,
+    [email]
+  );
 
   if (!memberRow) {
     return c.json({ error: "Invalid email or password." }, 401);
@@ -273,11 +279,9 @@ communityRoutes.post("/auth/login", async (c) => {
   }
 
   try {
-    await c.env.DB.prepare("UPDATE members SET last_login_at = datetime('now') WHERE id = ?")
-      .bind(memberRow.id)
-      .run();
+    await db.run("UPDATE members SET last_login_at = ? WHERE id = ?", [nowIso, memberRow.id]);
   } catch {
-    // Non-fatal when D1 daily write quota is exhausted
+    // Non-fatal
   }
 
   await createSession(c, {
@@ -287,7 +291,7 @@ communityRoutes.post("/auth/login", async (c) => {
     role: memberRow.role,
   });
 
-  const user = await getMemberProfileForSession(c.env.DB, {
+  const user = await getMemberProfileForSession(db, {
     sessionIdHash: "",
     memberId: memberRow.id,
     email: memberRow.email,
@@ -311,37 +315,34 @@ communityRoutes.get("/auth/me", async (c) => {
   if (!authUser) {
     return c.json({ user: null });
   }
-  const user = await getMemberProfileForSession(c.env.DB, authUser);
+  const db = getCommunityDb(c);
+  const user = await getMemberProfileForSession(db, authUser);
   return c.json({ user });
 });
 
 async function resolveOrProvisionMemberId(
-  db: D1Database,
+  db: HybridDb,
   authUser: { memberId: number | null; email: string; fullName: string; role: "member" | "admin" },
   provisionIfMissing = false
 ): Promise<number | null> {
   if (authUser.memberId !== null) return authUser.memberId;
 
   const emailLower = authUser.email.toLowerCase();
-  const existing = await db
-    .prepare("SELECT id FROM members WHERE email = ? LIMIT 1")
-    .bind(emailLower)
-    .first<{ id: number }>();
+  const existing = await db.first<{ id: number }>(
+    "SELECT id FROM members WHERE email = ? LIMIT 1",
+    [emailLower]
+  );
   if (existing) return existing.id;
 
   if (!provisionIfMissing) return null;
 
-  const inserted = await db
-    .prepare(
-      `INSERT INTO members (email, full_name, password_hash, role, membership_tier, membership_status, last_login_at)
-       VALUES (?, ?, '__env_admin__', ?, 'patron', 'active', datetime('now'))
-       ON CONFLICT(email) DO UPDATE SET updated_at = datetime('now')
-       RETURNING id`
-    )
-    .bind(emailLower, authUser.fullName || "Administrator", authUser.role)
-    .first<{ id: number }>();
-
-  return inserted?.id ?? null;
+  const nowIso = db.now();
+  return db.insertReturningId(
+    `INSERT INTO members (email, full_name, password_hash, role, membership_tier, membership_status, last_login_at, created_at, updated_at)
+     VALUES (?, ?, '__env_admin__', ?, 'patron', 'active', ?, ?, ?)
+     ON CONFLICT(email) DO UPDATE SET updated_at = ?`,
+    [emailLower, authUser.fullName || "Administrator", authUser.role, nowIso, nowIso, nowIso, nowIso]
+  );
 }
 
 // PATCH /api/member/profile - Update authenticated member profile / tier preference
@@ -350,9 +351,10 @@ communityRoutes.patch("/member/profile", requireAuth, async (c) => {
   if (!authUser) {
     return c.json({ error: "Authentication required." }, 401);
   }
-  const memberId = await resolveOrProvisionMemberId(c.env.DB, authUser, authUser.role === "admin");
+  const db = getCommunityDb(c);
+  const memberId = await resolveOrProvisionMemberId(db, authUser, authUser.role === "admin");
   if (memberId === null) {
-    return c.json({ error: "Profile editing is available for registered D1 member accounts." }, 400);
+    return c.json({ error: "Profile editing is available for registered member accounts." }, 400);
   }
 
   const body = await c.req.json().catch(() => null);
@@ -384,18 +386,17 @@ communityRoutes.patch("/member/profile", requireAuth, async (c) => {
   }
 
   if (updates.length > 0) {
-    updates.push("updated_at = datetime('now')");
+    updates.push("updated_at = ?");
+    params.push(db.now());
     params.push(memberId);
-    await c.env.DB.prepare(`UPDATE members SET ${updates.join(", ")} WHERE id = ?`)
-      .bind(...params)
-      .run();
+    await db.run(`UPDATE members SET ${updates.join(", ")} WHERE id = ?`, params);
   }
 
-  const user = await getMemberProfileForSession(c.env.DB, authUser);
+  const user = await getMemberProfileForSession(db, authUser);
   return c.json({ user });
 });
 
-// PUT /api/member/settings - Persist authenticated member personal settings in D1
+// PUT /api/member/settings - Persist authenticated member personal settings
 communityRoutes.put("/member/settings", requireAuth, async (c) => {
   setNoStoreAuthHeaders(c);
   const authUser = c.get("authUser");
@@ -413,73 +414,73 @@ communityRoutes.put("/member/settings", requireAuth, async (c) => {
   }
 
   const cleanPatch: UserPersonalSettings = sanitizeUserPersonalSettings(parsed.data);
-  const memberId = await resolveOrProvisionMemberId(c.env.DB, authUser, true);
+  const db = getCommunityDb(c);
+  const memberId = await resolveOrProvisionMemberId(db, authUser, true);
   if (memberId === null) {
     return c.json({ error: "Could not resolve member account." }, 400);
   }
 
-  const targetRow = await c.env.DB.prepare(
-    "SELECT id, personal_settings_json FROM members WHERE id = ? LIMIT 1"
-  )
-    .bind(memberId)
-    .first<{ id: number; personal_settings_json?: string | null }>();
+  const targetRow = await db.first<{ id: number; personal_settings_json?: string | null }>(
+    "SELECT id, personal_settings_json FROM members WHERE id = ? LIMIT 1",
+    [memberId]
+  );
 
   const existing = parsePersonalSettingsJson(targetRow?.personal_settings_json);
+  const nowIso = db.now();
   const merged = mergeUserPersonalSettings(existing, {
     ...cleanPatch,
-    updated_at: new Date().toISOString(),
+    updated_at: nowIso,
   });
   const serialized = JSON.stringify(merged);
   const modePatch = merged.readingPrefs?.readingMode;
 
   if (modePatch) {
-    await c.env.DB.prepare(
-      "UPDATE members SET personal_settings_json = ?, preferred_reading_mode = ?, updated_at = datetime('now') WHERE id = ?"
-    )
-      .bind(serialized, modePatch, memberId)
-      .run();
+    await db.run(
+      "UPDATE members SET personal_settings_json = ?, preferred_reading_mode = ?, updated_at = ? WHERE id = ?",
+      [serialized, modePatch, nowIso, memberId]
+    );
   } else {
-    await c.env.DB.prepare(
-      "UPDATE members SET personal_settings_json = ?, updated_at = datetime('now') WHERE id = ?"
-    )
-      .bind(serialized, memberId)
-      .run();
+    await db.run(
+      "UPDATE members SET personal_settings_json = ?, updated_at = ? WHERE id = ?",
+      [serialized, nowIso, memberId]
+    );
   }
 
-  const user = await getMemberProfileForSession(c.env.DB, authUser);
+  const user = await getMemberProfileForSession(db, authUser);
   return c.json({ personal_settings: merged, user });
 });
 
-// Member Bookmarks (Cloudflare D1 synced)
+// Member Bookmarks
 communityRoutes.get("/member/bookmarks", requireAuth, async (c) => {
   const authUser = c.get("authUser");
   if (!authUser) {
     return c.json({ bookmarks: [] });
   }
-  const memberId = await resolveOrProvisionMemberId(c.env.DB, authUser, false);
+  const db = getCommunityDb(c);
+  const memberId = await resolveOrProvisionMemberId(db, authUser, false);
   if (memberId === null) {
     return c.json({ bookmarks: [] });
   }
-  const { results } = await c.env.DB.prepare(
+  const bookmarks = await db.all<MemberBookmark>(
     `SELECT id, surah_number, ayah_number, verse_key, note, created_at
      FROM member_bookmarks
      WHERE member_id = ?
-     ORDER BY created_at DESC`
-  )
-    .bind(memberId)
-    .all<MemberBookmark>();
+     ORDER BY created_at DESC`,
+    [memberId]
+  );
 
-  return c.json({ bookmarks: results });
+  return c.json({ bookmarks });
 });
 
 communityRoutes.post("/member/bookmarks", requireAuth, async (c) => {
   const authUser = c.get("authUser");
   if (!authUser) {
-    return c.json({ error: "Member account required to save D1 bookmarks." }, 400);
+    return c.json({ error: "Member account required to save bookmarks." }, 400);
   }
-  const memberId = await resolveOrProvisionMemberId(c.env.DB, authUser, true);
+  const db = getCommunityDb(c);
+  const memberId = await resolveOrProvisionMemberId(db, authUser, true);
   if (memberId === null) {
-    return c.json({ error: "Member account required to save D1 bookmarks." }, 400);
+    return c.json({ error: "Member account required to save bookmarks." }, 400);
   }
 
   const body = await c.req.json().catch(() => null);
@@ -488,27 +489,26 @@ communityRoutes.post("/member/bookmarks", requireAuth, async (c) => {
     return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid bookmark input." }, 400);
   }
 
-  await c.env.DB.prepare(
-    `INSERT INTO member_bookmarks (member_id, surah_number, ayah_number, verse_key, note)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(member_id, verse_key) DO UPDATE SET note = excluded.note`
-  )
-    .bind(
+  await db.run(
+    `INSERT INTO member_bookmarks (member_id, surah_number, ayah_number, verse_key, note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(member_id, verse_key) DO UPDATE SET note = excluded.note`,
+    [
       memberId,
       parsed.data.surah_number,
       parsed.data.ayah_number,
       parsed.data.verse_key,
-      parsed.data.note
-    )
-    .run();
+      parsed.data.note,
+      db.now(),
+    ]
+  );
 
-  const { results } = await c.env.DB.prepare(
-    "SELECT id, surah_number, ayah_number, verse_key, note, created_at FROM member_bookmarks WHERE member_id = ? ORDER BY created_at DESC"
-  )
-    .bind(memberId)
-    .all<MemberBookmark>();
+  const bookmarks = await db.all<MemberBookmark>(
+    "SELECT id, surah_number, ayah_number, verse_key, note, created_at FROM member_bookmarks WHERE member_id = ? ORDER BY created_at DESC",
+    [memberId]
+  );
 
-  return c.json({ bookmarks: results }, 201);
+  return c.json({ bookmarks }, 201);
 });
 
 communityRoutes.delete("/member/bookmarks/:verseKey", requireAuth, async (c) => {
@@ -516,14 +516,16 @@ communityRoutes.delete("/member/bookmarks/:verseKey", requireAuth, async (c) => 
   if (!authUser) {
     return c.json({ ok: true });
   }
-  const memberId = await resolveOrProvisionMemberId(c.env.DB, authUser, false);
+  const db = getCommunityDb(c);
+  const memberId = await resolveOrProvisionMemberId(db, authUser, false);
   if (memberId === null) {
     return c.json({ ok: true });
   }
   const verseKey = c.req.param("verseKey");
-  await c.env.DB.prepare("DELETE FROM member_bookmarks WHERE member_id = ? AND verse_key = ?")
-    .bind(memberId, verseKey)
-    .run();
+  await db.run("DELETE FROM member_bookmarks WHERE member_id = ? AND verse_key = ?", [
+    memberId,
+    verseKey,
+  ]);
 
   return c.json({ ok: true });
 });

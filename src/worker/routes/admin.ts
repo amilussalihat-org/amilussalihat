@@ -16,6 +16,14 @@ import { type AppEnv, requireAdmin } from "../lib/auth";
 import { purgeEdgeCache } from "../lib/cache";
 import { isD1QuotaError, runWithCommentsTable } from "../lib/comments";
 import {
+  getCommunityDb,
+  openHyperdrivePostgresDirect,
+} from "../lib/hybrid-db";
+import {
+  getHybridParityStatus,
+  syncDynamicTablesFromD1ToSupabase,
+} from "../lib/hybrid-migration";
+import {
   buildAutoExcerpt,
   looksLikeHtml,
   sanitizePostHtml,
@@ -175,11 +183,12 @@ function cleanArticleBody(raw: string): string {
   return looksLikeHtml(raw) ? sanitizePostHtml(raw) : raw;
 }
 
-// GET /api/admin/overview - Dashboard summary stats (uses 1-row precomputed Quran snapshot)
+// GET /api/admin/overview - Dashboard summary stats (Quran snapshot from D1 + Dynamic community counts from Hybrid Postgres)
 adminRoutes.get("/overview", async (c) => {
+  const db = getCommunityDb(c);
   const [quranStats, dynamicRow] = await Promise.all([
     loadQuranStats(c.env.DB),
-    c.env.DB.prepare(
+    db.first<Record<string, number>>(
       `SELECT
          (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
          (SELECT COUNT(*) FROM articles WHERE is_published = 0) AS draft_articles,
@@ -191,7 +200,7 @@ adminRoutes.get("/overview", async (c) => {
          (SELECT COALESCE(SUM(amount), 0) FROM donations WHERE payment_status = 'verified') AS verified_donations_amount,
          (SELECT COALESCE(SUM(raised_amount), 0) FROM donation_funds WHERE is_active = 1) AS total_funds_raised,
          (SELECT COUNT(*) FROM volunteers) AS total_volunteers`
-    ).first<Record<string, number>>(),
+    ),
   ]);
 
   return c.json({
@@ -200,6 +209,42 @@ adminRoutes.get("/overview", async (c) => {
       ...(dynamicRow ?? {}),
     },
   });
+});
+
+// GET /api/admin/hybrid/status - Compare D1 vs Supabase PostgreSQL table parity
+adminRoutes.get("/hybrid/status", async (c) => {
+  const directPg = openHyperdrivePostgresDirect(c.env);
+  if (directPg) {
+    try {
+      const status = await getHybridParityStatus(c.env.DB, directPg);
+      return c.json({
+        ...status,
+        activeBackend: getCommunityDb(c).isPostgres ? "supabase_postgres" : "d1",
+      });
+    } finally {
+      await directPg.close();
+    }
+  }
+  const db = getCommunityDb(c);
+  const status = await getHybridParityStatus(c.env.DB, db);
+  return c.json({
+    ...status,
+    activeBackend: db.isPostgres ? "supabase_postgres" : "d1",
+  });
+});
+
+// POST /api/admin/hybrid/migrate-from-d1 - Idempotent Supabase schema setup + D1 dynamic data copy
+adminRoutes.post("/hybrid/migrate-from-d1", async (c) => {
+  const directPg = openHyperdrivePostgresDirect(c.env);
+  if (!directPg) {
+    return c.json({ error: "Supabase Hyperdrive PostgreSQL is not configured in this environment." }, 400);
+  }
+  try {
+    const result = await syncDynamicTablesFromD1ToSupabase(c.env.DB, directPg);
+    return c.json({ ok: true, ...result });
+  } finally {
+    await directPg.close();
+  }
 });
 
 // GET /api/admin/surahs/:number - Always load live fresh Surah + Ayahs + Translations straight from D1 (bypasses Edge cache)
@@ -863,10 +908,11 @@ adminRoutes.put("/words/:id", async (c) => {
 
 // Articles Admin CRUD
 adminRoutes.get("/articles", async (c) => {
-  const { results } = await c.env.DB.prepare(
+  const db = getCommunityDb(c);
+  const articles = await db.all<Article>(
     "SELECT * FROM articles ORDER BY updated_at DESC, id DESC"
-  ).all<Article>();
-  return c.json({ articles: results });
+  );
+  return c.json({ articles });
 });
 
 adminRoutes.post("/articles", async (c) => {
@@ -882,11 +928,10 @@ adminRoutes.post("/articles", async (c) => {
   const category = d.category || "Quranic Reflections";
   const authorName = d.author_name || "আমিলুস সালিহাত সম্পাদকীয়";
   let slug = d.slug ? toSlug(d.slug) : toSlug(title);
+  const db = getCommunityDb(c);
 
   // Ensure slug uniqueness
-  const existingSlug = await c.env.DB.prepare("SELECT id FROM articles WHERE slug = ?")
-    .bind(slug)
-    .first();
+  const existingSlug = await db.first("SELECT id FROM articles WHERE slug = ?", [slug]);
   if (existingSlug) {
     slug = `${slug}-${Date.now().toString(36)}`;
   }
@@ -894,16 +939,16 @@ adminRoutes.post("/articles", async (c) => {
   const cleanContent = cleanArticleBody(d.content);
   const finalExcerpt = d.excerpt || buildAutoExcerpt(cleanContent);
   const readingTime = d.reading_time_minutes ?? estimateReadingMinutes(cleanContent);
-  const publishedAt = d.is_published ? new Date().toISOString() : null;
+  const nowIso = db.now();
+  const publishedAt = d.is_published ? nowIso : null;
 
   try {
-    const res = await c.env.DB.prepare(
+    const newId = await db.insertReturningId(
       `INSERT INTO articles (
          slug, title, title_bn, excerpt, content, category, cover_image,
-         author_name, reading_time_minutes, is_published, published_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(
+         author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
         slug,
         title,
         titleBn,
@@ -914,13 +959,13 @@ adminRoutes.post("/articles", async (c) => {
         authorName,
         readingTime,
         d.is_published ? 1 : 0,
-        publishedAt
-      )
-      .run();
+        publishedAt,
+        nowIso,
+        nowIso,
+      ]
+    );
 
-    const article = await c.env.DB.prepare("SELECT * FROM articles WHERE id = ?")
-      .bind(Number(res.meta.last_row_id))
-      .first<Article>();
+    const article = await db.first<Article>("SELECT * FROM articles WHERE id = ?", [newId]);
 
     await purgeArticlesCache(c, article?.slug);
     return c.json({ article }, 201);
@@ -944,9 +989,8 @@ adminRoutes.put("/articles/:id", async (c) => {
     return c.json({ error: "Invalid Article ID." }, 400);
   }
 
-  const existing = await c.env.DB.prepare("SELECT * FROM articles WHERE id = ?")
-    .bind(articleId)
-    .first<Article>();
+  const db = getCommunityDb(c);
+  const existing = await db.first<Article>("SELECT * FROM articles WHERE id = ?", [articleId]);
   if (!existing) {
     return c.json({ error: "Article not found." }, 404);
   }
@@ -964,11 +1008,10 @@ adminRoutes.put("/articles/:id", async (c) => {
   const authorName = d.author_name || "আমিলুস সালিহাত সম্পাদকীয়";
   let nextSlug = d.slug ? toSlug(d.slug) : existing.slug;
   if (nextSlug !== existing.slug) {
-    const slugConflict = await c.env.DB.prepare(
-      "SELECT id FROM articles WHERE slug = ? AND id != ?"
-    )
-      .bind(nextSlug, articleId)
-      .first();
+    const slugConflict = await db.first("SELECT id FROM articles WHERE slug = ? AND id != ?", [
+      nextSlug,
+      articleId,
+    ]);
     if (slugConflict) {
       nextSlug = `${nextSlug}-${articleId}`;
     }
@@ -978,11 +1021,12 @@ adminRoutes.put("/articles/:id", async (c) => {
   const finalExcerpt = d.excerpt || buildAutoExcerpt(cleanContent);
   const readingTime = d.reading_time_minutes ?? estimateReadingMinutes(cleanContent);
   const isPublishedInt = d.is_published ? 1 : 0;
+  const nowIso = db.now();
   const publishedAt =
-    isPublishedInt === 1 ? existing.published_at || new Date().toISOString() : existing.published_at;
+    isPublishedInt === 1 ? existing.published_at || nowIso : existing.published_at;
 
   try {
-    await c.env.DB.prepare(
+    await db.run(
       `UPDATE articles SET
          slug = ?,
          title = ?,
@@ -995,10 +1039,9 @@ adminRoutes.put("/articles/:id", async (c) => {
          reading_time_minutes = ?,
          is_published = ?,
          published_at = ?,
-         updated_at = datetime('now')
-       WHERE id = ?`
-    )
-      .bind(
+         updated_at = ?
+       WHERE id = ?`,
+      [
         nextSlug,
         title,
         titleBn,
@@ -1010,13 +1053,12 @@ adminRoutes.put("/articles/:id", async (c) => {
         readingTime,
         isPublishedInt,
         publishedAt,
-        articleId
-      )
-      .run();
+        nowIso,
+        articleId,
+      ]
+    );
 
-    const article = await c.env.DB.prepare("SELECT * FROM articles WHERE id = ?")
-      .bind(articleId)
-      .first<Article>();
+    const article = await db.first<Article>("SELECT * FROM articles WHERE id = ?", [articleId]);
 
     await purgeArticlesCache(c, existing.slug);
     if (nextSlug !== existing.slug) {
@@ -1045,20 +1087,19 @@ adminRoutes.patch("/articles/:id/publish", async (c) => {
 
   const body = await c.req.json().catch(() => ({}));
   const isPublished = Boolean(body?.is_published);
+  const db = getCommunityDb(c);
+  const nowIso = db.now();
 
-  await c.env.DB.prepare(
+  await db.run(
     `UPDATE articles SET
        is_published = ?,
-       published_at = CASE WHEN ? = 1 AND published_at IS NULL THEN datetime('now') ELSE published_at END,
-       updated_at = datetime('now')
-     WHERE id = ?`
-  )
-    .bind(isPublished ? 1 : 0, isPublished ? 1 : 0, articleId)
-    .run();
+       published_at = CASE WHEN ? = 1 AND published_at IS NULL THEN ? ELSE published_at END,
+       updated_at = ?
+     WHERE id = ?`,
+    [isPublished ? 1 : 0, isPublished ? 1 : 0, nowIso, nowIso, articleId]
+  );
 
-  const article = await c.env.DB.prepare("SELECT * FROM articles WHERE id = ?")
-    .bind(articleId)
-    .first<Article>();
+  const article = await db.first<Article>("SELECT * FROM articles WHERE id = ?", [articleId]);
 
   if (!article) {
     return c.json({ error: "Article not found." }, 404);
@@ -1073,31 +1114,34 @@ adminRoutes.delete("/articles/:id", async (c) => {
   if (!Number.isInteger(articleId) || articleId <= 0) {
     return c.json({ error: "Invalid Article ID." }, 400);
   }
-  const existing = await c.env.DB.prepare("SELECT slug FROM articles WHERE id = ?")
-    .bind(articleId)
-    .first<{ slug: string }>();
-  await c.env.DB.prepare("DELETE FROM articles WHERE id = ?").bind(articleId).run();
+  const db = getCommunityDb(c);
+  const existing = await db.first<{ slug: string }>("SELECT slug FROM articles WHERE id = ?", [
+    articleId,
+  ]);
+  await db.run("DELETE FROM articles WHERE id = ?", [articleId]);
   await purgeArticlesCache(c, existing?.slug);
   return c.json({ ok: true });
 });
 
 // Subscribers & Members Admin Views
 adminRoutes.get("/subscribers", async (c) => {
-  const { results } = await c.env.DB.prepare(
+  const db = getCommunityDb(c);
+  const subscribers = await db.all<Subscriber>(
     "SELECT * FROM subscribers ORDER BY created_at DESC LIMIT 500"
-  ).all<Subscriber>();
-  return c.json({ subscribers: results });
+  );
+  return c.json({ subscribers });
 });
 
 adminRoutes.get("/members", async (c) => {
-  const { results } = await c.env.DB.prepare(
+  const db = getCommunityDb(c);
+  const members = await db.all<MemberProfile>(
     `SELECT id, email, full_name, role, membership_tier, membership_status,
             billing_provider, bio, preferred_reading_mode, last_login_at, created_at
      FROM members
      ORDER BY created_at DESC
      LIMIT 500`
-  ).all<MemberProfile>();
-  return c.json({ members: results });
+  );
+  return c.json({ members });
 });
 
 adminRoutes.patch("/members/:id", async (c) => {
@@ -1117,6 +1161,7 @@ adminRoutes.patch("/members/:id", async (c) => {
     return c.json({ error: "Invalid member update." }, 400);
   }
 
+  const db = getCommunityDb(c);
   const updates: string[] = [];
   const params: Array<string | number> = [];
   if (parsed.data.membership_tier) {
@@ -1133,20 +1178,18 @@ adminRoutes.patch("/members/:id", async (c) => {
   }
 
   if (updates.length > 0) {
-    updates.push("updated_at = datetime('now')");
+    updates.push("updated_at = ?");
+    params.push(db.now());
     params.push(memberId);
-    await c.env.DB.prepare(`UPDATE members SET ${updates.join(", ")} WHERE id = ?`)
-      .bind(...params)
-      .run();
+    await db.run(`UPDATE members SET ${updates.join(", ")} WHERE id = ?`, params);
   }
 
-  const member = await c.env.DB.prepare(
+  const member = await db.first<MemberProfile>(
     `SELECT id, email, full_name, role, membership_tier, membership_status,
             billing_provider, bio, preferred_reading_mode, last_login_at, created_at
-     FROM members WHERE id = ?`
-  )
-    .bind(memberId)
-    .first<MemberProfile>();
+     FROM members WHERE id = ?`,
+    [memberId]
+  );
 
   return c.json({ member });
 });
@@ -1203,10 +1246,11 @@ const activitySchema = z.object({
 });
 
 adminRoutes.get("/funds", async (c) => {
-  const { results } = await c.env.DB.prepare(
+  const db = getCommunityDb(c);
+  const funds = await db.all<DonationFund>(
     "SELECT * FROM donation_funds ORDER BY sort_order ASC, id ASC"
-  ).all<DonationFund>();
-  return c.json({ funds: results });
+  );
+  return c.json({ funds });
 });
 
 adminRoutes.post("/funds", async (c) => {
@@ -1216,22 +1260,21 @@ adminRoutes.post("/funds", async (c) => {
     return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid fund data." }, 400);
   }
   const d = parsed.data;
+  const db = getCommunityDb(c);
   let slug = d.slug || toSlug(d.title_en);
-  const existing = await c.env.DB.prepare("SELECT id FROM donation_funds WHERE slug = ?")
-    .bind(slug)
-    .first();
+  const existing = await db.first("SELECT id FROM donation_funds WHERE slug = ?", [slug]);
   if (existing) {
     slug = `${slug}-${Date.now().toString(36)}`;
   }
+  const nowIso = db.now();
 
-  const res = await c.env.DB.prepare(
+  const newId = await db.insertReturningId(
     `INSERT INTO donation_funds (
        slug, title_bn, title_en, description_bn, description_en,
        quran_ref, quran_ayah_ar, quran_ayah_bn, category,
-       target_amount, raised_amount, is_featured, is_active, sort_order
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
+       target_amount, raised_amount, is_featured, is_active, sort_order, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
       slug,
       d.title_bn,
       d.title_en,
@@ -1245,13 +1288,13 @@ adminRoutes.post("/funds", async (c) => {
       d.raised_amount ?? 0,
       d.is_featured ? 1 : 0,
       d.is_active ? 1 : 0,
-      d.sort_order
-    )
-    .run();
+      d.sort_order,
+      nowIso,
+      nowIso,
+    ]
+  );
 
-  const fund = await c.env.DB.prepare("SELECT * FROM donation_funds WHERE id = ?")
-    .bind(Number(res.meta.last_row_id))
-    .first<DonationFund>();
+  const fund = await db.first<DonationFund>("SELECT * FROM donation_funds WHERE id = ?", [newId]);
 
   await purgeWelfareCache(c, fund?.slug);
   return c.json({ fund }, 201);
@@ -1269,8 +1312,9 @@ adminRoutes.put("/funds/:id", async (c) => {
     return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid fund data." }, 400);
   }
   const d = parsed.data;
+  const db = getCommunityDb(c);
 
-  await c.env.DB.prepare(
+  await db.run(
     `UPDATE donation_funds SET
        title_bn = ?,
        title_en = ?,
@@ -1285,10 +1329,9 @@ adminRoutes.put("/funds/:id", async (c) => {
        is_featured = ?,
        is_active = ?,
        sort_order = ?,
-       updated_at = datetime('now')
-     WHERE id = ?`
-  )
-    .bind(
+       updated_at = ?
+     WHERE id = ?`,
+    [
       d.title_bn,
       d.title_en,
       d.description_bn,
@@ -1302,13 +1345,12 @@ adminRoutes.put("/funds/:id", async (c) => {
       d.is_featured ? 1 : 0,
       d.is_active ? 1 : 0,
       d.sort_order,
-      fundId
-    )
-    .run();
+      db.now(),
+      fundId,
+    ]
+  );
 
-  const fund = await c.env.DB.prepare("SELECT * FROM donation_funds WHERE id = ?")
-    .bind(fundId)
-    .first<DonationFund>();
+  const fund = await db.first<DonationFund>("SELECT * FROM donation_funds WHERE id = ?", [fundId]);
   if (!fund) {
     return c.json({ error: "Fund not found." }, 404);
   }
@@ -1317,10 +1359,11 @@ adminRoutes.put("/funds/:id", async (c) => {
 });
 
 adminRoutes.get("/activities", async (c) => {
-  const { results } = await c.env.DB.prepare(
+  const db = getCommunityDb(c);
+  const activities = await db.all<SocialActivity>(
     "SELECT * FROM social_activities ORDER BY sort_order ASC, id ASC"
-  ).all<SocialActivity>();
-  return c.json({ activities: results });
+  );
+  return c.json({ activities });
 });
 
 adminRoutes.post("/activities", async (c) => {
@@ -1330,22 +1373,21 @@ adminRoutes.post("/activities", async (c) => {
     return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid activity data." }, 400);
   }
   const d = parsed.data;
+  const db = getCommunityDb(c);
   let slug = d.slug || toSlug(d.title_en);
-  const existing = await c.env.DB.prepare("SELECT id FROM social_activities WHERE slug = ?")
-    .bind(slug)
-    .first();
+  const existing = await db.first("SELECT id FROM social_activities WHERE slug = ?", [slug]);
   if (existing) {
     slug = `${slug}-${Date.now().toString(36)}`;
   }
+  const nowIso = db.now();
 
-  const res = await c.env.DB.prepare(
+  const newId = await db.insertReturningId(
     `INSERT INTO social_activities (
        slug, title_bn, title_en, pillar, summary_bn, details_bn,
        quran_ref, quran_verse_bn, beneficiary_count, location_bn,
-       status, fund_slug, is_featured, sort_order
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
+       status, fund_slug, is_featured, sort_order, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
       slug,
       d.title_bn,
       d.title_en,
@@ -1359,13 +1401,16 @@ adminRoutes.post("/activities", async (c) => {
       d.status,
       d.fund_slug,
       d.is_featured ? 1 : 0,
-      d.sort_order
-    )
-    .run();
+      d.sort_order,
+      nowIso,
+      nowIso,
+    ]
+  );
 
-  const activity = await c.env.DB.prepare("SELECT * FROM social_activities WHERE id = ?")
-    .bind(Number(res.meta.last_row_id))
-    .first<SocialActivity>();
+  const activity = await db.first<SocialActivity>(
+    "SELECT * FROM social_activities WHERE id = ?",
+    [newId]
+  );
   await purgeWelfareCache(c, activity?.fund_slug);
   return c.json({ activity }, 201);
 });
@@ -1381,8 +1426,9 @@ adminRoutes.put("/activities/:id", async (c) => {
     return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid activity data." }, 400);
   }
   const d = parsed.data;
+  const db = getCommunityDb(c);
 
-  await c.env.DB.prepare(
+  await db.run(
     `UPDATE social_activities SET
        title_bn = ?,
        title_en = ?,
@@ -1397,10 +1443,9 @@ adminRoutes.put("/activities/:id", async (c) => {
        fund_slug = ?,
        is_featured = ?,
        sort_order = ?,
-       updated_at = datetime('now')
-     WHERE id = ?`
-  )
-    .bind(
+       updated_at = ?
+     WHERE id = ?`,
+    [
       d.title_bn,
       d.title_en,
       d.pillar,
@@ -1414,13 +1459,15 @@ adminRoutes.put("/activities/:id", async (c) => {
       d.fund_slug,
       d.is_featured ? 1 : 0,
       d.sort_order,
-      activityId
-    )
-    .run();
+      db.now(),
+      activityId,
+    ]
+  );
 
-  const activity = await c.env.DB.prepare("SELECT * FROM social_activities WHERE id = ?")
-    .bind(activityId)
-    .first<SocialActivity>();
+  const activity = await db.first<SocialActivity>(
+    "SELECT * FROM social_activities WHERE id = ?",
+    [activityId]
+  );
   if (!activity) {
     return c.json({ error: "Activity not found." }, 404);
   }
@@ -1433,16 +1480,18 @@ adminRoutes.delete("/activities/:id", async (c) => {
   if (!Number.isInteger(activityId) || activityId <= 0) {
     return c.json({ error: "Invalid Activity ID." }, 400);
   }
-  await c.env.DB.prepare("DELETE FROM social_activities WHERE id = ?").bind(activityId).run();
+  const db = getCommunityDb(c);
+  await db.run("DELETE FROM social_activities WHERE id = ?", [activityId]);
   await purgeWelfareCache(c);
   return c.json({ ok: true });
 });
 
 adminRoutes.get("/donations", async (c) => {
-  const { results } = await c.env.DB.prepare(
+  const db = getCommunityDb(c);
+  const donations = await db.all<DonationRecord>(
     "SELECT * FROM donations ORDER BY created_at DESC, id DESC LIMIT 500"
-  ).all<DonationRecord>();
-  return c.json({ donations: results });
+  );
+  return c.json({ donations });
 });
 
 adminRoutes.patch("/donations/:id", async (c) => {
@@ -1462,76 +1511,75 @@ adminRoutes.patch("/donations/:id", async (c) => {
     return c.json({ error: "Invalid donation status." }, 400);
   }
 
-  const existing = await c.env.DB.prepare(
-    "SELECT id, fund_id, amount, payment_status FROM donations WHERE id = ?"
-  )
-    .bind(donationId)
-    .first<{ id: number; fund_id: number; amount: number; payment_status: string }>();
+  const db = getCommunityDb(c);
+  const existing = await db.first<{
+    id: number;
+    fund_id: number;
+    amount: number;
+    payment_status: string;
+  }>("SELECT id, fund_id, amount, payment_status FROM donations WHERE id = ?", [donationId]);
 
   if (!existing) {
     return c.json({ error: "Donation record not found." }, 404);
   }
 
+  const nowIso = db.now();
   const nextStatus = parsed.data.payment_status;
   if (nextStatus === "verified") {
-    const res = await c.env.DB.prepare(
+    const res = await db.run(
       `UPDATE donations
-       SET payment_status = 'verified', updated_at = datetime('now')
-       WHERE id = ? AND payment_status != 'verified'`
-    )
-      .bind(donationId)
-      .run();
+       SET payment_status = 'verified', updated_at = ?
+       WHERE id = ? AND payment_status != 'verified'`,
+      [nowIso, donationId]
+    );
 
-    if (res.meta.changes === 1) {
-      await c.env.DB.prepare(
+    if (res.changes === 1) {
+      await db.run(
         `UPDATE donation_funds
-         SET raised_amount = raised_amount + ?, updated_at = datetime('now')
-         WHERE id = ?`
-      )
-        .bind(existing.amount, existing.fund_id)
-        .run();
+         SET raised_amount = raised_amount + ?, updated_at = ?
+         WHERE id = ?`,
+        [existing.amount, nowIso, existing.fund_id]
+      );
     }
   } else {
-    const res = await c.env.DB.prepare(
+    const res = await db.run(
       `UPDATE donations
-       SET payment_status = ?, updated_at = datetime('now')
-       WHERE id = ? AND payment_status = 'verified'`
-    )
-      .bind(nextStatus, donationId)
-      .run();
+       SET payment_status = ?, updated_at = ?
+       WHERE id = ? AND payment_status = 'verified'`,
+      [nextStatus, nowIso, donationId]
+    );
 
-    if (res.meta.changes === 1) {
-      await c.env.DB.prepare(
+    if (res.changes === 1) {
+      await db.run(
         `UPDATE donation_funds
-         SET raised_amount = MAX(0, raised_amount - ?), updated_at = datetime('now')
-         WHERE id = ?`
-      )
-        .bind(existing.amount, existing.fund_id)
-        .run();
+         SET raised_amount = ${db.maxExpr("0", "raised_amount - ?")}, updated_at = ?
+         WHERE id = ?`,
+        [existing.amount, nowIso, existing.fund_id]
+      );
     } else {
-      await c.env.DB.prepare(
+      await db.run(
         `UPDATE donations
-         SET payment_status = ?, updated_at = datetime('now')
-         WHERE id = ?`
-      )
-        .bind(nextStatus, donationId)
-        .run();
+         SET payment_status = ?, updated_at = ?
+         WHERE id = ?`,
+        [nextStatus, nowIso, donationId]
+      );
     }
   }
 
-  const donation = await c.env.DB.prepare("SELECT * FROM donations WHERE id = ?")
-    .bind(donationId)
-    .first<DonationRecord>();
+  const donation = await db.first<DonationRecord>("SELECT * FROM donations WHERE id = ?", [
+    donationId,
+  ]);
 
   await purgeWelfareCache(c);
   return c.json({ donation });
 });
 
 adminRoutes.get("/volunteers", async (c) => {
-  const { results } = await c.env.DB.prepare(
+  const db = getCommunityDb(c);
+  const volunteers = await db.all<VolunteerApplication>(
     "SELECT * FROM volunteers ORDER BY created_at DESC, id DESC LIMIT 500"
-  ).all<VolunteerApplication>();
-  return c.json({ volunteers: results });
+  );
+  return c.json({ volunteers });
 });
 
 adminRoutes.patch("/volunteers/:id", async (c) => {
@@ -1549,15 +1597,17 @@ adminRoutes.patch("/volunteers/:id", async (c) => {
     return c.json({ error: "Invalid volunteer status." }, 400);
   }
 
-  await c.env.DB.prepare(
-    "UPDATE volunteers SET status = ?, updated_at = datetime('now') WHERE id = ?"
-  )
-    .bind(parsed.data.status, volunteerId)
-    .run();
+  const db = getCommunityDb(c);
+  await db.run("UPDATE volunteers SET status = ?, updated_at = ? WHERE id = ?", [
+    parsed.data.status,
+    db.now(),
+    volunteerId,
+  ]);
 
-  const volunteer = await c.env.DB.prepare("SELECT * FROM volunteers WHERE id = ?")
-    .bind(volunteerId)
-    .first<VolunteerApplication>();
+  const volunteer = await db.first<VolunteerApplication>(
+    "SELECT * FROM volunteers WHERE id = ?",
+    [volunteerId]
+  );
 
   if (!volunteer) {
     return c.json({ error: "Volunteer application not found." }, 404);
@@ -1567,8 +1617,9 @@ adminRoutes.patch("/volunteers/:id", async (c) => {
 });
 
 adminRoutes.get("/comments", async (c) => {
-  const comments = await runWithCommentsTable(c.env.DB, async () => {
-    const { results } = await c.env.DB.prepare(
+  const db = getCommunityDb(c);
+  const comments = await runWithCommentsTable(db, () =>
+    db.all(
       `SELECT c.id, c.article_id, c.author_name, c.author_email, c.member_id,
               c.body, c.status, c.created_at,
               a.slug AS article_slug, a.title AS article_title, a.title_bn AS article_title_bn
@@ -1576,9 +1627,8 @@ adminRoutes.get("/comments", async (c) => {
        LEFT JOIN articles a ON a.id = c.article_id
        ORDER BY c.created_at DESC, c.id DESC
        LIMIT 100`
-    ).all();
-    return results;
-  });
+    )
+  );
 
   return c.json({ comments });
 });
@@ -1588,8 +1638,9 @@ adminRoutes.delete("/comments/:id", async (c) => {
   if (!Number.isInteger(commentId) || commentId <= 0) {
     return c.json({ error: "Invalid Comment ID." }, 400);
   }
-  await runWithCommentsTable(c.env.DB, async () => {
-    await c.env.DB.prepare("DELETE FROM article_comments WHERE id = ?").bind(commentId).run();
-  });
+  const db = getCommunityDb(c);
+  await runWithCommentsTable(db, () =>
+    db.run("DELETE FROM article_comments WHERE id = ?", [commentId])
+  );
   return c.json({ ok: true });
 });

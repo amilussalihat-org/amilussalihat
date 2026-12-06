@@ -9,6 +9,7 @@ import {
   verifyHmacSha256,
 } from "./crypto";
 import { isMissingTableError } from "./quran-hydrator";
+import type { HybridDb } from "./hybrid-db";
 
 const CHALLENGE_PREFIX = "mc1";
 const CHALLENGE_TTL_MS = 30 * 60 * 1000; // 30 minutes
@@ -28,35 +29,32 @@ export function isD1QuotaError(err: unknown): boolean {
 }
 
 /**
- * Ensures `article_comments` exists even if migration 0008 has not been applied manually yet.
+ * Ensures `article_comments` exists in D1 if migration 0008 has not been applied manually yet.
  */
-export async function ensureCommentsTable(db: D1Database): Promise<void> {
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS article_comments (
-         id INTEGER PRIMARY KEY AUTOINCREMENT,
-         article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
-         author_name TEXT NOT NULL,
-         author_email TEXT NOT NULL DEFAULT '',
-         member_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
-         body TEXT NOT NULL,
-         status TEXT NOT NULL DEFAULT 'approved' CHECK (status IN ('approved', 'pending', 'hidden')),
-         challenge_nonce TEXT UNIQUE,
-         created_at TEXT NOT NULL DEFAULT (datetime('now'))
-       )`
-    )
-    .run();
+export async function ensureCommentsTable(db: HybridDb): Promise<void> {
+  if (db.isPostgres) return;
+  await db.run(
+    `CREATE TABLE IF NOT EXISTS article_comments (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+       author_name TEXT NOT NULL,
+       author_email TEXT NOT NULL DEFAULT '',
+       member_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+       body TEXT NOT NULL,
+       status TEXT NOT NULL DEFAULT 'approved' CHECK (status IN ('approved', 'pending', 'hidden')),
+       challenge_nonce TEXT UNIQUE,
+       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`
+  );
 
-  await db
-    .prepare(
-      `CREATE INDEX IF NOT EXISTS idx_article_comments_article_status
-       ON article_comments(article_id, status, created_at DESC, id DESC)`
-    )
-    .run();
+  await db.run(
+    `CREATE INDEX IF NOT EXISTS idx_article_comments_article_status
+     ON article_comments(article_id, status, created_at DESC, id DESC)`
+  );
 }
 
 export async function runWithCommentsTable<T>(
-  db: D1Database,
+  db: HybridDb,
   fn: () => Promise<T>
 ): Promise<T> {
   try {

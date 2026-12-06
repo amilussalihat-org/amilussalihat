@@ -1,0 +1,499 @@
+import { isMissingTableError } from "./quran-hydrator";
+import type { HybridDb } from "./hybrid-db";
+import { SUPABASE_SCHEMA_STATEMENTS, SUPABASE_SEQUENCE_TABLES } from "./supabase-schema";
+
+const HYBRID_TABLES = [
+  "members",
+  "sessions",
+  "member_bookmarks",
+  "subscribers",
+  "articles",
+  "article_comments",
+  "donation_funds",
+  "social_activities",
+  "donations",
+  "volunteers",
+] as const;
+
+export async function bootstrapSupabaseSchema(pgDb: HybridDb): Promise<void> {
+  if (!pgDb.isPostgres) {
+    throw new Error("Hyperdrive PostgreSQL backend is not enabled in this environment.");
+  }
+  for (const stmt of SUPABASE_SCHEMA_STATEMENTS) {
+    await pgDb.run(stmt);
+  }
+}
+
+async function readD1RowsSafe<T>(
+  d1: D1Database,
+  sql: string,
+  params: unknown[] = []
+): Promise<T[]> {
+  try {
+    const res = await d1.prepare(sql).bind(...params).all<T>();
+    return res.results;
+  } catch (err) {
+    if (isMissingTableError(err)) return [];
+    throw err;
+  }
+}
+
+export async function syncDynamicTablesFromD1ToSupabase(
+  d1: D1Database,
+  pgDb: HybridDb
+): Promise<{
+  migrated: Record<string, number>;
+  supabaseCounts: Record<string, number>;
+}> {
+  await bootstrapSupabaseSchema(pgDb);
+  const migrated: Record<string, number> = {};
+
+  // 1. members
+  const memberRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT id, email, full_name, password_hash, role, membership_tier, membership_status,
+            billing_provider, billing_customer_id, bio, preferred_reading_mode,
+            personal_settings_json, last_login_at, created_at, updated_at
+     FROM members ORDER BY id ASC`
+  ).catch(async () =>
+    readD1RowsSafe<Record<string, unknown>>(
+      d1,
+      `SELECT id, email, full_name, password_hash, role, membership_tier, membership_status,
+              billing_provider, billing_customer_id, bio, preferred_reading_mode,
+              '{}' AS personal_settings_json, last_login_at, created_at, updated_at
+       FROM members ORDER BY id ASC`
+    )
+  );
+  for (const r of memberRows) {
+    await pgDb.run(
+      `INSERT INTO members (
+         id, email, full_name, password_hash, role, membership_tier, membership_status,
+         billing_provider, billing_customer_id, bio, preferred_reading_mode,
+         personal_settings_json, last_login_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         email = excluded.email,
+         full_name = excluded.full_name,
+         password_hash = excluded.password_hash,
+         role = excluded.role,
+         membership_tier = excluded.membership_tier,
+         membership_status = excluded.membership_status,
+         billing_provider = excluded.billing_provider,
+         billing_customer_id = excluded.billing_customer_id,
+         bio = excluded.bio,
+         preferred_reading_mode = excluded.preferred_reading_mode,
+         personal_settings_json = excluded.personal_settings_json,
+         last_login_at = excluded.last_login_at,
+         updated_at = excluded.updated_at`,
+      [
+        r.id,
+        r.email,
+        r.full_name,
+        r.password_hash,
+        r.role,
+        r.membership_tier,
+        r.membership_status,
+        r.billing_provider ?? null,
+        r.billing_customer_id ?? null,
+        r.bio ?? "",
+        r.preferred_reading_mode ?? "all",
+        r.personal_settings_json ?? "{}",
+        r.last_login_at ?? null,
+        r.created_at,
+        r.updated_at,
+      ]
+    );
+  }
+  migrated.members = memberRows.length;
+
+  // 2. active sessions
+  const sessionRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT id, member_id, email, full_name, role, expires_at, created_at
+     FROM sessions WHERE expires_at > ?`,
+    [new Date().toISOString()]
+  );
+  for (const r of sessionRows) {
+    await pgDb.run(
+      `INSERT INTO sessions (id, member_id, email, full_name, role, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         member_id = excluded.member_id,
+         email = excluded.email,
+         full_name = excluded.full_name,
+         role = excluded.role,
+         expires_at = excluded.expires_at`,
+      [r.id, r.member_id ?? null, r.email, r.full_name ?? "", r.role, r.expires_at, r.created_at]
+    );
+  }
+  migrated.sessions = sessionRows.length;
+
+  // 3. member_bookmarks
+  const bookmarkRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT id, member_id, surah_number, ayah_number, verse_key, note, created_at
+     FROM member_bookmarks ORDER BY id ASC`
+  );
+  for (const r of bookmarkRows) {
+    await pgDb.run(
+      `INSERT INTO member_bookmarks (id, member_id, surah_number, ayah_number, verse_key, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         note = excluded.note,
+         surah_number = excluded.surah_number,
+         ayah_number = excluded.ayah_number,
+         verse_key = excluded.verse_key`,
+      [r.id, r.member_id, r.surah_number, r.ayah_number, r.verse_key, r.note ?? "", r.created_at]
+    );
+  }
+  migrated.member_bookmarks = bookmarkRows.length;
+
+  // 4. subscribers
+  const subscriberRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT id, email, name, preferred_language, status, source, created_at, updated_at
+     FROM subscribers ORDER BY id ASC`
+  );
+  for (const r of subscriberRows) {
+    await pgDb.run(
+      `INSERT INTO subscribers (id, email, name, preferred_language, status, source, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         email = excluded.email,
+         name = excluded.name,
+         preferred_language = excluded.preferred_language,
+         status = excluded.status,
+         source = excluded.source,
+         updated_at = excluded.updated_at`,
+      [
+        r.id,
+        r.email,
+        r.name ?? "",
+        r.preferred_language ?? "bn",
+        r.status ?? "active",
+        r.source ?? "website",
+        r.created_at,
+        r.updated_at,
+      ]
+    );
+  }
+  migrated.subscribers = subscriberRows.length;
+
+  // 5. articles
+  const articleRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT id, slug, title, title_bn, excerpt, content, category, cover_image,
+            author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
+     FROM articles ORDER BY id ASC`
+  );
+  for (const r of articleRows) {
+    await pgDb.run(
+      `INSERT INTO articles (
+         id, slug, title, title_bn, excerpt, content, category, cover_image,
+         author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         slug = excluded.slug,
+         title = excluded.title,
+         title_bn = excluded.title_bn,
+         excerpt = excluded.excerpt,
+         content = excluded.content,
+         category = excluded.category,
+         cover_image = excluded.cover_image,
+         author_name = excluded.author_name,
+         reading_time_minutes = excluded.reading_time_minutes,
+         is_published = excluded.is_published,
+         published_at = excluded.published_at,
+         updated_at = excluded.updated_at`,
+      [
+        r.id,
+        r.slug,
+        r.title,
+        r.title_bn ?? "",
+        r.excerpt ?? "",
+        r.content,
+        r.category ?? "Quranic Reflections",
+        r.cover_image ?? "",
+        r.author_name ?? "আমিলুস সালিহাত সম্পাদকীয়",
+        r.reading_time_minutes ?? 4,
+        r.is_published ?? 0,
+        r.published_at ?? null,
+        r.created_at,
+        r.updated_at,
+      ]
+    );
+  }
+  migrated.articles = articleRows.length;
+
+  // 6. article_comments
+  const commentRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT id, article_id, author_name, author_email, member_id, body, status, challenge_nonce, created_at
+     FROM article_comments ORDER BY id ASC`
+  );
+  for (const r of commentRows) {
+    await pgDb.run(
+      `INSERT INTO article_comments (
+         id, article_id, author_name, author_email, member_id, body, status, challenge_nonce, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         body = excluded.body,
+         status = excluded.status`,
+      [
+        r.id,
+        r.article_id,
+        r.author_name,
+        r.author_email ?? "",
+        r.member_id ?? null,
+        r.body,
+        r.status ?? "approved",
+        r.challenge_nonce ?? null,
+        r.created_at,
+      ]
+    );
+  }
+  migrated.article_comments = commentRows.length;
+
+  // 7. donation_funds
+  const fundRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT id, slug, title_bn, title_en, description_bn, description_en,
+            quran_ref, quran_ayah_ar, quran_ayah_bn, category, target_amount,
+            raised_amount, suggested_amounts, is_featured, is_active, sort_order,
+            created_at, updated_at
+     FROM donation_funds ORDER BY id ASC`
+  );
+  for (const r of fundRows) {
+    await pgDb.run(
+      `INSERT INTO donation_funds (
+         id, slug, title_bn, title_en, description_bn, description_en,
+         quran_ref, quran_ayah_ar, quran_ayah_bn, category, target_amount,
+         raised_amount, suggested_amounts, is_featured, is_active, sort_order,
+         created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         slug = excluded.slug,
+         title_bn = excluded.title_bn,
+         title_en = excluded.title_en,
+         description_bn = excluded.description_bn,
+         description_en = excluded.description_en,
+         quran_ref = excluded.quran_ref,
+         quran_ayah_ar = excluded.quran_ayah_ar,
+         quran_ayah_bn = excluded.quran_ayah_bn,
+         category = excluded.category,
+         target_amount = excluded.target_amount,
+         raised_amount = excluded.raised_amount,
+         suggested_amounts = excluded.suggested_amounts,
+         is_featured = excluded.is_featured,
+         is_active = excluded.is_active,
+         sort_order = excluded.sort_order,
+         updated_at = excluded.updated_at`,
+      [
+        r.id,
+        r.slug,
+        r.title_bn,
+        r.title_en,
+        r.description_bn,
+        r.description_en ?? "",
+        r.quran_ref,
+        r.quran_ayah_ar ?? "",
+        r.quran_ayah_bn ?? "",
+        r.category ?? "general",
+        r.target_amount ?? 0,
+        r.raised_amount ?? 0,
+        r.suggested_amounts ?? "[500,1000,3000,5000]",
+        r.is_featured ?? 1,
+        r.is_active ?? 1,
+        r.sort_order ?? 0,
+        r.created_at,
+        r.updated_at,
+      ]
+    );
+  }
+  migrated.donation_funds = fundRows.length;
+
+  // 8. social_activities
+  const activityRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT id, slug, title_bn, title_en, pillar, summary_bn, details_bn,
+            quran_ref, quran_verse_bn, beneficiary_count, location_bn,
+            status, fund_slug, is_featured, sort_order, created_at, updated_at
+     FROM social_activities ORDER BY id ASC`
+  );
+  for (const r of activityRows) {
+    await pgDb.run(
+      `INSERT INTO social_activities (
+         id, slug, title_bn, title_en, pillar, summary_bn, details_bn,
+         quran_ref, quran_verse_bn, beneficiary_count, location_bn,
+         status, fund_slug, is_featured, sort_order, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         slug = excluded.slug,
+         title_bn = excluded.title_bn,
+         title_en = excluded.title_en,
+         pillar = excluded.pillar,
+         summary_bn = excluded.summary_bn,
+         details_bn = excluded.details_bn,
+         quran_ref = excluded.quran_ref,
+         quran_verse_bn = excluded.quran_verse_bn,
+         beneficiary_count = excluded.beneficiary_count,
+         location_bn = excluded.location_bn,
+         status = excluded.status,
+         fund_slug = excluded.fund_slug,
+         is_featured = excluded.is_featured,
+         sort_order = excluded.sort_order,
+         updated_at = excluded.updated_at`,
+      [
+        r.id,
+        r.slug,
+        r.title_bn,
+        r.title_en,
+        r.pillar,
+        r.summary_bn,
+        r.details_bn ?? "",
+        r.quran_ref,
+        r.quran_verse_bn ?? "",
+        r.beneficiary_count ?? 0,
+        r.location_bn ?? "সারা বাংলাদেশ",
+        r.status ?? "ongoing",
+        r.fund_slug ?? "",
+        r.is_featured ?? 1,
+        r.sort_order ?? 0,
+        r.created_at,
+        r.updated_at,
+      ]
+    );
+  }
+  migrated.social_activities = activityRows.length;
+
+  // 9. donations
+  const donationRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT id, receipt_no, fund_id, fund_slug, fund_title, donor_name, donor_contact,
+            donor_email, donor_phone, amount, currency, frequency, payment_method,
+            transaction_ref, payment_status, note, member_id, created_at, updated_at
+     FROM donations ORDER BY id ASC`
+  );
+  for (const r of donationRows) {
+    await pgDb.run(
+      `INSERT INTO donations (
+         id, receipt_no, fund_id, fund_slug, fund_title, donor_name, donor_contact,
+         donor_email, donor_phone, amount, currency, frequency, payment_method,
+         transaction_ref, payment_status, note, member_id, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         payment_status = excluded.payment_status,
+         transaction_ref = excluded.transaction_ref,
+         note = excluded.note,
+         updated_at = excluded.updated_at`,
+      [
+        r.id,
+        r.receipt_no,
+        r.fund_id,
+        r.fund_slug,
+        r.fund_title,
+        r.donor_name ?? "নাম প্রকাশে অনিচ্ছুক",
+        r.donor_contact,
+        r.donor_email ?? "",
+        r.donor_phone ?? "",
+        r.amount,
+        r.currency ?? "BDT",
+        r.frequency ?? "one_time",
+        r.payment_method ?? "bkash",
+        r.transaction_ref ?? "",
+        r.payment_status ?? "pending",
+        r.note ?? "",
+        r.member_id ?? null,
+        r.created_at,
+        r.updated_at,
+      ]
+    );
+  }
+  migrated.donations = donationRows.length;
+
+  // 10. volunteers
+  const volunteerRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT id, full_name, email, phone, district, skills, role_interest,
+            availability, motivation, status, created_at, updated_at
+     FROM volunteers ORDER BY id ASC`
+  );
+  for (const r of volunteerRows) {
+    await pgDb.run(
+      `INSERT INTO volunteers (
+         id, full_name, email, phone, district, skills, role_interest,
+         availability, motivation, status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         status = excluded.status,
+         updated_at = excluded.updated_at`,
+      [
+        r.id,
+        r.full_name,
+        r.email,
+        r.phone,
+        r.district ?? "",
+        r.skills ?? "",
+        r.role_interest ?? "field_relief",
+        r.availability ?? "weekends",
+        r.motivation ?? "",
+        r.status ?? "pending",
+        r.created_at,
+        r.updated_at,
+      ]
+    );
+  }
+  migrated.volunteers = volunteerRows.length;
+
+  // Advance every BIGSERIAL sequence past the imported MAX(id)
+  for (const tbl of SUPABASE_SEQUENCE_TABLES) {
+    await pgDb.run(
+      `SELECT CASE WHEN MAX(id) IS NULL
+         THEN setval(pg_get_serial_sequence('${tbl}', 'id'), 1, false)
+         ELSE setval(pg_get_serial_sequence('${tbl}', 'id'), MAX(id), true)
+       END FROM ${tbl}`
+    );
+  }
+
+  const supabaseCounts = await collectTableCountsPg(pgDb);
+  return { migrated, supabaseCounts };
+}
+
+async function collectTableCountsPg(db: HybridDb): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const tbl of HYBRID_TABLES) {
+    try {
+      const row = await db.first<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${tbl}`);
+      counts[tbl] = Number(row?.cnt ?? 0);
+    } catch {
+      counts[tbl] = -1;
+    }
+  }
+  return counts;
+}
+
+export async function getHybridParityStatus(
+  d1: D1Database,
+  communityDb: HybridDb
+): Promise<{
+  mode: "hybrid(d1+supabase)" | "d1-only";
+  d1Counts: Record<string, number>;
+  communityCounts: Record<string, number>;
+}> {
+  const d1Counts: Record<string, number> = {};
+  for (const tbl of HYBRID_TABLES) {
+    try {
+      const row = await d1.prepare(`SELECT COUNT(*) AS cnt FROM ${tbl}`).first<{ cnt: number }>();
+      d1Counts[tbl] = Number(row?.cnt ?? 0);
+    } catch {
+      d1Counts[tbl] = -1;
+    }
+  }
+
+  const communityCounts = await collectTableCountsPg(communityDb);
+  return {
+    mode: communityDb.isPostgres ? "hybrid(d1+supabase)" : "d1-only",
+    d1Counts,
+    communityCounts,
+  };
+}

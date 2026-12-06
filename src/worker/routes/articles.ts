@@ -4,6 +4,7 @@ import type { Article, ArticleComment } from "../../shared/types";
 import { buildAutoExcerpt } from "../../shared/post-html";
 import type { AppEnv } from "../lib/auth";
 import { withEdgeCache } from "../lib/cache";
+import { getCommunityDb } from "../lib/hybrid-db";
 import {
   isD1QuotaError,
   issueMathChallenge,
@@ -65,6 +66,7 @@ articleRoutes.get("/articles", (c) =>
       WHERE is_published = 1
     `;
     const params: Array<string | number> = [];
+    const db = getCommunityDb(c);
 
     if (category && category !== "all") {
       sql += " AND category = ?";
@@ -74,23 +76,23 @@ articleRoutes.get("/articles", (c) =>
     if (q) {
       const safeToken = q.replace(/[%_]/g, " ").trim().slice(0, 14).trim() || q.slice(0, 14);
       const pattern = `%${safeToken}%`;
-      sql += " AND (title LIKE ? OR title_bn LIKE ? OR excerpt LIKE ? OR content LIKE ?)";
+      sql += ` AND (title ${db.ilike} ? OR title_bn ${db.ilike} ? OR excerpt ${db.ilike} ? OR content ${db.ilike} ?)`;
       params.push(pattern, pattern, pattern, pattern);
     }
 
     sql += " ORDER BY COALESCE(published_at, created_at) DESC LIMIT ? OFFSET ?";
     params.push(limit, offset);
 
-    const [articlesRes, categoriesRes] = await Promise.all([
-      c.env.DB.prepare(sql).bind(...params).all<Article>(),
-      c.env.DB.prepare(
+    const [articlesList, categoriesList] = await Promise.all([
+      db.all<Article>(sql, params),
+      db.all<{ category: string }>(
         "SELECT DISTINCT category FROM articles WHERE is_published = 1 ORDER BY category ASC"
-      ).all<{ category: string }>(),
+      ),
     ]);
 
     return c.json({
-      articles: articlesRes.results.map(withAutoExcerpt),
-      categories: categoriesRes.results.map((r) => r.category),
+      articles: articlesList.map(withAutoExcerpt),
+      categories: categoriesList.map((r) => r.category),
     });
   })
 );
@@ -102,11 +104,11 @@ articleRoutes.get("/articles/:slug", async (c) => {
   const isAdmin = authUser?.role === "admin";
 
   const loadArticle = async () => {
-    const article = await c.env.DB.prepare(
-      `SELECT * FROM articles WHERE slug = ? ${isAdmin ? "" : "AND is_published = 1"} LIMIT 1`
-    )
-      .bind(slug)
-      .first<Article>();
+    const db = getCommunityDb(c);
+    const article = await db.first<Article>(
+      `SELECT * FROM articles WHERE slug = ? ${isAdmin ? "" : "AND is_published = 1"} LIMIT 1`,
+      [slug]
+    );
 
     if (!article) {
       return c.json({ error: "Article not found." }, 404);
@@ -136,29 +138,27 @@ articleRoutes.get("/articles/:slug/comments", async (c) => {
   const authUser = c.get("authUser");
   const isAdmin = authUser?.role === "admin";
 
-  const article = await c.env.DB.prepare(
-    `SELECT id FROM articles WHERE slug = ? ${isAdmin ? "" : "AND is_published = 1"} LIMIT 1`
-  )
-    .bind(slug)
-    .first<{ id: number }>();
+  const db = getCommunityDb(c);
+  const article = await db.first<{ id: number }>(
+    `SELECT id FROM articles WHERE slug = ? ${isAdmin ? "" : "AND is_published = 1"} LIMIT 1`,
+    [slug]
+  );
 
   if (!article) {
     return c.json({ error: "Article not found." }, 404);
   }
 
   const [comments, challenge] = await Promise.all([
-    runWithCommentsTable(c.env.DB, async () => {
-      const { results } = await c.env.DB.prepare(
+    runWithCommentsTable(db, () =>
+      db.all<ArticleComment>(
         `SELECT id, article_id, author_name, member_id, body, status, created_at
          FROM article_comments
          WHERE article_id = ? AND status = 'approved'
          ORDER BY created_at DESC, id DESC
-         LIMIT 100`
+         LIMIT 100`,
+        [article.id]
       )
-        .bind(article.id)
-        .all<ArticleComment>();
-      return results;
-    }),
+    ),
     issueMathChallenge(c.env),
   ]);
 
@@ -206,47 +206,46 @@ articleRoutes.post("/articles/:slug/comments", async (c) => {
     return c.json({ error: errorMsg, challenge: freshChallenge }, 400);
   }
 
+  const db = getCommunityDb(c);
   const authUser = c.get("authUser");
-  const article = await c.env.DB.prepare(
-    `SELECT id FROM articles WHERE slug = ? ${authUser?.role === "admin" ? "" : "AND is_published = 1"} LIMIT 1`
-  )
-    .bind(slug)
-    .first<{ id: number }>();
+  const article = await db.first<{ id: number }>(
+    `SELECT id FROM articles WHERE slug = ? ${authUser?.role === "admin" ? "" : "AND is_published = 1"} LIMIT 1`,
+    [slug]
+  );
 
   if (!article) {
     return c.json({ error: "Article not found." }, 404);
   }
 
   try {
-    const inserted = await runWithCommentsTable(c.env.DB, async () => {
-      const res = await c.env.DB.prepare(
+    const inserted = await runWithCommentsTable(db, async () => {
+      const newId = await db.insertReturningId(
         `INSERT INTO article_comments (
-           article_id, author_name, author_email, member_id, body, status, challenge_nonce
-         ) VALUES (?, ?, ?, ?, ?, 'approved', ?)`
-      )
-        .bind(
+           article_id, author_name, author_email, member_id, body, status, challenge_nonce, created_at
+         ) VALUES (?, ?, ?, ?, ?, 'approved', ?, ?)`,
+        [
           article.id,
           d.author_name,
           d.author_email,
           authUser?.memberId ?? null,
           d.body,
-          challengeCheck.nonce
-        )
-        .run();
+          challengeCheck.nonce,
+          db.now(),
+        ]
+      );
 
-      return c.env.DB.prepare(
+      return db.first<ArticleComment>(
         `SELECT id, article_id, author_name, member_id, body, status, created_at
-         FROM article_comments WHERE id = ?`
-      )
-        .bind(Number(res.meta.last_row_id))
-        .first<ArticleComment>();
+         FROM article_comments WHERE id = ?`,
+        [newId]
+      );
     });
 
     const nextChallenge = await issueMathChallenge(c.env);
     return c.json({ comment: inserted, challenge: nextChallenge }, 201);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err ?? "");
-    if (/unique\s+constraint|challenge_nonce/i.test(msg)) {
+    if (/unique\s+constraint|duplicate\s+key|challenge_nonce|23505/i.test(msg)) {
       const freshChallenge = await issueMathChallenge(c.env);
       return c.json(
         {

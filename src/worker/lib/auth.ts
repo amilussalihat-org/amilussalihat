@@ -1,7 +1,9 @@
 import type { Context, Next } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
+import type { Sql } from "postgres";
 import type { MemberProfile, MemberRole } from "../../shared/types";
 import { parsePersonalSettingsJson } from "../../shared/personal-settings";
+import { getCommunityDb, type HybridDb } from "./hybrid-db";
 import {
   base64UrlToUtf8,
   generateOpaqueToken,
@@ -26,6 +28,7 @@ export interface AppEnv {
   Bindings: Env;
   Variables: {
     authUser: AuthSession | null;
+    hybridPgSql?: Sql | null;
   };
 }
 
@@ -141,24 +144,25 @@ export async function createSession(
     maxAge: SESSION_TTL_SECONDS,
   });
 
-  // Best-effort D1 session audit log (never block sign-in if D1 daily write quota is exhausted)
+  // Best-effort session audit log in active community DB (never block sign-in on transient errors)
   try {
+    const db = getCommunityDb(c);
     const sessionIdHash = await sha256Hex(`${sid}:${secret}`);
-    await c.env.DB.prepare(
-      `INSERT INTO sessions (id, member_id, email, full_name, role, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    )
-      .bind(
+    await db.run(
+      `INSERT INTO sessions (id, member_id, email, full_name, role, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
         sessionIdHash,
         user.memberId,
         user.email,
         user.fullName,
         user.role,
-        new Date(expiresMs).toISOString()
-      )
-      .run();
+        new Date(expiresMs).toISOString(),
+        db.now(),
+      ]
+    );
   } catch {
-    // Stateless HMAC cookie already authenticates user cleanly without D1 row write
+    // Stateless HMAC cookie already authenticates user cleanly without session row write
   }
 }
 
@@ -169,13 +173,14 @@ export async function destroySession(c: Context<AppEnv>): Promise<void> {
 
   if (rawToken) {
     try {
+      const db = getCommunityDb(c);
       const secret = resolveSessionSecret(c.env);
       const signed = await decodeSignedToken(rawToken, secret);
       const sessionKey = signed ? signed.sid : rawToken;
       const sessionIdHash = await sha256Hex(`${sessionKey}:${secret}`);
-      await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(sessionIdHash).run();
+      await db.run("DELETE FROM sessions WHERE id = ?", [sessionIdHash]);
     } catch {
-      // Ignore D1 quota/network failures so cookie revocation always returns 200 OK
+      // Ignore network/quota failures so cookie revocation always returns 200 OK
     }
   }
 }
@@ -202,23 +207,23 @@ export async function attachSessionMiddleware(c: Context<AppEnv>, next: Next): P
         clearSessionCookie(c);
       }
     } else {
-      // 2. Legacy opaque cookie fallback (read-only lookup in D1 sessions)
+      // 2. Legacy opaque cookie fallback (read-only lookup in sessions)
+      const db = getCommunityDb(c);
       const legacySecret = c.env.SESSION_SECRET ?? "";
       const sessionIdHash = await sha256Hex(`${rawToken}:${legacySecret}`);
-      const row = await c.env.DB.prepare(
+      const row = await db.first<{
+        id: string;
+        member_id: number | null;
+        email: string;
+        full_name: string;
+        role: MemberRole;
+        expires_at: string;
+      }>(
         `SELECT id, member_id, email, full_name, role, expires_at
          FROM sessions
-         WHERE id = ?`
-      )
-        .bind(sessionIdHash)
-        .first<{
-          id: string;
-          member_id: number | null;
-          email: string;
-          full_name: string;
-          role: MemberRole;
-          expires_at: string;
-        }>();
+         WHERE id = ?`,
+        [sessionIdHash]
+      );
 
       if (row && Date.parse(row.expires_at) > Date.now()) {
         c.set("authUser", {
@@ -231,7 +236,7 @@ export async function attachSessionMiddleware(c: Context<AppEnv>, next: Next): P
       } else if (row) {
         clearSessionCookie(c);
         try {
-          await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(row.id).run();
+          await db.run("DELETE FROM sessions WHERE id = ?", [row.id]);
         } catch {
           // Non-fatal cleanup
         }
@@ -274,39 +279,35 @@ function mapMemberProfileRow(row: MemberProfileDbRow): MemberProfile {
 }
 
 async function queryMemberRowWithSettings(
-  db: D1Database,
+  db: HybridDb,
   whereSql: "id = ?" | "email = ?",
   bindValue: number | string
 ): Promise<MemberProfileDbRow | null> {
   try {
-    return await db
-      .prepare(
-        `SELECT id, email, full_name, role, membership_tier, membership_status,
-                billing_provider, bio, preferred_reading_mode, personal_settings_json,
-                last_login_at, created_at
-         FROM members WHERE ${whereSql} LIMIT 1`
-      )
-      .bind(bindValue)
-      .first<MemberProfileDbRow>();
+    return await db.first<MemberProfileDbRow>(
+      `SELECT id, email, full_name, role, membership_tier, membership_status,
+              billing_provider, bio, preferred_reading_mode, personal_settings_json,
+              last_login_at, created_at
+       FROM members WHERE ${whereSql} LIMIT 1`,
+      [bindValue]
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (!msg.includes("personal_settings_json")) {
       throw err;
     }
-    return await db
-      .prepare(
-        `SELECT id, email, full_name, role, membership_tier, membership_status,
-                billing_provider, bio, preferred_reading_mode,
-                last_login_at, created_at
-         FROM members WHERE ${whereSql} LIMIT 1`
-      )
-      .bind(bindValue)
-      .first<MemberProfileDbRow>();
+    return await db.first<MemberProfileDbRow>(
+      `SELECT id, email, full_name, role, membership_tier, membership_status,
+              billing_provider, bio, preferred_reading_mode,
+              last_login_at, created_at
+       FROM members WHERE ${whereSql} LIMIT 1`,
+      [bindValue]
+    );
   }
 }
 
 export async function getMemberProfileForSession(
-  db: D1Database,
+  db: HybridDb,
   session: AuthSession
 ): Promise<MemberProfile> {
   if (session.memberId !== null) {

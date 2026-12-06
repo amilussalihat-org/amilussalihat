@@ -18,6 +18,13 @@ database_name = "amilussalihat"
 database_id = "80816053-c7ce-41cb-9ac4-918b6f25a5c9"
 migrations_dir = "migrations"
 
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "bc671a6793cd44a3b357e7178de97d64"
+
+[placement]
+mode = "smart"
+
 [observability]
 enabled = true
 
@@ -34,6 +41,7 @@ APP_NAME = "আমিলুস সালিহাত"
 APP_SUBTITLE = "Amilus Salihat"
 APP_URL = "https://amilussalihat.org"
 AUTO_HYDRATE_QURAN = "false"
+HYBRID_POSTGRES_ENABLED = "true"
 ENVIRONMENT = "production"
 
 # Secrets (NEVER commit secrets here — set via `wrangler secret put` or `.dev.vars` locally):

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { DonationFund, DonationRecord, SocialActivity } from "../../shared/types";
 import type { AppEnv } from "../lib/auth";
 import { withEdgeCache } from "../lib/cache";
+import { getCommunityDb } from "../lib/hybrid-db";
 
 export const welfareRoutes = new Hono<AppEnv>();
 
@@ -76,28 +77,28 @@ welfareRoutes.get("/funds", (c) =>
       params.push(category);
     }
 
-    const [fundsRes, summaryRow] = await Promise.all([
-      c.env.DB.prepare(
-        `SELECT * FROM donation_funds WHERE ${conditions.join(" AND ")} ORDER BY sort_order ASC, id ASC`
-      )
-        .bind(...params)
-        .all<DonationFund>(),
-      c.env.DB.prepare(
+    const db = getCommunityDb(c);
+    const [funds, summaryRow] = await Promise.all([
+      db.all<DonationFund>(
+        `SELECT * FROM donation_funds WHERE ${conditions.join(" AND ")} ORDER BY sort_order ASC, id ASC`,
+        params
+      ),
+      db.first<{
+        total_raised: number;
+        active_funds_count: number;
+        verified_donations_count: number;
+      }>(
         `SELECT
            COALESCE(SUM(raised_amount), 0) AS total_raised,
            COUNT(*) AS active_funds_count,
            (SELECT COUNT(*) FROM donations WHERE payment_status = 'verified') AS verified_donations_count
          FROM donation_funds
          WHERE is_active = 1`
-      ).first<{
-        total_raised: number;
-        active_funds_count: number;
-        verified_donations_count: number;
-      }>(),
+      ),
     ]);
 
     return c.json({
-      funds: fundsRes.results,
+      funds,
       summary: summaryRow ?? {
         total_raised: 0,
         active_funds_count: 0,
@@ -111,21 +112,20 @@ welfareRoutes.get("/funds", (c) =>
 welfareRoutes.get("/funds/:slug", (c) =>
   withEdgeCache(c, 300, async () => {
     const slug = c.req.param("slug");
-    const fund = await c.env.DB.prepare(
-      "SELECT * FROM donation_funds WHERE slug = ? AND is_active = 1"
-    )
-      .bind(slug)
-      .first<DonationFund>();
+    const db = getCommunityDb(c);
+    const fund = await db.first<DonationFund>(
+      "SELECT * FROM donation_funds WHERE slug = ? AND is_active = 1",
+      [slug]
+    );
 
     if (!fund) {
       return c.json({ error: "তহবিলটি পাওয়া যায়নি।" }, 404);
     }
 
-    const { results: relatedActivities } = await c.env.DB.prepare(
-      "SELECT * FROM social_activities WHERE fund_slug = ? ORDER BY sort_order ASC, id ASC"
-    )
-      .bind(slug)
-      .all<SocialActivity>();
+    const relatedActivities = await db.all<SocialActivity>(
+      "SELECT * FROM social_activities WHERE fund_slug = ? ORDER BY sort_order ASC, id ASC",
+      [slug]
+    );
 
     return c.json({ fund, relatedActivities });
   })
@@ -148,13 +148,13 @@ welfareRoutes.get("/activities", (c) =>
       conditions.push("is_featured = 1");
     }
 
-    const { results } = await c.env.DB.prepare(
-      `SELECT * FROM social_activities WHERE ${conditions.join(" AND ")} ORDER BY sort_order ASC, id ASC`
-    )
-      .bind(...params)
-      .all<SocialActivity>();
+    const db = getCommunityDb(c);
+    const activities = await db.all<SocialActivity>(
+      `SELECT * FROM social_activities WHERE ${conditions.join(" AND ")} ORDER BY sort_order ASC, id ASC`,
+      params
+    );
 
-    return c.json({ activities: results });
+    return c.json({ activities });
   })
 );
 
@@ -170,13 +170,16 @@ welfareRoutes.post("/donations", async (c) => {
   }
 
   const d = parsed.data;
+  const db = getCommunityDb(c);
   const fund = d.fund_id
-    ? await c.env.DB.prepare("SELECT * FROM donation_funds WHERE id = ? AND is_active = 1")
-        .bind(d.fund_id)
-        .first<DonationFund>()
-    : await c.env.DB.prepare("SELECT * FROM donation_funds WHERE slug = ? AND is_active = 1")
-        .bind(d.fund_slug ?? "")
-        .first<DonationFund>();
+    ? await db.first<DonationFund>(
+        "SELECT * FROM donation_funds WHERE id = ? AND is_active = 1",
+        [d.fund_id]
+      )
+    : await db.first<DonationFund>(
+        "SELECT * FROM donation_funds WHERE slug = ? AND is_active = 1",
+        [d.fund_slug ?? ""]
+      );
 
   if (!fund) {
     return c.json({ error: "নির্বাচিত তহবিলটি সক্রিয় নয় বা পাওয়া যায়নি।" }, 404);
@@ -189,16 +192,16 @@ welfareRoutes.post("/donations", async (c) => {
   const donorName = d.donor_name.trim() || "নাম প্রকাশে অনিচ্ছুক";
   const authUser = c.get("authUser");
   const receiptNo = generateReceiptNumber();
+  const nowIso = db.now();
 
-  const insertRes = await c.env.DB.prepare(
+  const donationId = await db.insertReturningId(
     `INSERT INTO donations (
        receipt_no, fund_id, fund_slug, fund_title,
        donor_name, donor_contact, donor_email, donor_phone,
        amount, currency, frequency, payment_method,
-       transaction_ref, payment_status, note, member_id
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'BDT', ?, ?, ?, 'pending', ?, ?)`
-  )
-    .bind(
+       transaction_ref, payment_status, note, member_id, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'BDT', ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+    [
       receiptNo,
       fund.id,
       fund.slug,
@@ -212,13 +215,15 @@ welfareRoutes.post("/donations", async (c) => {
       d.payment_method,
       d.transaction_ref,
       d.note,
-      authUser?.memberId ?? null
-    )
-    .run();
+      authUser?.memberId ?? null,
+      nowIso,
+      nowIso,
+    ]
+  );
 
-  const donation = await c.env.DB.prepare("SELECT * FROM donations WHERE id = ?")
-    .bind(Number(insertRes.meta.last_row_id))
-    .first<DonationRecord>();
+  const donation = await db.first<DonationRecord>("SELECT * FROM donations WHERE id = ?", [
+    donationId,
+  ]);
 
   return c.json(
     {
@@ -238,21 +243,21 @@ welfareRoutes.get("/donations/lookup", async (c) => {
   }
 
   const normalized = contact.toLowerCase();
-  const { results } = await c.env.DB.prepare(
+  const db = getCommunityDb(c);
+  const donations = await db.all<Partial<DonationRecord>>(
     `SELECT receipt_no, fund_slug, fund_title, amount, currency, frequency,
             payment_method, transaction_ref, payment_status, created_at
      FROM donations
      WHERE LOWER(donor_contact) = ? OR LOWER(donor_email) = ? OR donor_phone = ?
      ORDER BY created_at DESC
-     LIMIT 50`
-  )
-    .bind(normalized, normalized, contact)
-    .all<Partial<DonationRecord>>();
+     LIMIT 50`,
+    [normalized, normalized, contact]
+  );
 
-  return c.json({ donations: results });
+  return c.json({ donations });
 });
 
-// POST /api/volunteers - Register volunteer application in D1
+// POST /api/volunteers - Register volunteer application
 welfareRoutes.post("/volunteers", async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = createVolunteerSchema.safeParse(body);
@@ -264,12 +269,13 @@ welfareRoutes.post("/volunteers", async (c) => {
   }
 
   const v = parsed.data;
-  const res = await c.env.DB.prepare(
+  const db = getCommunityDb(c);
+  const nowIso = db.now();
+  const id = await db.insertReturningId(
     `INSERT INTO volunteers (
-       full_name, email, phone, district, skills, role_interest, availability, motivation, status
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
-  )
-    .bind(
+       full_name, email, phone, district, skills, role_interest, availability, motivation, status, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+    [
       v.full_name,
       v.email.toLowerCase(),
       v.phone,
@@ -277,14 +283,16 @@ welfareRoutes.post("/volunteers", async (c) => {
       v.skills,
       v.role_interest,
       v.availability,
-      v.motivation
-    )
-    .run();
+      v.motivation,
+      nowIso,
+      nowIso,
+    ]
+  );
 
   return c.json(
     {
-      id: Number(res.meta.last_row_id),
-      message: "জাযাকাল্লাহু খাইরান! স্বেচ্ছাসেবক হিসেবে আপনার আবেদন D1-এ গৃহীত হয়েছে।",
+      id,
+      message: "জাযাকাল্লাহু খাইরান! স্বেচ্ছাসেবক হিসেবে আপনার আবেদন সফলভাবে গৃহীত হয়েছে।",
     },
     201
   );

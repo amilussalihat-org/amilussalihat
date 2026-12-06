@@ -9,6 +9,7 @@ import {
 } from "../../shared/quran-overlay";
 import type { AppEnv } from "../lib/auth";
 import { withEdgeCache } from "../lib/cache";
+import { getCommunityDb } from "../lib/hybrid-db";
 import {
   isMissingTableError,
   loadActiveTranslationSources,
@@ -340,25 +341,25 @@ quranRoutes.get("/search", (c) =>
               .all();
           });
 
-    const [surahsRes, ayahsRes, articlesRes] = await Promise.all([
+    const communityDb = getCommunityDb(c);
+    const [surahsRes, ayahsRes, articleResults] = await Promise.all([
       surahsPromise,
       ayahsPromise,
-      c.env.DB.prepare(
+      communityDb.all(
         `SELECT id, slug, title, title_bn, excerpt, category, published_at
          FROM articles
          WHERE is_published = 1
-           AND (title LIKE ? OR title_bn LIKE ? OR excerpt LIKE ? OR content LIKE ? OR category LIKE ?)
+           AND (title ${communityDb.ilike} ? OR title_bn ${communityDb.ilike} ? OR excerpt ${communityDb.ilike} ? OR content ${communityDb.ilike} ? OR category ${communityDb.ilike} ?)
          ORDER BY published_at DESC
-         LIMIT 10`
-      )
-        .bind(pattern, pattern, pattern, pattern, pattern)
-        .all(),
+         LIMIT 10`,
+        [pattern, pattern, pattern, pattern, pattern]
+      ),
     ]);
 
     return c.json({
       surahs: surahsRes.results,
       ayahs: ayahsRes.results,
-      articles: articlesRes.results,
+      articles: articleResults,
     });
   })
 );
