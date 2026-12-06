@@ -11,6 +11,7 @@ import { ArticlesPage } from "./pages/ArticlesPage";
 import { DonatePage } from "./pages/DonatePage";
 import { HomePage } from "./pages/HomePage";
 import { MembershipPage } from "./pages/MembershipPage";
+import { ProfilePage } from "./pages/ProfilePage";
 import { QuranDirectoryPage } from "./pages/QuranDirectoryPage";
 import { SurahPage } from "./pages/SurahPage";
 
@@ -43,6 +44,7 @@ export function App() {
               <Route path="/donate/:slug" element={<DonatePage />} />
               <Route path="/get-involved" element={<MembershipPage />} />
               <Route path="/membership" element={<MembershipPage />} />
+              <Route path="/profile" element={<ProfilePage />} />
               <Route path="/articles" element={<ArticlesPage />} />
               <Route path="/articles/:slug" element={<ArticleDetailPage />} />
               <Route path="/admin" element={<AdminPage />} />

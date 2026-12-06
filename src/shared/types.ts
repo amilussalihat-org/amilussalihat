@@ -1,4 +1,5 @@
 export type SiteLanguage = "bn" | "en";
+export type SiteTheme = "light" | "dark";
 export type RevelationPlace = "makkah" | "madinah";
 export type MemberRole = "member" | "admin";
 export type MembershipTier = "free" | "supporter" | "patron";
@@ -141,6 +142,14 @@ export interface Subscriber {
   updated_at: string;
 }
 
+export interface UserPersonalSettings {
+  theme?: SiteTheme;
+  lang?: SiteLanguage;
+  reciterId?: string;
+  readingPrefs?: Partial<ReadingPreferences>;
+  updated_at?: string;
+}
+
 export interface MemberProfile {
   id: number | null;
   email: string;
@@ -151,6 +160,7 @@ export interface MemberProfile {
   billing_provider?: string | null;
   bio?: string;
   preferred_reading_mode?: string;
+  personal_settings?: UserPersonalSettings;
   last_login_at?: string | null;
   created_at?: string;
 }

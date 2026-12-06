@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Sun,
   UserCheck,
+  UserCircle2,
   Users,
   X,
 } from "lucide-react";
@@ -331,6 +332,17 @@ export function Header() {
 
                     <div className="mt-1 space-y-1">
                       <Link
+                        to="/profile"
+                        role="menuitem"
+                        onClick={() => setUserMenuOpen(false)}
+                        className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-700/10 dark:text-[#E0CEBA] dark:hover:bg-white/10 transition-colors"
+                      >
+                        <UserCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        <span className="font-bengali">
+                          {t("প্রোফাইল ও পার্সোনাল সেটিংস", "My Profile & Settings")}
+                        </span>
+                      </Link>
+                      <Link
                         to="/get-involved"
                         role="menuitem"
                         onClick={() => setUserMenuOpen(false)}
@@ -338,7 +350,7 @@ export function Header() {
                       >
                         <Users className="h-3.5 w-3.5 shrink-0" />
                         <span className="font-bengali">
-                          {t("যুক্ত হোন ও প্রোফাইল", "Join & Profile")}
+                          {t("যুক্ত হোন ও স্বেচ্ছাসেবা", "Get Involved & Volunteer")}
                         </span>
                       </Link>
 
@@ -389,12 +401,12 @@ export function Header() {
             {user ? (
               <div className="flex items-center gap-1.5" data-testid="mobile-topbar-auth-group">
                 <Link
-                  to="/get-involved"
-                  aria-label={t("প্রোফাইল", "Account Profile")}
+                  to="/profile"
+                  aria-label={t("প্রোফাইল ও পার্সোনাল সেটিংস", "My Profile & Personal Settings")}
                   title={`${user.full_name} (${user.role})`}
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-600/30 bg-emerald-700/10 px-2.5 text-xs font-semibold text-emerald-800 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]"
                 >
-                  <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                  <UserCircle2 className="h-3.5 w-3.5 shrink-0" />
                   <span className="max-w-[78px] truncate">{user.full_name.split(" ")[0]}</span>
                 </Link>
                 <button
@@ -516,21 +528,26 @@ export function Header() {
       >
         <div className="mx-auto flex h-full w-full max-w-md items-center justify-around">
           <Link
-            to={user ? "/get-involved" : getAuthLoginTarget(location.pathname, location.search)}
+            to={user ? "/profile" : getAuthLoginTarget(location.pathname, location.search)}
             onClick={() => {
               setMobileOpen(false);
               setMobileSettingsOpen(false);
             }}
-            aria-label={user ? t("সদস্য প্রোফাইল", "Member Account") : t("লগইন করুন", "Sign In")}
-            title={user ? t("সদস্য প্রোফাইল", "Member Account") : t("লগইন করুন", "Sign In")}
+            aria-label={
+              user ? t("প্রোফাইল ও পার্সোনাল সেটিংস", "My Profile & Settings") : t("লগইন করুন", "Sign In")
+            }
+            title={
+              user ? t("প্রোফাইল ও পার্সোনাল সেটিংস", "My Profile & Settings") : t("লগইন করুন", "Sign In")
+            }
             data-testid="mobile-bottom-auth"
+            data-auth-state={user ? "profile" : "login"}
             className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 ${
-              location.pathname === "/get-involved" && !mobileOpen && !mobileSettingsOpen
+              location.pathname === "/profile" && !mobileOpen && !mobileSettingsOpen
                 ? "btn-logo shadow-sm"
                 : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
             }`}
           >
-            {user ? <UserCheck className="h-5 w-5" /> : <LogIn className="h-5 w-5" />}
+            {user ? <UserCircle2 className="h-5 w-5" /> : <LogIn className="h-5 w-5" />}
           </Link>
 
           <button
@@ -645,6 +662,16 @@ export function Header() {
               <div className="space-y-1">
                 {[
                   { to: "/", icon: Home, bn: "হোম", en: "Home", end: true },
+                  ...(user
+                    ? [
+                        {
+                          to: "/profile",
+                          icon: UserCircle2,
+                          bn: "আমার প্রোফাইল ও সেটিংস",
+                          en: "My Profile & Settings",
+                        },
+                      ]
+                    : []),
                   { to: "/quran", icon: BookOpen, bn: "কুরআন অধ্যয়ন (১১৪ সূরা)", en: "Study Al-Quran (114 Surahs)" },
                   { to: "/activities", icon: Compass, bn: "সামাজিক কার্যক্রম", en: "Social Activities" },
                   { to: "/donate", icon: HeartHandshake, bn: "অনুদান ও তহবিল", en: "Donate & Funds" },
@@ -766,8 +793,18 @@ export function Header() {
             </div>
 
             <div className="space-y-2 border-t border-[var(--border-soft)] pt-3 text-xs">
-              <div className="font-semibold text-[var(--text-primary)]">
-                {t("কুরআন রিডার পছন্দসমূহ", "Quran Reader Options")}
+              <div className="font-semibold text-[var(--text-primary)] flex items-center justify-between gap-2">
+                <span>{t("কুরআন রিডার পছন্দসমূহ", "Quran Reader Options")}</span>
+                {user && (
+                  <Link
+                    to="/profile"
+                    onClick={() => setMobileSettingsOpen(false)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-700/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]"
+                  >
+                    <UserCircle2 className="h-3.5 w-3.5" />
+                    <span>{t("সব পার্সোনাল সেটিংস", "All Personal Settings")}</span>
+                  </Link>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {[

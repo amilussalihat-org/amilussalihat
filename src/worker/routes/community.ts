@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { MemberBookmark } from "../../shared/types";
+import type { MemberBookmark, UserPersonalSettings } from "../../shared/types";
+import {
+  mergeUserPersonalSettings,
+  parsePersonalSettingsJson,
+  sanitizeUserPersonalSettings,
+} from "../../shared/personal-settings";
 import {
   type AppEnv,
   createSession,
@@ -38,6 +43,13 @@ const profileUpdateSchema = z.object({
   bio: z.string().trim().max(500).optional(),
   preferred_reading_mode: z.string().trim().max(40).optional(),
   membership_tier: z.enum(["free", "supporter", "patron"]).optional(),
+});
+
+const personalSettingsPatchSchema = z.object({
+  theme: z.enum(["light", "dark"]).optional(),
+  lang: z.enum(["bn", "en"]).optional(),
+  reciterId: z.string().trim().min(1).max(80).optional(),
+  readingPrefs: z.record(z.string(), z.unknown()).optional(),
 });
 
 const bookmarkSchema = z.object({
@@ -303,10 +315,43 @@ communityRoutes.get("/auth/me", async (c) => {
   return c.json({ user });
 });
 
+async function resolveOrProvisionMemberId(
+  db: D1Database,
+  authUser: { memberId: number | null; email: string; fullName: string; role: "member" | "admin" },
+  provisionIfMissing = false
+): Promise<number | null> {
+  if (authUser.memberId !== null) return authUser.memberId;
+
+  const emailLower = authUser.email.toLowerCase();
+  const existing = await db
+    .prepare("SELECT id FROM members WHERE email = ? LIMIT 1")
+    .bind(emailLower)
+    .first<{ id: number }>();
+  if (existing) return existing.id;
+
+  if (!provisionIfMissing) return null;
+
+  const inserted = await db
+    .prepare(
+      `INSERT INTO members (email, full_name, password_hash, role, membership_tier, membership_status, last_login_at)
+       VALUES (?, ?, '__env_admin__', ?, 'patron', 'active', datetime('now'))
+       ON CONFLICT(email) DO UPDATE SET updated_at = datetime('now')
+       RETURNING id`
+    )
+    .bind(emailLower, authUser.fullName || "Administrator", authUser.role)
+    .first<{ id: number }>();
+
+  return inserted?.id ?? null;
+}
+
 // PATCH /api/member/profile - Update authenticated member profile / tier preference
 communityRoutes.patch("/member/profile", requireAuth, async (c) => {
   const authUser = c.get("authUser");
-  if (!authUser || authUser.memberId === null) {
+  if (!authUser) {
+    return c.json({ error: "Authentication required." }, 401);
+  }
+  const memberId = await resolveOrProvisionMemberId(c.env.DB, authUser, authUser.role === "admin");
+  if (memberId === null) {
     return c.json({ error: "Profile editing is available for registered D1 member accounts." }, 400);
   }
 
@@ -340,7 +385,7 @@ communityRoutes.patch("/member/profile", requireAuth, async (c) => {
 
   if (updates.length > 0) {
     updates.push("updated_at = datetime('now')");
-    params.push(authUser.memberId);
+    params.push(memberId);
     await c.env.DB.prepare(`UPDATE members SET ${updates.join(", ")} WHERE id = ?`)
       .bind(...params)
       .run();
@@ -350,10 +395,69 @@ communityRoutes.patch("/member/profile", requireAuth, async (c) => {
   return c.json({ user });
 });
 
+// PUT /api/member/settings - Persist authenticated member personal settings in D1
+communityRoutes.put("/member/settings", requireAuth, async (c) => {
+  setNoStoreAuthHeaders(c);
+  const authUser = c.get("authUser");
+  if (!authUser) {
+    return c.json({ error: "Authentication required." }, 401);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = personalSettingsPatchSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid personal settings payload." },
+      400
+    );
+  }
+
+  const cleanPatch: UserPersonalSettings = sanitizeUserPersonalSettings(parsed.data);
+  const memberId = await resolveOrProvisionMemberId(c.env.DB, authUser, true);
+  if (memberId === null) {
+    return c.json({ error: "Could not resolve member account." }, 400);
+  }
+
+  const targetRow = await c.env.DB.prepare(
+    "SELECT id, personal_settings_json FROM members WHERE id = ? LIMIT 1"
+  )
+    .bind(memberId)
+    .first<{ id: number; personal_settings_json?: string | null }>();
+
+  const existing = parsePersonalSettingsJson(targetRow?.personal_settings_json);
+  const merged = mergeUserPersonalSettings(existing, {
+    ...cleanPatch,
+    updated_at: new Date().toISOString(),
+  });
+  const serialized = JSON.stringify(merged);
+  const modePatch = merged.readingPrefs?.readingMode;
+
+  if (modePatch) {
+    await c.env.DB.prepare(
+      "UPDATE members SET personal_settings_json = ?, preferred_reading_mode = ?, updated_at = datetime('now') WHERE id = ?"
+    )
+      .bind(serialized, modePatch, memberId)
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      "UPDATE members SET personal_settings_json = ?, updated_at = datetime('now') WHERE id = ?"
+    )
+      .bind(serialized, memberId)
+      .run();
+  }
+
+  const user = await getMemberProfileForSession(c.env.DB, authUser);
+  return c.json({ personal_settings: merged, user });
+});
+
 // Member Bookmarks (Cloudflare D1 synced)
 communityRoutes.get("/member/bookmarks", requireAuth, async (c) => {
   const authUser = c.get("authUser");
-  if (!authUser || authUser.memberId === null) {
+  if (!authUser) {
+    return c.json({ bookmarks: [] });
+  }
+  const memberId = await resolveOrProvisionMemberId(c.env.DB, authUser, false);
+  if (memberId === null) {
     return c.json({ bookmarks: [] });
   }
   const { results } = await c.env.DB.prepare(
@@ -362,7 +466,7 @@ communityRoutes.get("/member/bookmarks", requireAuth, async (c) => {
      WHERE member_id = ?
      ORDER BY created_at DESC`
   )
-    .bind(authUser.memberId)
+    .bind(memberId)
     .all<MemberBookmark>();
 
   return c.json({ bookmarks: results });
@@ -370,7 +474,11 @@ communityRoutes.get("/member/bookmarks", requireAuth, async (c) => {
 
 communityRoutes.post("/member/bookmarks", requireAuth, async (c) => {
   const authUser = c.get("authUser");
-  if (!authUser || authUser.memberId === null) {
+  if (!authUser) {
+    return c.json({ error: "Member account required to save D1 bookmarks." }, 400);
+  }
+  const memberId = await resolveOrProvisionMemberId(c.env.DB, authUser, true);
+  if (memberId === null) {
     return c.json({ error: "Member account required to save D1 bookmarks." }, 400);
   }
 
@@ -386,7 +494,7 @@ communityRoutes.post("/member/bookmarks", requireAuth, async (c) => {
      ON CONFLICT(member_id, verse_key) DO UPDATE SET note = excluded.note`
   )
     .bind(
-      authUser.memberId,
+      memberId,
       parsed.data.surah_number,
       parsed.data.ayah_number,
       parsed.data.verse_key,
@@ -397,7 +505,7 @@ communityRoutes.post("/member/bookmarks", requireAuth, async (c) => {
   const { results } = await c.env.DB.prepare(
     "SELECT id, surah_number, ayah_number, verse_key, note, created_at FROM member_bookmarks WHERE member_id = ? ORDER BY created_at DESC"
   )
-    .bind(authUser.memberId)
+    .bind(memberId)
     .all<MemberBookmark>();
 
   return c.json({ bookmarks: results }, 201);
@@ -405,12 +513,16 @@ communityRoutes.post("/member/bookmarks", requireAuth, async (c) => {
 
 communityRoutes.delete("/member/bookmarks/:verseKey", requireAuth, async (c) => {
   const authUser = c.get("authUser");
-  if (!authUser || authUser.memberId === null) {
+  if (!authUser) {
+    return c.json({ ok: true });
+  }
+  const memberId = await resolveOrProvisionMemberId(c.env.DB, authUser, false);
+  if (memberId === null) {
     return c.json({ ok: true });
   }
   const verseKey = c.req.param("verseKey");
   await c.env.DB.prepare("DELETE FROM member_bookmarks WHERE member_id = ? AND verse_key = ?")
-    .bind(authUser.memberId, verseKey)
+    .bind(memberId, verseKey)
     .run();
 
   return c.json({ ok: true });

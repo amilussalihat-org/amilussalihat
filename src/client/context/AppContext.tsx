@@ -1,35 +1,191 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import type { MemberProfile, ReadingPreferences, SiteLanguage } from "../../shared/types";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import type {
+  MemberProfile,
+  ReadingPreferences,
+  SiteLanguage,
+  SiteTheme,
+  UserPersonalSettings,
+} from "../../shared/types";
+import {
+  DEFAULT_READING_PREFS,
+  mergeUserPersonalSettings,
+  normalizeReadingPrefs,
+  sanitizeUserPersonalSettings,
+} from "../../shared/personal-settings";
 import { apiFetch } from "../lib/api";
+import { DEFAULT_RECITER_ID, QURAN_RECITERS } from "../lib/quran-audio";
 
-type Theme = "light" | "dark";
+const THEME_STORAGE_KEY = "amilus_theme_v3";
+const LANG_STORAGE_KEY = "amilus_lang";
+const READING_PREFS_STORAGE_KEY = "amilus_reading_prefs";
+const RECITER_STORAGE_KEY = "amilus_reciter";
+const ACTIVE_USER_EMAIL_KEY = "amilus_active_user_email";
+const GUEST_SNAPSHOT_KEY = "amilus_guest_snapshot_v1";
+const EDITORIAL_MIGRATED_KEY = "amilus_editorial_sources_v2";
 
-const DEFAULT_READING_PREFS: ReadingPreferences = {
-  showWordByWord: true,
-  showTransliteration: true,
-  showTransliterationBn: true,
-  showBengaliTranslation: true,
-  showEnglishTranslation: true,
-  showWordMeaningBn: true,
-  showWordMeaningEn: true,
-  showTafsir: true,
-  selectedTafsirSources: ["amilus_tafsir", "ibn_kathir", "jalalayn"],
-  selectedBnTranslations: ["amilus_bn", "taisirul", "mujibur"],
-  selectedEnTranslations: ["amilus_en", "saheeh", "haleem"],
-  arabicFontScale: 1,
-  transliterationFontScale: 1,
-  translationFontScale: 1,
-  tafsirFontScale: 1,
-  readingMode: "verse-by-verse",
-};
+interface StoredSettingsBundle {
+  theme: SiteTheme;
+  lang: SiteLanguage;
+  reciterId: string;
+  readingPrefs: ReadingPreferences;
+}
+
+function validReciterOrDefault(id: unknown): string {
+  if (typeof id === "string" && QURAN_RECITERS.some((r) => r.id === id)) {
+    return id;
+  }
+  return DEFAULT_RECITER_ID;
+}
+
+function readGuestOrActiveStorage(): StoredSettingsBundle {
+  let theme: SiteTheme = "light";
+  let lang: SiteLanguage = "bn";
+  let reciterId = DEFAULT_RECITER_ID;
+  let readingPrefs = DEFAULT_READING_PREFS;
+
+  try {
+    const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+    if (savedTheme === "dark" || savedTheme === "light") {
+      theme = savedTheme;
+    } else if (typeof document !== "undefined") {
+      theme = document.documentElement.classList.contains("dark") ? "dark" : "light";
+    }
+
+    const savedLang = localStorage.getItem(LANG_STORAGE_KEY);
+    if (savedLang === "en" || savedLang === "bn") {
+      lang = savedLang;
+    } else if (typeof document !== "undefined" && document.documentElement.lang === "en") {
+      lang = "en";
+    }
+
+    reciterId = validReciterOrDefault(localStorage.getItem(RECITER_STORAGE_KEY));
+
+    const rawPrefs = localStorage.getItem(READING_PREFS_STORAGE_KEY);
+    if (rawPrefs) {
+      const parsed = JSON.parse(rawPrefs) as unknown;
+      const migrated = localStorage.getItem(EDITORIAL_MIGRATED_KEY) === "1";
+      readingPrefs = normalizeReadingPrefs(parsed, !migrated);
+      if (!migrated) {
+        localStorage.setItem(READING_PREFS_STORAGE_KEY, JSON.stringify(readingPrefs));
+        localStorage.setItem(EDITORIAL_MIGRATED_KEY, "1");
+      }
+    } else {
+      localStorage.setItem(EDITORIAL_MIGRATED_KEY, "1");
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+
+  return { theme, lang, reciterId, readingPrefs };
+}
+
+function writeActiveStorage(bundle: StoredSettingsBundle): void {
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, bundle.theme);
+    localStorage.setItem(LANG_STORAGE_KEY, bundle.lang);
+    localStorage.setItem(RECITER_STORAGE_KEY, bundle.reciterId);
+    localStorage.setItem(READING_PREFS_STORAGE_KEY, JSON.stringify(bundle.readingPrefs));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function applyBundleToDom(bundle: Pick<StoredSettingsBundle, "theme" | "lang">): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.classList.toggle("dark", bundle.theme === "dark");
+  document.documentElement.lang = bundle.lang;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute("content", bundle.theme === "dark" ? "#26292E" : "#FFF3E3");
+  }
+}
+
+function snapshotGuestIfNeeded(currentBundle: StoredSettingsBundle): void {
+  try {
+    if (!localStorage.getItem(ACTIVE_USER_EMAIL_KEY) && !localStorage.getItem(GUEST_SNAPSHOT_KEY)) {
+      localStorage.setItem(GUEST_SNAPSHOT_KEY, JSON.stringify(currentBundle));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function takeGuestSnapshotOrDefaults(): StoredSettingsBundle {
+  const defaults: StoredSettingsBundle = {
+    theme: "light",
+    lang: "bn",
+    reciterId: DEFAULT_RECITER_ID,
+    readingPrefs: DEFAULT_READING_PREFS,
+  };
+  try {
+    const raw = localStorage.getItem(GUEST_SNAPSHOT_KEY);
+    localStorage.removeItem(ACTIVE_USER_EMAIL_KEY);
+    localStorage.removeItem(GUEST_SNAPSHOT_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<StoredSettingsBundle>;
+    return {
+      theme: parsed.theme === "dark" ? "dark" : "light",
+      lang: parsed.lang === "en" ? "en" : "bn",
+      reciterId: validReciterOrDefault(parsed.reciterId),
+      readingPrefs: normalizeReadingPrefs(parsed.readingPrefs, false),
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function userCacheKey(email: string): string {
+  return `amilus_user_prefs:${email.trim().toLowerCase()}`;
+}
+
+function resolveUserBundle(profile: MemberProfile): StoredSettingsBundle {
+  const emailLower = profile.email.trim().toLowerCase();
+  const dbSettings = sanitizeUserPersonalSettings(profile.personal_settings ?? {});
+  const hasDbSettings =
+    Boolean(dbSettings.theme) ||
+    Boolean(dbSettings.lang) ||
+    Boolean(dbSettings.reciterId) ||
+    Boolean(dbSettings.readingPrefs && Object.keys(dbSettings.readingPrefs).length > 0);
+
+  let effective = dbSettings;
+  if (!hasDbSettings) {
+    try {
+      const cached = localStorage.getItem(userCacheKey(emailLower));
+      if (cached) {
+        effective = sanitizeUserPersonalSettings(JSON.parse(cached));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  return {
+    theme: effective.theme === "dark" ? "dark" : "light",
+    lang: effective.lang === "en" ? "en" : "bn",
+    reciterId: validReciterOrDefault(effective.reciterId),
+    readingPrefs: normalizeReadingPrefs(effective.readingPrefs ?? {}, false),
+  };
+}
+
+export type SettingsSyncStatus = "idle" | "saving" | "saved" | "error";
 
 interface AppContextValue {
-  theme: Theme;
+  theme: SiteTheme;
+  setTheme: (next: SiteTheme) => void;
   toggleTheme: () => void;
   lang: SiteLanguage;
   setLang: (next: SiteLanguage) => void;
   toggleLang: () => void;
   t: (bn: string, en: string) => string;
+  reciterId: string;
+  setReciterId: (next: string) => void;
   user: MemberProfile | null;
   setUser: (user: MemberProfile | null) => void;
   authLoading: boolean;
@@ -37,148 +193,255 @@ interface AppContextValue {
   logout: () => Promise<void>;
   readingPrefs: ReadingPreferences;
   updateReadingPrefs: (patch: Partial<ReadingPreferences>) => void;
+  savePersonalSettings: (patch: UserPersonalSettings) => Promise<UserPersonalSettings | null>;
+  resetPersonalSettings: () => Promise<void>;
+  settingsSyncStatus: SettingsSyncStatus;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setTheme] = useState<Theme>(() => {
-    if (typeof document !== "undefined") {
-      return document.documentElement.classList.contains("dark") ? "dark" : "light";
-    }
-    return "light";
-  });
+  const initialBundleRef = useRef<StoredSettingsBundle | null>(null);
+  if (initialBundleRef.current === null) {
+    initialBundleRef.current = readGuestOrActiveStorage();
+  }
 
-  const [lang, setLangState] = useState<SiteLanguage>(() => {
-    try {
-      const saved = localStorage.getItem("amilus_lang");
-      if (saved === "en" || saved === "bn") return saved;
-    } catch {
-      // Ignore storage errors
-    }
-    if (typeof document !== "undefined" && document.documentElement.lang === "en") {
-      return "en";
-    }
-    return "bn";
-  });
-
-  const [user, setUser] = useState<MemberProfile | null>(null);
+  const [theme, setThemeState] = useState<SiteTheme>(initialBundleRef.current.theme);
+  const [lang, setLangState] = useState<SiteLanguage>(initialBundleRef.current.lang);
+  const [reciterId, setReciterIdState] = useState<string>(initialBundleRef.current.reciterId);
+  const [readingPrefs, setReadingPrefs] = useState<ReadingPreferences>(
+    initialBundleRef.current.readingPrefs
+  );
+  const [user, setUserState] = useState<MemberProfile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [settingsSyncStatus, setSettingsSyncStatus] = useState<SettingsSyncStatus>("idle");
 
-  const [readingPrefs, setReadingPrefs] = useState<ReadingPreferences>(() => {
+  const userRef = useRef<MemberProfile | null>(null);
+  const appliedUserEmailRef = useRef<string | null>(null);
+  const pendingPatchRef = useRef<UserPersonalSettings>({});
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentBundleRef = useRef<StoredSettingsBundle>(initialBundleRef.current);
+
+  currentBundleRef.current = { theme, lang, reciterId, readingPrefs };
+
+  const applyBundle = useCallback((bundle: StoredSettingsBundle) => {
+    setThemeState(bundle.theme);
+    setLangState(bundle.lang);
+    setReciterIdState(bundle.reciterId);
+    setReadingPrefs(bundle.readingPrefs);
+    applyBundleToDom(bundle);
+    writeActiveStorage(bundle);
+    currentBundleRef.current = bundle;
+  }, []);
+
+  const persistUserCache = useCallback((email: string, bundle: StoredSettingsBundle) => {
     try {
-      const raw = localStorage.getItem("amilus_reading_prefs");
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<ReadingPreferences>;
-        let selectedBn =
-          Array.isArray(parsed.selectedBnTranslations) && parsed.selectedBnTranslations.length > 0
-            ? parsed.selectedBnTranslations
-            : DEFAULT_READING_PREFS.selectedBnTranslations;
-        let selectedEn =
-          Array.isArray(parsed.selectedEnTranslations) && parsed.selectedEnTranslations.length > 0
-            ? parsed.selectedEnTranslations
-            : DEFAULT_READING_PREFS.selectedEnTranslations;
-
-        const selectedTafsirSources = Array.isArray(parsed.selectedTafsirSources)
-          ? parsed.selectedTafsirSources
-          : DEFAULT_READING_PREFS.selectedTafsirSources;
-        const clampScale = (v: unknown) =>
-          typeof v === "number" && Number.isFinite(v)
-            ? Math.min(1.6, Math.max(0.75, Math.round(v * 100) / 100))
-            : 1;
-
-        const migrated = localStorage.getItem("amilus_editorial_sources_v2") === "1";
-        if (!migrated) {
-          if (!selectedBn.includes("amilus_bn")) selectedBn = ["amilus_bn", ...selectedBn];
-          if (!selectedEn.includes("amilus_en")) selectedEn = ["amilus_en", ...selectedEn];
-          const upgraded: ReadingPreferences = {
-            ...DEFAULT_READING_PREFS,
-            ...parsed,
-            selectedTafsirSources,
-            selectedBnTranslations: selectedBn,
-            selectedEnTranslations: selectedEn,
-            arabicFontScale: clampScale(parsed.arabicFontScale),
-            transliterationFontScale: clampScale(parsed.transliterationFontScale),
-            translationFontScale: clampScale(parsed.translationFontScale),
-            tafsirFontScale: clampScale(parsed.tafsirFontScale),
-          };
-          localStorage.setItem("amilus_reading_prefs", JSON.stringify(upgraded));
-          localStorage.setItem("amilus_editorial_sources_v2", "1");
-          return upgraded;
-        }
-
-        return {
-          ...DEFAULT_READING_PREFS,
-          ...parsed,
-          selectedTafsirSources,
-          selectedBnTranslations: selectedBn,
-          selectedEnTranslations: selectedEn,
-          arabicFontScale: clampScale(parsed.arabicFontScale),
-          transliterationFontScale: clampScale(parsed.transliterationFontScale),
-          translationFontScale: clampScale(parsed.translationFontScale),
-          tafsirFontScale: clampScale(parsed.tafsirFontScale),
-        };
-      }
-      localStorage.setItem("amilus_editorial_sources_v2", "1");
+      const payload: UserPersonalSettings = {
+        theme: bundle.theme,
+        lang: bundle.lang,
+        reciterId: bundle.reciterId,
+        readingPrefs: bundle.readingPrefs,
+      };
+      localStorage.setItem(userCacheKey(email), JSON.stringify(payload));
     } catch {
       // Ignore storage errors
     }
-    return DEFAULT_READING_PREFS;
-  });
+  }, []);
+
+  const flushPendingSync = useCallback(async (): Promise<UserPersonalSettings | null> => {
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    const activeUser = userRef.current;
+    const patch = pendingPatchRef.current;
+    if (!activeUser || Object.keys(patch).length === 0) {
+      return null;
+    }
+    pendingPatchRef.current = {};
+    setSettingsSyncStatus("saving");
+    try {
+      const res = await apiFetch<{
+        personal_settings: UserPersonalSettings;
+        user: MemberProfile;
+      }>("/api/member/settings", {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      });
+      userRef.current = res.user;
+      setUserState(res.user);
+      setSettingsSyncStatus("saved");
+      return res.personal_settings;
+    } catch {
+      setSettingsSyncStatus("error");
+      return null;
+    }
+  }, []);
+
+  const scheduleUserSync = useCallback(
+    (patch: UserPersonalSettings) => {
+      const activeUser = userRef.current;
+      if (!activeUser) return;
+      pendingPatchRef.current = mergeUserPersonalSettings(pendingPatchRef.current, patch);
+      persistUserCache(activeUser.email, currentBundleRef.current);
+      setSettingsSyncStatus("saving");
+      if (syncTimerRef.current) {
+        clearTimeout(syncTimerRef.current);
+      }
+      syncTimerRef.current = setTimeout(() => {
+        void flushPendingSync();
+      }, 400);
+    },
+    [flushPendingSync, persistUserCache]
+  );
+
+  const setUser = useCallback(
+    (nextUser: MemberProfile | null) => {
+      if (nextUser) {
+        const nextEmail = nextUser.email.trim().toLowerCase();
+        const switchingAccount = appliedUserEmailRef.current !== nextEmail;
+
+        if (switchingAccount) {
+          if (syncTimerRef.current) {
+            clearTimeout(syncTimerRef.current);
+            syncTimerRef.current = null;
+          }
+          pendingPatchRef.current = {};
+          snapshotGuestIfNeeded(currentBundleRef.current);
+          try {
+            localStorage.setItem(ACTIVE_USER_EMAIL_KEY, nextEmail);
+          } catch {
+            // Ignore storage errors
+          }
+          const resolved = resolveUserBundle(nextUser);
+          applyBundle(resolved);
+          persistUserCache(nextEmail, resolved);
+          appliedUserEmailRef.current = nextEmail;
+        }
+        userRef.current = nextUser;
+        setUserState(nextUser);
+      } else {
+        const hadSignedInMarker =
+          appliedUserEmailRef.current !== null ||
+          Boolean(typeof localStorage !== "undefined" && localStorage.getItem(ACTIVE_USER_EMAIL_KEY));
+        if (syncTimerRef.current) {
+          clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = null;
+        }
+        pendingPatchRef.current = {};
+        appliedUserEmailRef.current = null;
+        userRef.current = null;
+        setUserState(null);
+        setSettingsSyncStatus("idle");
+        if (hadSignedInMarker) {
+          applyBundle(takeGuestSnapshotOrDefaults());
+        }
+      }
+    },
+    [applyBundle, persistUserCache]
+  );
+
+  const setTheme = useCallback(
+    (next: SiteTheme) => {
+      const nextBundle: StoredSettingsBundle = { ...currentBundleRef.current, theme: next };
+      currentBundleRef.current = nextBundle;
+      setThemeState(next);
+      applyBundleToDom({ theme: next, lang: nextBundle.lang });
+      writeActiveStorage(nextBundle);
+      scheduleUserSync({ theme: next });
+    },
+    [scheduleUserSync]
+  );
 
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => {
-      const next: Theme = prev === "dark" ? "light" : "dark";
-      document.documentElement.classList.toggle("dark", next === "dark");
-      try {
-        localStorage.setItem("amilus_theme_v3", next);
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
-  }, []);
+    const next: SiteTheme = currentBundleRef.current.theme === "dark" ? "light" : "dark";
+    setTheme(next);
+  }, [setTheme]);
 
-  const setLang = useCallback((next: SiteLanguage) => {
-    setLangState(next);
-    if (typeof document !== "undefined") {
-      document.documentElement.lang = next;
-    }
-    try {
-      localStorage.setItem("amilus_lang", next);
-    } catch {
-      // Ignore storage errors
-    }
-  }, []);
+  const setLang = useCallback(
+    (next: SiteLanguage) => {
+      const nextBundle: StoredSettingsBundle = { ...currentBundleRef.current, lang: next };
+      currentBundleRef.current = nextBundle;
+      setLangState(next);
+      applyBundleToDom({ theme: nextBundle.theme, lang: next });
+      writeActiveStorage(nextBundle);
+      scheduleUserSync({ lang: next });
+    },
+    [scheduleUserSync]
+  );
 
   const toggleLang = useCallback(() => {
-    setLangState((prev) => {
-      const next: SiteLanguage = prev === "bn" ? "en" : "bn";
-      if (typeof document !== "undefined") {
-        document.documentElement.lang = next;
-      }
-      try {
-        localStorage.setItem("amilus_lang", next);
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
+    const next: SiteLanguage = currentBundleRef.current.lang === "bn" ? "en" : "bn";
+    setLang(next);
+  }, [setLang]);
+
+  const setReciterId = useCallback(
+    (next: string) => {
+      const clean = validReciterOrDefault(next);
+      const nextBundle: StoredSettingsBundle = { ...currentBundleRef.current, reciterId: clean };
+      currentBundleRef.current = nextBundle;
+      setReciterIdState(clean);
+      writeActiveStorage(nextBundle);
+      scheduleUserSync({ reciterId: clean });
+    },
+    [scheduleUserSync]
+  );
+
+  const updateReadingPrefs = useCallback(
+    (patch: Partial<ReadingPreferences>) => {
+      const mergedPrefs = normalizeReadingPrefs(
+        { ...currentBundleRef.current.readingPrefs, ...patch },
+        false
+      );
+      const nextBundle: StoredSettingsBundle = {
+        ...currentBundleRef.current,
+        readingPrefs: mergedPrefs,
+      };
+      currentBundleRef.current = nextBundle;
+      setReadingPrefs(mergedPrefs);
+      writeActiveStorage(nextBundle);
+      scheduleUserSync({ readingPrefs: patch });
+    },
+    [scheduleUserSync]
+  );
+
+  const savePersonalSettings = useCallback(
+    async (patch: UserPersonalSettings): Promise<UserPersonalSettings | null> => {
+      const nextReading = patch.readingPrefs
+        ? normalizeReadingPrefs(
+            { ...currentBundleRef.current.readingPrefs, ...patch.readingPrefs },
+            false
+          )
+        : currentBundleRef.current.readingPrefs;
+      const nextBundle: StoredSettingsBundle = {
+        theme: patch.theme ?? currentBundleRef.current.theme,
+        lang: patch.lang ?? currentBundleRef.current.lang,
+        reciterId: patch.reciterId
+          ? validReciterOrDefault(patch.reciterId)
+          : currentBundleRef.current.reciterId,
+        readingPrefs: nextReading,
+      };
+      applyBundle(nextBundle);
+      const activeUser = userRef.current;
+      if (!activeUser) return null;
+
+      persistUserCache(activeUser.email, nextBundle);
+      pendingPatchRef.current = mergeUserPersonalSettings(pendingPatchRef.current, patch);
+      return await flushPendingSync();
+    },
+    [applyBundle, flushPendingSync, persistUserCache]
+  );
+
+  const resetPersonalSettings = useCallback(async () => {
+    await savePersonalSettings({
+      theme: "light",
+      lang: "bn",
+      reciterId: DEFAULT_RECITER_ID,
+      readingPrefs: DEFAULT_READING_PREFS,
     });
-  }, []);
+  }, [savePersonalSettings]);
 
   const t = useCallback((bn: string, en: string) => (lang === "en" ? en : bn), [lang]);
-
-  const updateReadingPrefs = useCallback((patch: Partial<ReadingPreferences>) => {
-    setReadingPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      try {
-        localStorage.setItem("amilus_reading_prefs", JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
-  }, []);
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -189,16 +452,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setAuthLoading(false);
     }
-  }, []);
+  }, [setUser]);
 
   const logout = useCallback(async () => {
+    await flushPendingSync();
     try {
       await apiFetch("/api/auth/logout", { method: "POST" });
     } finally {
       setUser(null);
       setAuthLoading(false);
     }
-  }, []);
+  }, [flushPendingSync, setUser]);
 
   useEffect(() => {
     void refreshAuth();
@@ -215,21 +479,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [lang]);
 
   useEffect(() => {
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) {
-      meta.setAttribute("content", theme === "dark" ? "#26292E" : "#FFF3E3");
-    }
-  }, [theme]);
+    applyBundleToDom({ theme, lang });
+  }, [theme, lang]);
 
   return (
     <AppContext.Provider
       value={{
         theme,
+        setTheme,
         toggleTheme,
         lang,
         setLang,
         toggleLang,
         t,
+        reciterId,
+        setReciterId,
         user,
         setUser,
         authLoading,
@@ -237,6 +501,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         logout,
         readingPrefs,
         updateReadingPrefs,
+        savePersonalSettings,
+        resetPersonalSettings,
+        settingsSyncStatus,
       }}
     >
       {children}

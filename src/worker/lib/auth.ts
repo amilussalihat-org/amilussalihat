@@ -1,6 +1,7 @@
 import type { Context, Next } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import type { MemberProfile, MemberRole } from "../../shared/types";
+import { parsePersonalSettingsJson } from "../../shared/personal-settings";
 import {
   base64UrlToUtf8,
   generateOpaqueToken,
@@ -260,31 +261,72 @@ export async function requireAdmin(c: Context<AppEnv>, next: Next): Promise<Resp
   await next();
 }
 
+type MemberProfileDbRow = Omit<MemberProfile, "personal_settings"> & {
+  personal_settings_json?: string | null;
+};
+
+function mapMemberProfileRow(row: MemberProfileDbRow): MemberProfile {
+  const { personal_settings_json, ...rest } = row;
+  return {
+    ...rest,
+    personal_settings: parsePersonalSettingsJson(personal_settings_json),
+  };
+}
+
+async function queryMemberRowWithSettings(
+  db: D1Database,
+  whereSql: "id = ?" | "email = ?",
+  bindValue: number | string
+): Promise<MemberProfileDbRow | null> {
+  try {
+    return await db
+      .prepare(
+        `SELECT id, email, full_name, role, membership_tier, membership_status,
+                billing_provider, bio, preferred_reading_mode, personal_settings_json,
+                last_login_at, created_at
+         FROM members WHERE ${whereSql} LIMIT 1`
+      )
+      .bind(bindValue)
+      .first<MemberProfileDbRow>();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!msg.includes("personal_settings_json")) {
+      throw err;
+    }
+    return await db
+      .prepare(
+        `SELECT id, email, full_name, role, membership_tier, membership_status,
+                billing_provider, bio, preferred_reading_mode,
+                last_login_at, created_at
+         FROM members WHERE ${whereSql} LIMIT 1`
+      )
+      .bind(bindValue)
+      .first<MemberProfileDbRow>();
+  }
+}
+
 export async function getMemberProfileForSession(
   db: D1Database,
   session: AuthSession
 ): Promise<MemberProfile> {
   if (session.memberId !== null) {
-    const member = await db
-      .prepare(
-        `SELECT id, email, full_name, role, membership_tier, membership_status,
-                billing_provider, bio, preferred_reading_mode, last_login_at, created_at
-         FROM members WHERE id = ?`
-      )
-      .bind(session.memberId)
-      .first<MemberProfile>();
-
-    if (member) return member;
+    const member = await queryMemberRowWithSettings(db, "id = ?", session.memberId);
+    if (member) return mapMemberProfileRow(member);
   }
+
+  const byEmail = await queryMemberRowWithSettings(db, "email = ?", session.email.toLowerCase());
+  if (byEmail) return mapMemberProfileRow(byEmail);
 
   return {
     id: session.memberId,
     email: session.email,
+    fullNameFallback: undefined,
     full_name: session.fullName || "Administrator",
     role: session.role,
     membership_tier: "patron",
     membership_status: "active",
     bio: "Site Administrator",
     preferred_reading_mode: "all",
-  };
+    personal_settings: {},
+  } as MemberProfile;
 }

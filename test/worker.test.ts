@@ -1406,4 +1406,201 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     const searchData = (await searchRes.json()) as { ayahs: Array<{ verse_key: string }> };
     expect(searchData.ayahs.some((a) => a.verse_key === "1:4")).toBe(true);
   });
+
+  it("persists per-user personal settings (theme, lang, font scales, reciter, tafsir) in D1 with strict user isolation", async () => {
+    const {
+      clampFontScale,
+      mergeUserPersonalSettings,
+      sanitizeUserPersonalSettings,
+    } = await import("../src/shared/personal-settings");
+
+    expect(clampFontScale(2.5)).toBe(1.6);
+    expect(clampFontScale(0.3)).toBe(0.75);
+    expect(clampFontScale(1.15)).toBe(1.15);
+
+    const sanitized = sanitizeUserPersonalSettings({
+      theme: "dark",
+      lang: "en",
+      reciterId: "Husary_128kbps",
+      readingPrefs: {
+        arabicFontScale: 1.9,
+        readingMode: "mushaf-clean",
+        selectedTafsirSources: ["amilus_tafsir", "unknown_source"],
+      },
+    });
+    expect(sanitized.theme).toBe("dark");
+    expect(sanitized.readingPrefs?.arabicFontScale).toBe(1.6);
+    expect(sanitized.readingPrefs?.selectedTafsirSources).toEqual(["amilus_tafsir"]);
+
+    const mergedUnit = mergeUserPersonalSettings(sanitized, {
+      readingPrefs: { tafsirFontScale: 1.25 },
+    });
+    expect(mergedUnit.theme).toBe("dark");
+    expect(mergedUnit.readingPrefs?.arabicFontScale).toBe(1.6);
+    expect(mergedUnit.readingPrefs?.tafsirFontScale).toBe(1.25);
+
+    // Unauthenticated PUT /api/member/settings must be rejected
+    const unauthRes = await exports.default.fetch("http://example.com/api/member/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ theme: "dark" }),
+    });
+    expect(unauthRes.status).toBe(401);
+
+    // Register User A and save User A's personal settings
+    const regARes = await exports.default.fetch("http://example.com/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "user-a-prefs@amilussalihat.org",
+        full_name: "User Alpha",
+        password: "PasswordAlpha123!",
+        membership_tier: "free",
+      }),
+    });
+    expect(regARes.status).toBe(201);
+    const cookieA = extractSessionCookie(regARes);
+
+    const saveARes = await exports.default.fetch("http://example.com/api/member/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: cookieA },
+      body: JSON.stringify({
+        theme: "dark",
+        lang: "en",
+        reciterId: "Husary_128kbps",
+        readingPrefs: {
+          arabicFontScale: 1.4,
+          tafsirFontScale: 1.2,
+          showTafsir: false,
+          readingMode: "mushaf-clean",
+          selectedTafsirSources: ["amilus_tafsir", "ibn_kathir"],
+        },
+      }),
+    });
+    expect(saveARes.status).toBe(200);
+
+    // Partial follow-up patch preserves previous keys
+    const patchARes = await exports.default.fetch("http://example.com/api/member/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: cookieA },
+      body: JSON.stringify({
+        readingPrefs: { translationFontScale: 1.3 },
+      }),
+    });
+    expect(patchARes.status).toBe(200);
+    const patchAData = (await patchARes.json()) as {
+      personal_settings: {
+        theme?: string;
+        lang?: string;
+        reciterId?: string;
+        readingPrefs?: {
+          arabicFontScale?: number;
+          translationFontScale?: number;
+          tafsirFontScale?: number;
+          showTafsir?: boolean;
+          readingMode?: string;
+        };
+      };
+    };
+    expect(patchAData.personal_settings.theme).toBe("dark");
+    expect(patchAData.personal_settings.lang).toBe("en");
+    expect(patchAData.personal_settings.reciterId).toBe("Husary_128kbps");
+    expect(patchAData.personal_settings.readingPrefs?.arabicFontScale).toBe(1.4);
+    expect(patchAData.personal_settings.readingPrefs?.translationFontScale).toBe(1.3);
+    expect(patchAData.personal_settings.readingPrefs?.showTafsir).toBe(false);
+    expect(patchAData.personal_settings.readingPrefs?.readingMode).toBe("mushaf-clean");
+
+    // Register User B -> must start completely isolated from User A
+    const regBRes = await exports.default.fetch("http://example.com/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "user-b-prefs@amilussalihat.org",
+        full_name: "User Beta",
+        password: "PasswordBeta123!",
+        membership_tier: "free",
+      }),
+    });
+    expect(regBRes.status).toBe(201);
+    const regBData = (await regBRes.json()) as {
+      user: { personal_settings?: Record<string, unknown> };
+    };
+    expect(regBData.user.personal_settings).toEqual({});
+
+    const cookieB = extractSessionCookie(regBRes);
+    await exports.default.fetch("http://example.com/api/member/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: cookieB },
+      body: JSON.stringify({
+        theme: "light",
+        lang: "bn",
+        readingPrefs: { arabicFontScale: 0.85 },
+      }),
+    });
+
+    // Fresh login for User A must still load User A's exact settings from D1
+    const loginARes = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "user-a-prefs@amilussalihat.org",
+        password: "PasswordAlpha123!",
+      }),
+    });
+    expect(loginARes.status).toBe(200);
+    const loginAData = (await loginARes.json()) as {
+      user: {
+        personal_settings?: {
+          theme?: string;
+          lang?: string;
+          readingPrefs?: { arabicFontScale?: number };
+        };
+      };
+    };
+    expect(loginAData.user.personal_settings?.theme).toBe("dark");
+    expect(loginAData.user.personal_settings?.lang).toBe("en");
+    expect(loginAData.user.personal_settings?.readingPrefs?.arabicFontScale).toBe(1.4);
+
+    // Env-secret admin can also persist personal settings & bookmarks in D1
+    const adminLogin = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    const adminCookie = extractSessionCookie(adminLogin);
+
+    const adminSaveSettings = await exports.default.fetch("http://example.com/api/member/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        theme: "dark",
+        readingPrefs: { tafsirFontScale: 1.35 },
+      }),
+    });
+    expect(adminSaveSettings.status).toBe(200);
+
+    const adminBm = await exports.default.fetch("http://example.com/api/member/bookmarks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        surah_number: 2,
+        ayah_number: 255,
+        verse_key: "2:255",
+        note: "Ayat al-Kursi",
+      }),
+    });
+    expect(adminBm.status).toBe(201);
+
+    const adminMe = await exports.default.fetch("http://example.com/api/auth/me", {
+      headers: { Cookie: adminCookie },
+    });
+    const adminMeData = (await adminMe.json()) as {
+      user: { personal_settings?: { theme?: string; readingPrefs?: { tafsirFontScale?: number } } };
+    };
+    expect(adminMeData.user.personal_settings?.theme).toBe("dark");
+    expect(adminMeData.user.personal_settings?.readingPrefs?.tafsirFontScale).toBe(1.35);
+  });
 });

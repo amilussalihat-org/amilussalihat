@@ -76,7 +76,7 @@ export function SurahPage() {
   const surahNum = Math.min(114, Math.max(1, Number.parseInt(number ?? "1", 10) || 1));
   const targetAyahParam = Number.parseInt(searchParams.get("ayah") ?? "0", 10);
 
-  const { user, lang, t, readingPrefs, updateReadingPrefs } = useApp();
+  const { user, lang, t, readingPrefs, updateReadingPrefs, reciterId, setReciterId } = useApp();
 
   const [allSurahs, setAllSurahs] = useState<Surah[]>([]);
   const [surah, setSurah] = useState<Surah | null>(null);
@@ -111,15 +111,6 @@ export function SurahPage() {
   const [playingWordKey, setPlayingWordKey] = useState<string | null>(null);
   const [autoAdvanceAudio, setAutoAdvanceAudio] = useState(true);
   const [loopAyahAudio, setLoopAyahAudio] = useState(false);
-  const [reciterId, setReciterId] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem("amilus_reciter");
-      if (saved && QURAN_RECITERS.some((r) => r.id === saved)) return saved;
-    } catch {
-      // Ignore storage errors
-    }
-    return DEFAULT_RECITER_ID;
-  });
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const nextAudioPreloadRef = useRef<HTMLAudioElement | null>(null);
   const playbackTokenRef = useRef<number>(0);
@@ -680,11 +671,6 @@ export function SurahPage() {
   const handleReciterChange = (nextReciter: string) => {
     setReciterId(nextReciter);
     reciterRef.current = nextReciter;
-    try {
-      localStorage.setItem("amilus_reciter", nextReciter);
-    } catch {
-      // Ignore storage errors
-    }
     if (playingAyahNum !== null) {
       void playAyahByNumber(playingAyahNum, false, 0);
     }
