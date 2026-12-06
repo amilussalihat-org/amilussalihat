@@ -264,14 +264,25 @@ export function HomePage() {
             </div>
           </div>
 
-          <form onSubmit={handleQuickDonate} className="grid grid-cols-1 gap-3 md:grid-cols-12 items-end">
+          <form
+            onSubmit={handleQuickDonate}
+            toolname="submit_quick_donation"
+            tooldescription="Submit a quick charity or sadaqah pledge for an active Amilus Salihat donation fund."
+            className="grid grid-cols-1 gap-3 md:grid-cols-12 items-end"
+          >
             <div className="md:col-span-4">
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+              <label
+                htmlFor="quick-donate-fund"
+                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+              >
                 {t("তহবিল নির্বাচন করুন *", "Select Fund *")}
               </label>
               <select
+                id="quick-donate-fund"
+                name="fund_slug"
                 value={quickFundSlug}
                 onChange={(e) => setQuickFundSlug(e.target.value)}
+                toolparamdescription="Slug identifier of the target donation fund."
                 className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2.5 text-sm font-medium"
               >
                 {funds.map((f) => (
@@ -283,41 +294,59 @@ export function HomePage() {
             </div>
 
             <div className="md:col-span-3">
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+              <label
+                htmlFor="quick-donate-contact"
+                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+              >
                 {t("মোবাইল বা ইমেইল *", "Mobile or Email *")}
               </label>
               <input
+                id="quick-donate-contact"
+                name="donor_contact"
                 type="text"
                 required
                 value={quickContact}
                 onChange={(e) => setQuickContact(e.target.value)}
                 placeholder="017XXXXXXXX / email"
+                toolparamdescription="Donor phone number or email address for the receipt."
                 className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2.5 text-sm"
               />
             </div>
 
             <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+              <label
+                htmlFor="quick-donate-amount"
+                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+              >
                 {t("পরিমাণ (৳) *", "Amount (BDT) *")}
               </label>
               <input
+                id="quick-donate-amount"
+                name="amount"
                 type="number"
                 min={10}
                 required
                 value={quickAmount}
                 onChange={(e) => setQuickAmount(e.target.value)}
+                toolparamdescription="Donation amount in BDT (minimum 10)."
                 className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2.5 text-sm font-bold"
               />
             </div>
 
             <div className="md:col-span-1">
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+              <label
+                htmlFor="quick-donate-method"
+                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+              >
                 {t("মাধ্যম", "Method")}
               </label>
               <select
+                id="quick-donate-method"
+                name="payment_method"
                 value={quickMethod}
                 onChange={(e) => setQuickMethod(e.target.value as PaymentMethod)}
                 aria-label="Payment method"
+                toolparamdescription="Payment method: bkash, nagad, rocket, bank, or pledge."
                 className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-2.5 text-xs"
               >
                 <option value="bkash">bKash</option>

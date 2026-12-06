@@ -190,8 +190,14 @@ export function ArticleDetailPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-12">
-        <div className="h-80 animate-pulse rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)]" />
+      <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6 space-y-6 min-h-[85vh]">
+        <div className="h-5 w-40 animate-pulse rounded-lg bg-[var(--bg-surface)]" />
+        <div className="space-y-3 border-b border-[var(--border-soft)] pb-6">
+          <div className="h-6 w-32 animate-pulse rounded-full bg-[var(--bg-surface)]" />
+          <div className="h-10 w-3/4 animate-pulse rounded-xl bg-[var(--bg-surface)]" />
+          <div className="h-4 w-56 animate-pulse rounded-lg bg-[var(--bg-surface)]" />
+        </div>
+        <div className="min-h-[420px] animate-pulse rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)]" />
       </div>
     );
   }
@@ -325,7 +331,12 @@ export function ArticleDetailPage() {
         </div>
 
         {/* Comment Form */}
-        <form onSubmit={handleSubmitComment} className="space-y-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 p-4 sm:p-5">
+        <form
+          onSubmit={handleSubmitComment}
+          toolname="post_article_comment"
+          tooldescription="Submit a reader comment or reflection on this Islamic article after solving the anti-spam addition question."
+          className="space-y-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 p-4 sm:p-5"
+        >
           {/* Honeypot field hidden from human visitors */}
           <input
             type="text"
@@ -335,15 +346,21 @@ export function ArticleDetailPage() {
             tabIndex={-1}
             autoComplete="off"
             aria-hidden="true"
+            toolparamdescription="Leave blank; spam trap field."
             className="hidden"
           />
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="font-bengali block text-xs font-semibold mb-1 text-[var(--text-primary)]">
+              <label
+                htmlFor="comment-author-name"
+                className="font-bengali block text-xs font-semibold mb-1 text-[var(--text-primary)]"
+              >
                 {t("আপনার নাম *", "Your Name *")}
               </label>
               <input
+                id="comment-author-name"
+                name="author_name"
                 type="text"
                 required
                 minLength={2}
@@ -351,20 +368,27 @@ export function ArticleDetailPage() {
                 value={authorName}
                 onChange={(e) => setAuthorName(e.target.value)}
                 placeholder={t("যেমন: আব্দুর রহমান", "e.g. Abdur Rahman")}
+                toolparamdescription="Commenter display name (minimum 2 characters)."
                 data-testid="comment-name-input"
                 className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-emerald-600 dark:focus:border-white/50 focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="font-bengali block text-xs font-semibold mb-1 text-[var(--text-primary)]">
+              <label
+                htmlFor="comment-author-email"
+                className="font-bengali block text-xs font-semibold mb-1 text-[var(--text-primary)]"
+              >
                 {t("ইমেইল (ঐচ্ছিক — গোপন থাকবে)", "Email (Optional — Kept Private)")}
               </label>
               <input
+                id="comment-author-email"
+                name="author_email"
                 type="email"
                 value={authorEmail}
                 onChange={(e) => setAuthorEmail(e.target.value)}
                 placeholder="name@example.com"
+                toolparamdescription="Optional private email address of the commenter."
                 data-testid="comment-email-input"
                 className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-emerald-600 dark:focus:border-white/50 focus:outline-none"
               />
@@ -372,10 +396,15 @@ export function ArticleDetailPage() {
           </div>
 
           <div>
-            <label className="font-bengali block text-xs font-semibold mb-1 text-[var(--text-primary)]">
+            <label
+              htmlFor="comment-body"
+              className="font-bengali block text-xs font-semibold mb-1 text-[var(--text-primary)]"
+            >
               {t("আপনার মন্তব্য *", "Your Comment *")}
             </label>
             <textarea
+              id="comment-body"
+              name="body"
               rows={3}
               required
               minLength={3}
@@ -386,6 +415,7 @@ export function ArticleDetailPage() {
                 "পোস্টটি সম্পর্কে আপনার মতামত বা প্রশ্ন লিখুন...",
                 "Write your comment or reflection about this article..."
               )}
+              toolparamdescription="The reader's comment or reflection message (minimum 3 characters)."
               data-testid="comment-body-input"
               className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-emerald-600 dark:focus:border-white/50 focus:outline-none"
             />
@@ -411,6 +441,7 @@ export function ArticleDetailPage() {
                     {localizeDigits(challenge.a, lang)} + {localizeDigits(challenge.b, lang)} =
                   </span>
                   <input
+                    name="challenge_answer"
                     type="text"
                     inputMode="numeric"
                     required
@@ -419,6 +450,7 @@ export function ArticleDetailPage() {
                     onChange={(e) => setMathAnswer(e.target.value)}
                     placeholder={t("উত্তর", "Sum")}
                     aria-label={t("দুটি সংখ্যার যোগফল", "Sum of the two numbers")}
+                    toolparamdescription="Numeric sum answering the displayed two-number addition spam check."
                     data-testid="comment-math-input"
                     className="w-20 rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-1 text-center font-mono text-sm font-bold text-[var(--text-primary)] focus:border-emerald-600 dark:focus:border-white/50 focus:outline-none"
                   />

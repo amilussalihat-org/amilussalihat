@@ -351,7 +351,12 @@ export function MembershipPage() {
                 </p>
               </div>
 
-              <form onSubmit={handleVolunteerSubmit} className="space-y-4">
+              <form
+                onSubmit={handleVolunteerSubmit}
+                toolname="submit_volunteer_application"
+                tooldescription="Apply to become a volunteer with Amilus Salihat foundation."
+                className="space-y-4"
+              >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
@@ -359,10 +364,12 @@ export function MembershipPage() {
                     </label>
                     <input
                       type="text"
+                      name="full_name"
                       required
                       value={volName}
                       onChange={(e) => setVolName(e.target.value)}
                       placeholder={t("আপনার নাম", "Your full name")}
+                      toolparamdescription="Volunteer applicant full name"
                       className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                     />
                   </div>
@@ -372,10 +379,12 @@ export function MembershipPage() {
                     </label>
                     <input
                       type="text"
+                      name="phone"
                       required
                       value={volPhone}
                       onChange={(e) => setVolPhone(e.target.value)}
                       placeholder="017XXXXXXXX"
+                      toolparamdescription="Volunteer phone number"
                       className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                     />
                   </div>
@@ -388,10 +397,12 @@ export function MembershipPage() {
                     </label>
                     <input
                       type="email"
+                      name="email"
                       required
                       value={volEmail}
                       onChange={(e) => setVolEmail(e.target.value)}
                       placeholder="volunteer@example.com"
+                      toolparamdescription="Volunteer email address"
                       className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                     />
                   </div>
@@ -401,9 +412,11 @@ export function MembershipPage() {
                     </label>
                     <input
                       type="text"
+                      name="district"
                       value={volDistrict}
                       onChange={(e) => setVolDistrict(e.target.value)}
                       placeholder={t("যেমন: ঢাকা / সিলেট", "e.g., Dhaka / Sylhet")}
+                      toolparamdescription="District or area of residence"
                       className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                     />
                   </div>
@@ -415,8 +428,10 @@ export function MembershipPage() {
                       {t("কাজের আগ্রহ (Role)", "Preferred Role")}
                     </label>
                     <select
+                      name="role"
                       value={volRole}
                       onChange={(e) => setVolRole(e.target.value as VolunteerRole)}
+                      toolparamdescription="Preferred volunteer team role"
                       className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                     >
                       <option value="field_relief">
@@ -442,9 +457,11 @@ export function MembershipPage() {
                     </label>
                     <input
                       type="text"
+                      name="availability"
                       value={volAvailability}
                       onChange={(e) => setVolAvailability(e.target.value)}
                       placeholder={t("সপ্তাহান্তে / প্রতিদিন ২ ঘণ্টা", "Weekends / 2 hours daily")}
+                      toolparamdescription="Weekly schedule or time availability"
                       className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                     />
                   </div>
@@ -456,12 +473,14 @@ export function MembershipPage() {
                   </label>
                   <input
                     type="text"
+                    name="skills"
                     value={volSkills}
                     onChange={(e) => setVolSkills(e.target.value)}
                     placeholder={t(
                       "যেমন: কুরআন পাঠদান, প্রাথমিক চিকিৎসা, গ্রাফিক্স, ব্যবস্থাপনা",
                       "e.g., Quran teaching, First Aid, Design, Operations"
                     )}
+                    toolparamdescription="Relevant volunteer skills or experience"
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                   />
                 </div>
@@ -471,10 +490,12 @@ export function MembershipPage() {
                     {t("কেন স্বেচ্ছাসেবক হতে চান? (ঐচ্ছিক)", "Why do you want to volunteer? (Optional)")}
                   </label>
                   <textarea
+                    name="motivation"
                     rows={3}
                     value={volMotivation}
                     onChange={(e) => setVolMotivation(e.target.value)}
                     placeholder={t("সংক্ষেপে লিখুন...", "Write briefly...")}
+                    toolparamdescription="Optional motivation statement"
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm"
                   />
                 </div>
@@ -545,7 +566,12 @@ export function MembershipPage() {
               </div>
 
               {user.id !== null && (
-                <form onSubmit={handleProfileSave} className="space-y-4">
+                <form
+                  onSubmit={handleProfileSave}
+                  toolname="update_membership_profile"
+                  tooldescription="Update the signed-in member's display name, tier preference, and bio."
+                  className="space-y-4"
+                >
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
@@ -553,9 +579,11 @@ export function MembershipPage() {
                       </label>
                       <input
                         type="text"
+                        name="full_name"
                         required
                         value={profileName}
                         onChange={(e) => setProfileName(e.target.value)}
+                        toolparamdescription="Member full name"
                         className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
                       />
                     </div>
@@ -564,8 +592,10 @@ export function MembershipPage() {
                         {t("সদস্য স্তর (Membership Tier)", "Membership Tier")}
                       </label>
                       <select
+                        name="membership_tier"
                         value={profileTier}
                         onChange={(e) => setProfileTier(e.target.value as MembershipTier)}
+                        toolparamdescription="Membership tier (free, supporter, or patron)"
                         className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
                       >
                         <option value="free">Free Reader (Active)</option>
@@ -579,9 +609,11 @@ export function MembershipPage() {
                       {t("সংক্ষিপ্ত পরিচিতি / লক্ষ্য (Study Note / Bio)", "Study Note / Bio")}
                     </label>
                     <textarea
+                      name="bio"
                       rows={2}
                       value={profileBio}
                       onChange={(e) => setProfileBio(e.target.value)}
+                      toolparamdescription="Short study note or member bio"
                       className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
                     />
                   </div>
@@ -679,7 +711,16 @@ export function MembershipPage() {
                 </button>
               </div>
 
-              <form onSubmit={handleAuthSubmit} className="space-y-4">
+              <form
+                onSubmit={handleAuthSubmit}
+                toolname={authTab === "register" ? "register_member_account" : "sign_in_member_account"}
+                tooldescription={
+                  authTab === "register"
+                    ? "Create a new Amilus Salihat member account."
+                    : "Sign in to an existing Amilus Salihat member account."
+                }
+                className="space-y-4"
+              >
                 {authTab === "register" && (
                   <div>
                     <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
@@ -687,10 +728,12 @@ export function MembershipPage() {
                     </label>
                     <input
                       type="text"
+                      name="full_name"
                       required
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder={t("আপনার নাম লিখুন", "Enter your full name")}
+                      toolparamdescription="Member full name"
                       className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                     />
                   </div>
@@ -702,10 +745,12 @@ export function MembershipPage() {
                   </label>
                   <input
                     type="email"
+                    name="email"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="name@example.com"
+                    toolparamdescription="Account email address"
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                   />
                 </div>
@@ -716,11 +761,13 @@ export function MembershipPage() {
                   </label>
                   <input
                     type="password"
+                    name="password"
                     required
                     minLength={authTab === "register" ? 8 : 1}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder={t("কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড", "Minimum 8 characters")}
+                    toolparamdescription="Account password (at least 8 characters when registering)"
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                   />
                 </div>
@@ -732,8 +779,10 @@ export function MembershipPage() {
                         {t("সদস্যপদ স্তর নির্বাচন (Membership Tier)", "Select Membership Tier")}
                       </label>
                       <select
+                        name="membership_tier"
                         value={selectedTier}
                         onChange={(e) => setSelectedTier(e.target.value as MembershipTier)}
+                        toolparamdescription="Initial membership tier"
                         className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                       >
                         <option value="free">Free Reader (Active immediately)</option>
@@ -744,8 +793,10 @@ export function MembershipPage() {
                     <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                       <input
                         type="checkbox"
+                        name="subscribe_newsletter"
                         checked={subscribeToo}
                         onChange={(e) => setSubscribeToo(e.target.checked)}
+                        toolparamdescription="Whether to also subscribe to email newsletter updates"
                       />
                       <span>
                         {t("সাপ্তাহিক নিউজলেটারেও যুক্ত হতে চাই", "Also subscribe to weekly newsletter")}
@@ -800,41 +851,64 @@ export function MembershipPage() {
               )}
             </p>
 
-            <form onSubmit={handleNewsletterSubmit} className="space-y-4">
+            <form
+              onSubmit={handleNewsletterSubmit}
+              toolname="subscribe_newsletter_portal"
+              tooldescription="Subscribe to weekly Quranic word-by-word insights, Tafsir reflections, and new essays."
+              className="space-y-4"
+            >
               <div>
-                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                <label
+                  htmlFor="portal-sub-name"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                >
                   {t("নাম (ঐচ্ছিক / Name)", "Name (Optional)")}
                 </label>
                 <input
+                  id="portal-sub-name"
+                  name="name"
                   type="text"
                   value={subName}
                   onChange={(e) => setSubName(e.target.value)}
                   placeholder={t("আপনার নাম", "Your name")}
+                  toolparamdescription="Optional subscriber full name."
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                <label
+                  htmlFor="portal-sub-email"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                >
                   {t("ইমেইল (Email)", "Email")}
                 </label>
                 <input
+                  id="portal-sub-email"
+                  name="email"
                   type="email"
                   required
                   value={subEmail}
                   onChange={(e) => setSubEmail(e.target.value)}
                   placeholder="reader@example.com"
+                  toolparamdescription="Required subscriber email address."
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                <label
+                  htmlFor="portal-sub-lang"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                >
                   {t("পছন্দের ভাষা (Preferred Language)", "Preferred Language")}
                 </label>
                 <select
+                  id="portal-sub-lang"
+                  name="preferred_language"
                   value={subLang}
                   onChange={(e) => setSubLang(e.target.value as "bn" | "en" | "both")}
+                  toolparamdescription="Preferred newsletter language: bn, en, or both."
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                 >
                   <option value="bn">বাংলা (Bengali)</option>

@@ -149,15 +149,23 @@ export function Footer() {
                 "Enter your email to receive weekly Quranic reflections and updates directly in your inbox."
               )}
             </p>
-            <form onSubmit={handleQuickSubscribe} className="flex gap-2">
+            <form
+              onSubmit={handleQuickSubscribe}
+              toolname="subscribe_newsletter"
+              tooldescription="Subscribe an email address to the Amilus Salihat weekly Quranic reflection newsletter."
+              className="flex gap-2"
+            >
               <div className="relative flex-1">
                 <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-secondary)]" />
                 <input
+                  name="email"
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="your@email.com"
+                  aria-label={t("নিউজলেটার ইমেইল", "Newsletter email address")}
+                  toolparamdescription="Subscriber email address."
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] py-2 pl-9 pr-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:border-emerald-600 dark:focus:border-white/50 focus:outline-none"
                 />
               </div>

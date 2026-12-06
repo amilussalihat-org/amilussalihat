@@ -1,0 +1,20 @@
+# আমিলুস সালিহাত | Amilus Salihat
+
+> Amilus Salihat (https://amilussalihat.org) is a bilingual (Bengali & English) digital Quran study and social welfare platform featuring 114 Surahs (6,236 Ayahs), word-by-word meanings, Bengali and Arabic transliteration, multiple Bengali & English translations, Ibn Kathir & Al-Jalalayn Tafsir, Arabic root/lemma concordance, Islamic reflections, and Quran-grounded humanitarian funds.
+
+## Core Quran & Tafsir Resources
+- [Al-Quran 114 Surah Directory](https://amilussalihat.org/quran): Browse all 114 Surahs with Makki/Madani classification, verse counts, and audio reciters.
+- [Surah Al-Fatihah Reader](https://amilussalihat.org/surah/1): Interactive word-by-word reader with synchronized recitation highlights, adjustable typography, and 3 Tafsir sources (Amilus Salihat, Ibn Kathir, Al-Jalalayn).
+- [Search API](https://amilussalihat.org/api/search?q=2:255): Unified search across Surahs, Ayahs (supports exact verse keys like `2:255` and Bengali/English/Arabic queries), and published articles.
+
+## Articles & Community
+- [Islamic Reflections & Articles](https://amilussalihat.org/articles): Essays on Tadabbur, Quran study methodology, character building, and social welfare.
+- [Personal Profile & Settings](https://amilussalihat.org/profile): Member dashboard for saved Quran bookmarks, personal theme, language, reciter, and typography scaling.
+- [Membership & Volunteer Portal](https://amilussalihat.org/get-involved): Register as a member, volunteer in relief/education programs, or subscribe to weekly updates.
+
+## Social Welfare & Charity
+- [Quran-Guided Social Activities](https://amilussalihat.org/activities): Education, humanitarian relief, and outreach programs grounded in Quranic verses.
+- [Donation Funds & Receipt Lookup](https://amilussalihat.org/donate): Support verified community funds and inspect live fund progress or donation receipts.
+
+## Machine Discovery
+- [Agentic Resource Discovery (ARD) Manifest](https://amilussalihat.org/.well-known/ard.json): Validated ARD v0.91 manifest describing site capabilities, endpoints, and WebMCP integrations.

@@ -1,5 +1,6 @@
-import { useLayoutEffect } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { useEffect, useLayoutEffect } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { registerAmilusWebMcpTools } from "./lib/webmcp";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { ScrollToTopButton } from "./components/ScrollToTopButton";
@@ -24,6 +25,10 @@ function ScrollToTopOnNavigate() {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }, [pathname, search]);
 
+  const navigate = useNavigate();
+
+  useEffect(() => registerAmilusWebMcpTools((to) => navigate(to)), [navigate]);
+
   return null;
 }
 
@@ -34,7 +39,7 @@ export function App() {
         <ScrollToTopOnNavigate />
         <div className="flex min-h-screen flex-col pb-16 lg:pb-0 text-[var(--text-primary)]">
           <Header />
-          <main className="flex-1">
+          <main className="flex-1 min-h-screen">
             <Routes>
               <Route path="/" element={<HomePage />} />
               <Route path="/quran" element={<QuranDirectoryPage />} />

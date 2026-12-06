@@ -798,27 +798,44 @@ export function ProfilePage() {
               {t("অ্যাকাউন্ট তথ্য (Profile Details)", "Account Profile Details")}
             </h2>
 
-            <form onSubmit={handleProfileSave} className="space-y-4">
+            <form
+              onSubmit={handleProfileSave}
+              toolname="update_member_profile"
+              tooldescription="Update the authenticated member's display name, membership tier, and study bio."
+              className="space-y-4"
+            >
               <div>
-                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                <label
+                  htmlFor="profile-full-name"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                >
                   {t("পূর্ণ নাম (Full Name)", "Full Name")}
                 </label>
                 <input
+                  id="profile-full-name"
+                  name="full_name"
                   type="text"
                   required
                   value={profileName}
                   onChange={(e) => setProfileName(e.target.value)}
+                  toolparamdescription="Updated full name of the signed-in member."
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                <label
+                  htmlFor="profile-membership-tier"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                >
                   {t("সদস্য স্তর (Membership Tier)", "Membership Tier")}
                 </label>
                 <select
+                  id="profile-membership-tier"
+                  name="membership_tier"
                   value={profileTier}
                   onChange={(e) => setProfileTier(e.target.value as MembershipTier)}
+                  toolparamdescription="Membership tier: free, supporter, or patron."
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                 >
                   <option value="free">Free Reader (Active)</option>
@@ -828,13 +845,19 @@ export function ProfilePage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                <label
+                  htmlFor="profile-bio"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                >
                   {t("সংক্ষিপ্ত পরিচিতি / লক্ষ্য (Study Note / Bio)", "Study Note / Bio")}
                 </label>
                 <textarea
+                  id="profile-bio"
+                  name="bio"
                   rows={3}
                   value={profileBio}
                   onChange={(e) => setProfileBio(e.target.value)}
+                  toolparamdescription="Optional personal study goal or bio text."
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                 />
               </div>

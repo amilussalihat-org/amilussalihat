@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Agentmap: https://amilussalihat.org/.well-known/ard.json

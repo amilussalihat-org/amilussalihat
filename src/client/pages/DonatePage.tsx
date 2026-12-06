@@ -322,15 +322,23 @@ export function DonatePage() {
           ) : (
             <form
               onSubmit={handleSubmitDonation}
+              toolname="submit_donation_pledge"
+              tooldescription="Record a donation or recurring Sadaqah pledge into an active Amilus Salihat Quran-grounded welfare fund."
               className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-6 sm:p-8 space-y-6 shadow-sm"
             >
               <div>
-                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+                <label
+                  htmlFor="donate-fund-select"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
+                >
                   {t("১. অনুদান তহবিল নির্বাচন করুন *", "1. Select Donation Fund *")}
                 </label>
                 <select
+                  id="donate-fund-select"
+                  name="fund_slug"
                   value={selectedSlug}
                   onChange={(e) => setSelectedSlug(e.target.value)}
+                  toolparamdescription="Slug of the target Quran-grounded donation fund."
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm font-medium"
                 >
                   {funds.map((f) => (
@@ -389,12 +397,16 @@ export function DonatePage() {
                     {lang === "en" ? "BDT" : "৳"}
                   </span>
                   <input
+                    id="donate-amount"
+                    name="amount"
                     type="number"
                     min={10}
                     required
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
                     placeholder={t("অন্য পরিমাণ লিখুন", "Enter custom amount")}
+                    aria-label={t("অনুদানের পরিমাণ", "Donation amount in BDT")}
+                    toolparamdescription="Donation amount in Bangladeshi Taka (minimum 10)."
                     className={`w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] py-2.5 ${
                       lang === "en" ? "pl-14" : "pl-9"
                     } pr-3.5 text-sm font-semibold`}
@@ -404,27 +416,39 @@ export function DonatePage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  <label
+                    htmlFor="donate-donor-name"
+                    className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                  >
                     {t("দাতার নাম (ঐচ্ছিক)", "Donor Name (Optional)")}
                   </label>
                   <input
+                    id="donate-donor-name"
+                    name="donor_name"
                     type="text"
                     value={donorName}
                     onChange={(e) => setDonorName(e.target.value)}
                     placeholder={t("আপনার নাম বা নাম প্রকাশে অনিচ্ছুক", "Your name or remain anonymous")}
+                    toolparamdescription="Optional donor name (defaults to anonymous if blank)."
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  <label
+                    htmlFor="donate-donor-contact"
+                    className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                  >
                     {t("মোবাইল নম্বর / ইমেইল *", "Mobile Number / Email *")}
                   </label>
                   <input
+                    id="donate-donor-contact"
+                    name="donor_contact"
                     type="text"
                     required
                     value={donorContact}
                     onChange={(e) => setDonorContact(e.target.value)}
                     placeholder={t("017XXXXXXXX বা email@example.com", "017XXXXXXXX or email@example.com")}
+                    toolparamdescription="Donor phone number or email address for receipt lookup."
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                   />
                 </div>
@@ -432,12 +456,18 @@ export function DonatePage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  <label
+                    htmlFor="donate-payment-method"
+                    className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                  >
                     {t("পেমেন্ট মাধ্যম", "Payment Method")}
                   </label>
                   <select
+                    id="donate-payment-method"
+                    name="payment_method"
                     value={paymentMethod}
                     onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                    toolparamdescription="Payment method: bkash, nagad, rocket, bank, or pledge."
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                   >
                     {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
@@ -448,14 +478,20 @@ export function DonatePage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  <label
+                    htmlFor="donate-transaction-ref"
+                    className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                  >
                     {t("ট্রানজেকশন আইডি / রেফারেন্স (ঐচ্ছিক)", "Transaction ID / Reference (Optional)")}
                   </label>
                   <input
+                    id="donate-transaction-ref"
+                    name="transaction_ref"
                     type="text"
                     value={transactionRef}
                     onChange={(e) => setTransactionRef(e.target.value)}
                     placeholder={t("যেমন: TrxID 9X7A...", "e.g. TrxID 9X7A...")}
+                    toolparamdescription="Optional payment transaction ID or reference code."
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                   />
                 </div>
@@ -466,10 +502,15 @@ export function DonatePage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                <label
+                  htmlFor="donate-note"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                >
                   {t("দোয়া বা বিশেষ নোট (ঐচ্ছিক)", "Dua or Special Note (Optional)")}
                 </label>
                 <textarea
+                  id="donate-note"
+                  name="note"
                   rows={2}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
@@ -477,6 +518,7 @@ export function DonatePage() {
                     "যেকোনো নির্দেশনা বা সাদাকায়ে জারিয়ার উদ্দেশ্য লিখুন...",
                     "Write any instructions or intention for this Sadaqah..."
                   )}
+                  toolparamdescription="Optional dua or special intention note."
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm"
                 />
               </div>
@@ -581,15 +623,23 @@ export function DonatePage() {
               )}
             </p>
 
-            <form onSubmit={handleLookup} className="flex gap-2">
+            <form
+              onSubmit={handleLookup}
+              toolname="lookup_donation_receipt"
+              tooldescription="Look up previous donation receipts and verification statuses using a donor phone number or email address."
+              className="flex gap-2"
+            >
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-secondary)]" />
                 <input
+                  name="contact"
                   type="text"
                   required
                   value={lookupContact}
                   onChange={(e) => setLookupContact(e.target.value)}
                   placeholder={t("মোবাইল বা ইমেইল...", "Phone or email...")}
+                  aria-label={t("দাতার মোবাইল বা ইমেইল", "Donor phone number or email")}
+                  toolparamdescription="Phone number or email address used during donation."
                   className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] py-2 pl-9 pr-3 text-sm"
                 />
               </div>

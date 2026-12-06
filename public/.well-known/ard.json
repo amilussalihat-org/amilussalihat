@@ -1,0 +1,77 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ards-project/ard-spec/main/spec/schemas/ard-entry.schema.json",
+  "entries": [
+    {
+      "identifier": "urn:air:amilussalihat.org:quran-study:agent-skills",
+      "displayName": "Amilus Salihat Al-Quran & Tafsir Study",
+      "description": "Bilingual Bengali and English Quran reader with word-by-word meanings, Ibn Kathir and Al-Jalalayn Tafsir, Arabic root concordance, and synchronized audio.",
+      "type": "text/markdown; profile=\"urn:air:agent-skills\"",
+      "url": "https://amilussalihat.org/llms.txt",
+      "representativeQueries": [
+        "Read Surah Al-Fatihah with word-by-word Bengali and English meanings",
+        "Look up Tafsir Ibn Kathir and Al-Jalalayn for any Ayah",
+        "Search Quran verses and Arabic roots on Amilus Salihat"
+      ],
+      "capabilities": [
+        "quran-reading",
+        "word-by-word",
+        "tafsir-lookup",
+        "root-concordance",
+        "quran-audio"
+      ],
+      "tags": [
+        "quran",
+        "tafsir",
+        "word-by-word",
+        "bengali",
+        "english"
+      ]
+    },
+    {
+      "identifier": "urn:air:amilussalihat.org:webmcp-tools:catalog",
+      "displayName": "Amilus Salihat WebMCP Tools & Public Discovery",
+      "description": "Interactive WebMCP tools and structured endpoints for Quran search, Surah navigation, published essays, donation funds, and community actions.",
+      "type": "application/mcp-server-card+json",
+      "data": {
+        "name": "Amilus Salihat",
+        "url": "https://amilussalihat.org",
+        "protocol": "WebMCP",
+        "tools": [
+          {
+            "name": "search_quran_and_articles",
+            "description": "Search Surahs, Ayahs (including verse keys like 2:255), and published articles in Bengali, English, or Arabic."
+          },
+          {
+            "name": "open_surah",
+            "description": "Open any Surah (1 to 114) and optionally jump directly to a target Ayah."
+          }
+        ],
+        "endpoints": {
+          "search": "https://amilussalihat.org/api/search?q={query}",
+          "surah": "https://amilussalihat.org/api/surahs/{number}",
+          "articles": "https://amilussalihat.org/api/articles",
+          "funds": "https://amilussalihat.org/api/funds"
+        }
+      },
+      "representativeQueries": [
+        "Search Quran verses and reflections about patience or charity",
+        "List published Islamic articles and active Quran-grounded donation funds",
+        "Navigate directly to Surah Al-Baqarah verse 255"
+      ],
+      "capabilities": [
+        "webmcp",
+        "quran-search",
+        "surah-navigation",
+        "articles",
+        "donations"
+      ],
+      "tags": [
+        "webmcp",
+        "quran",
+        "articles",
+        "donations",
+        "islamic-education"
+      ]
+    }
+  ]
+}
