@@ -31,6 +31,19 @@ import {
   stripHtmlToText,
 } from "../../shared/post-html";
 import {
+  normalizeArticleRecord,
+  parseArticleTags,
+  serializeArticleTags,
+} from "../../shared/site-settings";
+import {
+  createArticleTaxonomyItem,
+  deleteArticleTaxonomyItem,
+  listArticleTaxonomies,
+  loadSocialLinks,
+  saveSocialLinks,
+  upsertArticleTaxonomies,
+} from "../lib/site-store";
+import {
   buildFallbackTranslationsForAyah,
   clearIsolateStatsCache,
   type CustomTranslationRowInput,
@@ -141,6 +154,7 @@ const articleSchema = z
     excerpt: z.string().trim().max(2000).optional().default(""),
     content: z.string().trim().min(2, "প্রবন্ধের মূল লেখা অন্তত ২ অক্ষরের হতে হবে।"),
     category: z.string().trim().max(80).optional().default("Quranic Reflections"),
+    tags: z.union([z.array(z.string().trim().max(50)), z.string()]).optional().default([]),
     cover_image: z.string().trim().max(500).optional().default(""),
     author_name: z.string().trim().max(120).optional().default("আমিলুস সালিহাত সম্পাদকীয়"),
     reading_time_minutes: z.number().int().min(1).max(120).optional(),
@@ -924,10 +938,15 @@ adminRoutes.put("/words/:id", async (c) => {
 // Articles Admin CRUD
 adminRoutes.get("/articles", async (c) => {
   const db = getCommunityDb(c);
-  const articles = await db.all<Article>(
-    "SELECT * FROM articles ORDER BY updated_at DESC, id DESC"
-  );
-  return c.json({ articles });
+  const [articles, taxonomies] = await Promise.all([
+    db.all<Article>("SELECT * FROM articles ORDER BY updated_at DESC, id DESC"),
+    listArticleTaxonomies(db),
+  ]);
+  return c.json({
+    articles: articles.map((a) => normalizeArticleRecord(a)),
+    categories: taxonomies.categories,
+    tags: taxonomies.tags,
+  });
 });
 
 adminRoutes.post("/articles", async (c) => {
@@ -941,6 +960,8 @@ adminRoutes.post("/articles", async (c) => {
   const titleBn = d.title_bn;
   const title = d.title || titleBn;
   const category = d.category || "Quranic Reflections";
+  const parsedTags = parseArticleTags(d.tags);
+  const serializedTags = serializeArticleTags(parsedTags);
   const authorName = d.author_name || "আমিলুস সালিহাত সম্পাদকীয়";
   let slug = d.slug ? toSlug(d.slug) : toSlug(title);
   const db = getCommunityDb(c);
@@ -960,9 +981,9 @@ adminRoutes.post("/articles", async (c) => {
   try {
     const newId = await db.insertReturningId(
       `INSERT INTO articles (
-         slug, title, title_bn, excerpt, content, category, cover_image,
+         slug, title, title_bn, excerpt, content, category, tags, cover_image,
          author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         slug,
         title,
@@ -970,6 +991,7 @@ adminRoutes.post("/articles", async (c) => {
         finalExcerpt,
         cleanContent,
         category,
+        serializedTags,
         d.cover_image,
         authorName,
         readingTime,
@@ -980,10 +1002,11 @@ adminRoutes.post("/articles", async (c) => {
       ]
     );
 
+    await upsertArticleTaxonomies(db, category, parsedTags);
     const article = await db.first<Article>("SELECT * FROM articles WHERE id = ?", [newId]);
 
     await purgeArticlesCache(c, article?.slug);
-    return c.json({ article }, 201);
+    return c.json({ article: article ? normalizeArticleRecord(article) : null }, 201);
   } catch (err) {
     if (isD1QuotaError(err)) {
       return c.json(
@@ -1020,6 +1043,8 @@ adminRoutes.put("/articles/:id", async (c) => {
   const titleBn = d.title_bn;
   const title = d.title || titleBn || existing.title;
   const category = d.category || "Quranic Reflections";
+  const parsedTags = parseArticleTags(d.tags);
+  const serializedTags = serializeArticleTags(parsedTags);
   const authorName = d.author_name || "আমিলুস সালিহাত সম্পাদকীয়";
   let nextSlug = d.slug ? toSlug(d.slug) : existing.slug;
   if (nextSlug !== existing.slug) {
@@ -1049,6 +1074,7 @@ adminRoutes.put("/articles/:id", async (c) => {
          excerpt = ?,
          content = ?,
          category = ?,
+         tags = ?,
          cover_image = ?,
          author_name = ?,
          reading_time_minutes = ?,
@@ -1063,6 +1089,7 @@ adminRoutes.put("/articles/:id", async (c) => {
         finalExcerpt,
         cleanContent,
         category,
+        serializedTags,
         d.cover_image,
         authorName,
         readingTime,
@@ -1073,13 +1100,14 @@ adminRoutes.put("/articles/:id", async (c) => {
       ]
     );
 
+    await upsertArticleTaxonomies(db, category, parsedTags);
     const article = await db.first<Article>("SELECT * FROM articles WHERE id = ?", [articleId]);
 
     await purgeArticlesCache(c, existing.slug);
     if (nextSlug !== existing.slug) {
       await purgeArticlesCache(c, nextSlug);
     }
-    return c.json({ article });
+    return c.json({ article: article ? normalizeArticleRecord(article) : null });
   } catch (err) {
     if (isD1QuotaError(err)) {
       return c.json(
@@ -1121,7 +1149,7 @@ adminRoutes.patch("/articles/:id/publish", async (c) => {
   }
 
   await purgeArticlesCache(c, article.slug);
-  return c.json({ article });
+  return c.json({ article: normalizeArticleRecord(article) });
 });
 
 adminRoutes.delete("/articles/:id", async (c) => {
@@ -1658,4 +1686,76 @@ adminRoutes.delete("/comments/:id", async (c) => {
     db.run("DELETE FROM article_comments WHERE id = ?", [commentId])
   );
   return c.json({ ok: true });
+});
+
+// ==================== Article Taxonomies (Categories & Tags) ====================
+
+adminRoutes.get("/taxonomies", async (c) => {
+  const db = getCommunityDb(c);
+  const taxonomies = await listArticleTaxonomies(db);
+  return c.json(taxonomies);
+});
+
+adminRoutes.post("/taxonomies", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = z
+    .object({
+      kind: z.enum(["category", "tag"]),
+      name: z.string().trim().min(1, "নাম ফাঁকা রাখা যাবে না।").max(80),
+    })
+    .safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid category or tag." }, 400);
+  }
+
+  const db = getCommunityDb(c);
+  const created = await createArticleTaxonomyItem(db, parsed.data.kind, parsed.data.name);
+  const taxonomies = await listArticleTaxonomies(db);
+  return c.json({ ok: true, created, ...taxonomies }, 201);
+});
+
+adminRoutes.delete("/taxonomies", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = z
+    .object({
+      kind: z.enum(["category", "tag"]),
+      name: z.string().trim().min(1).max(80),
+    })
+    .safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: "Invalid taxonomy delete payload." }, 400);
+  }
+  const db = getCommunityDb(c);
+  await deleteArticleTaxonomyItem(db, parsed.data.kind, parsed.data.name);
+  const taxonomies = await listArticleTaxonomies(db);
+  return c.json({ ok: true, ...taxonomies });
+});
+
+// ==================== Site Settings: Editable Footer Social Media Links ====================
+
+const socialLinksSchema = z.object({
+  facebook_url: z.string().trim().max(300).optional().default(""),
+  youtube_url: z.string().trim().max(300).optional().default(""),
+  whatsapp_url: z.string().trim().max(300).optional().default(""),
+  telegram_url: z.string().trim().max(300).optional().default(""),
+  email: z.string().trim().max(200).optional().default(""),
+});
+
+adminRoutes.get("/site-settings/social-links", async (c) => {
+  const db = getCommunityDb(c);
+  const socialLinks = await loadSocialLinks(db);
+  return c.json({ socialLinks });
+});
+
+adminRoutes.put("/site-settings/social-links", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = socialLinksSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid social links." }, 400);
+  }
+
+  const db = getCommunityDb(c);
+  const socialLinks = await saveSocialLinks(db, parsed.data);
+  await purgeEdgeCache(c, ["/api/site-settings/social-links"], ["/api/site-settings"]);
+  return c.json({ ok: true, socialLinks });
 });

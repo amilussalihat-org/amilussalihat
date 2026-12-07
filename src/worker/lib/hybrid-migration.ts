@@ -182,16 +182,16 @@ export async function syncDynamicTablesFromD1ToSupabase(
   // 5. articles
   const articleRows = await readD1RowsSafe<Record<string, unknown>>(
     d1,
-    `SELECT id, slug, title, title_bn, excerpt, content, category, cover_image,
+    `SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(tags, '[]') AS tags, cover_image,
             author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
      FROM articles ORDER BY id ASC`
   );
   for (const r of articleRows) {
     await pgDb.run(
       `INSERT INTO articles (
-         id, slug, title, title_bn, excerpt, content, category, cover_image,
+         id, slug, title, title_bn, excerpt, content, category, tags, cover_image,
          author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET
          slug = excluded.slug,
          title = excluded.title,
@@ -199,6 +199,7 @@ export async function syncDynamicTablesFromD1ToSupabase(
          excerpt = excluded.excerpt,
          content = excluded.content,
          category = excluded.category,
+         tags = excluded.tags,
          cover_image = excluded.cover_image,
          author_name = excluded.author_name,
          reading_time_minutes = excluded.reading_time_minutes,
@@ -213,6 +214,7 @@ export async function syncDynamicTablesFromD1ToSupabase(
         r.excerpt ?? "",
         r.content,
         r.category ?? "Quranic Reflections",
+        typeof r.tags === "string" ? r.tags : "[]",
         r.cover_image ?? "",
         r.author_name ?? "আমিলুস সালিহাত সম্পাদকীয়",
         r.reading_time_minutes ?? 4,

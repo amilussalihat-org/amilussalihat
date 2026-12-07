@@ -62,6 +62,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     excerpt TEXT NOT NULL DEFAULT '',
     content TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT 'Quranic Reflections',
+    tags TEXT NOT NULL DEFAULT '[]',
     cover_image TEXT NOT NULL DEFAULT '',
     author_name TEXT NOT NULL DEFAULT 'আমিলুস সালিহাত সম্পাদকীয়',
     reading_time_minutes INTEGER NOT NULL DEFAULT 4,
@@ -70,8 +71,22 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     created_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
     updated_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
   )`,
+  `ALTER TABLE articles ADD COLUMN IF NOT EXISTS tags TEXT NOT NULL DEFAULT '[]'`,
   `CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(is_published, published_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_articles_category ON articles(category)`,
+  `CREATE TABLE IF NOT EXISTS site_settings (
+    setting_key TEXT PRIMARY KEY,
+    setting_value TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS article_taxonomies (
+    id BIGSERIAL PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('category', 'tag')),
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+    UNIQUE (kind, name)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_article_taxonomies_kind ON article_taxonomies(kind, name)`,
 
   `CREATE TABLE IF NOT EXISTS article_comments (
     id BIGSERIAL PRIMARY KEY,
@@ -182,6 +197,8 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE social_activities ENABLE ROW LEVEL SECURITY`,
   `ALTER TABLE donations ENABLE ROW LEVEL SECURITY`,
   `ALTER TABLE volunteers ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE site_settings ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE article_taxonomies ENABLE ROW LEVEL SECURITY`,
 ];
 
 export const SUPABASE_SEQUENCE_TABLES: readonly string[] = [

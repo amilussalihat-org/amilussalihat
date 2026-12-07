@@ -1,0 +1,202 @@
+import {
+  DEFAULT_SOCIAL_LINKS,
+  SOCIAL_LINKS_SETTING_KEY,
+  type SocialLinksSettings,
+  parseArticleTags,
+  parseSocialLinksJson,
+  sanitizeSocialLinks,
+} from "../../shared/site-settings";
+import type { HybridDb } from "./hybrid-db";
+import { isMissingTableError } from "./quran-hydrator";
+
+function isMissingColumnOrTableError(err: unknown): boolean {
+  if (isMissingTableError(err)) return true;
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /no such column|does not exist|42703|42P01/i.test(msg);
+}
+
+export async function runWithSiteSettingsTable<T>(
+  db: HybridDb,
+  fn: () => Promise<T>
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isMissingColumnOrTableError(err)) throw err;
+    await db.run(
+      `CREATE TABLE IF NOT EXISTS site_settings (
+         setting_key TEXT PRIMARY KEY,
+         setting_value TEXT NOT NULL DEFAULT '{}',
+         updated_at TEXT NOT NULL DEFAULT ''
+       )`
+    );
+    return await fn();
+  }
+}
+
+export async function runWithTaxonomiesTable<T>(
+  db: HybridDb,
+  fn: () => Promise<T>
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isMissingColumnOrTableError(err)) throw err;
+    await db.run(
+      `CREATE TABLE IF NOT EXISTS article_taxonomies (
+         id ${db.isPostgres ? "BIGSERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT"},
+         kind TEXT NOT NULL CHECK (kind IN ('category', 'tag')),
+         name TEXT NOT NULL,
+         created_at TEXT NOT NULL DEFAULT '',
+         UNIQUE (kind, name)
+       )`
+    );
+    return await fn();
+  }
+}
+
+export async function loadSocialLinks(db: HybridDb): Promise<SocialLinksSettings> {
+  try {
+    const row = await runWithSiteSettingsTable(db, () =>
+      db.first<{ setting_value: string }>(
+        "SELECT setting_value FROM site_settings WHERE setting_key = ?",
+        [SOCIAL_LINKS_SETTING_KEY]
+      )
+    );
+    if (!row) return { ...DEFAULT_SOCIAL_LINKS };
+    return parseSocialLinksJson(row.setting_value);
+  } catch {
+    return { ...DEFAULT_SOCIAL_LINKS };
+  }
+}
+
+export async function saveSocialLinks(
+  db: HybridDb,
+  input: Partial<SocialLinksSettings>
+): Promise<SocialLinksSettings> {
+  const sanitized = sanitizeSocialLinks(input);
+  const nowIso = db.now();
+  await runWithSiteSettingsTable(db, () =>
+    db.run(
+      `INSERT INTO site_settings (setting_key, setting_value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(setting_key) DO UPDATE SET
+         setting_value = excluded.setting_value,
+         updated_at = excluded.updated_at`,
+      [SOCIAL_LINKS_SETTING_KEY, JSON.stringify(sanitized), nowIso]
+    )
+  );
+  return sanitized;
+}
+
+export async function listArticleTaxonomies(
+  db: HybridDb
+): Promise<{ categories: string[]; tags: string[] }> {
+  const [savedRows, articleRows] = await Promise.all([
+    runWithTaxonomiesTable(db, () =>
+      db.all<{ kind: "category" | "tag"; name: string }>(
+        "SELECT kind, name FROM article_taxonomies ORDER BY name ASC"
+      )
+    ).catch(() => [] as Array<{ kind: "category" | "tag"; name: string }>),
+    db
+      .all<{ category: string; tags?: string }>(
+        "SELECT category, COALESCE(tags, '[]') AS tags FROM articles"
+      )
+      .catch(async () =>
+        db.all<{ category: string }>("SELECT DISTINCT category FROM articles")
+      ),
+  ]);
+
+  const catSet = new Map<string, string>();
+  const tagSet = new Map<string, string>();
+
+  const addCat = (raw: string) => {
+    const clean = raw.replace(/\s+/g, " ").trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (!catSet.has(key)) catSet.set(key, clean);
+  };
+  const addTag = (raw: string) => {
+    const clean = raw.replace(/\s+/g, " ").trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (!tagSet.has(key)) tagSet.set(key, clean);
+  };
+
+  for (const row of savedRows) {
+    if (row.kind === "category") addCat(row.name);
+    else if (row.kind === "tag") addTag(row.name);
+  }
+  for (const row of articleRows) {
+    addCat(row.category ?? "");
+    if ("tags" in row) {
+      for (const tg of parseArticleTags(row.tags)) {
+        addTag(tg);
+      }
+    }
+  }
+
+  return {
+    categories: Array.from(catSet.values()).sort((a, b) => a.localeCompare(b)),
+    tags: Array.from(tagSet.values()).sort((a, b) => a.localeCompare(b)),
+  };
+}
+
+export async function upsertArticleTaxonomies(
+  db: HybridDb,
+  category: string,
+  tags: string[]
+): Promise<void> {
+  const nowIso = db.now();
+  const entries: Array<{ kind: "category" | "tag"; name: string }> = [];
+  const cleanCat = category.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (cleanCat) entries.push({ kind: "category", name: cleanCat });
+  for (const tg of parseArticleTags(tags)) {
+    entries.push({ kind: "tag", name: tg });
+  }
+  if (entries.length === 0) return;
+
+  await runWithTaxonomiesTable(db, async () => {
+    for (const item of entries) {
+      await db.run(
+        `INSERT INTO article_taxonomies (kind, name, created_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(kind, name) DO NOTHING`,
+        [item.kind, item.name, nowIso]
+      );
+    }
+  });
+}
+
+export async function createArticleTaxonomyItem(
+  db: HybridDb,
+  kind: "category" | "tag",
+  name: string
+): Promise<string> {
+  const clean = name.replace(/\s+/g, " ").trim().slice(0, kind === "category" ? 80 : 50);
+  if (!clean) {
+    throw new Error("Taxonomy name cannot be empty.");
+  }
+  const nowIso = db.now();
+  await runWithTaxonomiesTable(db, () =>
+    db.run(
+      `INSERT INTO article_taxonomies (kind, name, created_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(kind, name) DO NOTHING`,
+      [kind, clean, nowIso]
+    )
+  );
+  return clean;
+}
+
+export async function deleteArticleTaxonomyItem(
+  db: HybridDb,
+  kind: "category" | "tag",
+  name: string
+): Promise<void> {
+  const clean = name.trim();
+  if (!clean) return;
+  await runWithTaxonomiesTable(db, () =>
+    db.run("DELETE FROM article_taxonomies WHERE kind = ? AND name = ?", [kind, clean])
+  );
+}

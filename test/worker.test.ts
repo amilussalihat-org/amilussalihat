@@ -1709,4 +1709,132 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       )
     ).toBe(true);
   });
+
+  it("allows Admin to manage footer social links and create article categories & tags", async () => {
+    const publicBefore = await exports.default.fetch(
+      "http://example.com/api/site-settings/social-links"
+    );
+    expect(publicBefore.status).toBe(200);
+    const beforeData = (await publicBefore.json()) as {
+      socialLinks: {
+        facebook_url: string;
+        youtube_url: string;
+        whatsapp_url: string;
+        telegram_url: string;
+        email: string;
+      };
+    };
+    expect(beforeData.socialLinks.facebook_url).toContain("facebook.com");
+
+    const anonPut = await exports.default.fetch(
+      "http://example.com/api/admin/site-settings/social-links",
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ facebook_url: "https://facebook.com/evil" }),
+      }
+    );
+    expect(anonPut.status).toBe(401);
+
+    const adminLogin = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    const adminCookie = extractSessionCookie(adminLogin);
+
+    const saveLinksRes = await exports.default.fetch(
+      "http://example.com/api/admin/site-settings/social-links",
+      {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: adminCookie,
+        },
+        body: JSON.stringify({
+          facebook_url: "https://facebook.com/amilussalihat.org",
+          youtube_url: "https://youtube.com/@amilussalihat",
+          whatsapp_url: "01712345678",
+          telegram_url: "@amilussalihat",
+          email: "hello@amilussalihat.org",
+        }),
+      }
+    );
+    expect(saveLinksRes.status).toBe(200);
+    const savedLinks = (await saveLinksRes.json()) as {
+      socialLinks: {
+        facebook_url: string;
+        youtube_url: string;
+        whatsapp_url: string;
+        telegram_url: string;
+        email: string;
+      };
+    };
+    expect(savedLinks.socialLinks.facebook_url).toBe("https://facebook.com/amilussalihat.org");
+    expect(savedLinks.socialLinks.whatsapp_url).toBe("https://wa.me/8801712345678");
+    expect(savedLinks.socialLinks.telegram_url).toBe("https://t.me/amilussalihat");
+    expect(savedLinks.socialLinks.email).toBe("mailto:hello@amilussalihat.org");
+
+    const publicAfter = await exports.default.fetch(
+      "http://example.com/api/site-settings/social-links"
+    );
+    const afterData = (await publicAfter.json()) as typeof savedLinks;
+    expect(afterData.socialLinks.telegram_url).toBe("https://t.me/amilussalihat");
+
+    // Create new Category and Tag via taxonomy endpoint + create article using them
+    const catRes = await exports.default.fetch("http://example.com/api/admin/taxonomies", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({ kind: "category", name: "সিরাহ ও ইতিহাস" }),
+    });
+    expect(catRes.status).toBe(201);
+
+    const tagRes = await exports.default.fetch("http://example.com/api/admin/taxonomies", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({ kind: "tag", name: "বদর-দিবস" }),
+    });
+    expect(tagRes.status).toBe(201);
+
+    const createArtRes = await exports.default.fetch("http://example.com/api/admin/articles", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({
+        title_bn: "সিরাতে রাসূল ও নৈতিক নেতৃত্ব",
+        category: "সিরাহ ও ইতিহাস",
+        tags: ["বদর-দিবস", "নেতৃত্ব"],
+        content: "<p>নবীজী সাল্লাল্লাহু আলাইহি ওয়া সাল্লামের সিরাত আমাদের আদর্শ।</p>",
+        is_published: true,
+      }),
+    });
+    expect(createArtRes.status).toBe(201);
+    const createdArt = (await createArtRes.json()) as {
+      article: { slug: string; category: string; tags: string[] };
+    };
+    expect(createdArt.article.category).toBe("সিরাহ ও ইতিহাস");
+    expect(createdArt.article.tags).toEqual(["বদর-দিবস", "নেতৃত্ব"]);
+
+    const tagFilterRes = await exports.default.fetch(
+      `http://example.com/api/articles?tag=${encodeURIComponent("নেতৃত্ব")}`
+    );
+    expect(tagFilterRes.status).toBe(200);
+    const tagFilterData = (await tagFilterRes.json()) as {
+      articles: Array<{ slug: string; tags: string[] }>;
+      tags: string[];
+    };
+    expect(tagFilterData.articles.some((a) => a.slug === createdArt.article.slug)).toBe(true);
+    expect(tagFilterData.tags).toContain("বদর-দিবস");
+  });
 });

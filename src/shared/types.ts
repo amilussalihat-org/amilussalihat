@@ -106,6 +106,7 @@ export interface Article {
   excerpt: string;
   content: string;
   category: string;
+  tags?: string[];
   cover_image: string;
   author_name: string;
   reading_time_minutes: number;
@@ -237,6 +238,15 @@ export interface DonationRecord {
   updated_at: string;
 }
 
+export type { SocialLinksSettings } from "./site-settings";
+
+export interface ArticleTaxonomy {
+  id?: number;
+  kind: "category" | "tag";
+  name: string;
+  created_at?: string;
+}
+
 export interface VolunteerApplication {
   id: number;
   full_name: string;
@@ -261,7 +271,7 @@ export interface QuranSearchResult {
       surah_name_arabic: string;
     }
   >;
-  articles: Pick<Article, "id" | "slug" | "title" | "title_bn" | "excerpt" | "category" | "published_at">[];
+  articles: Array<Pick<Article, "id" | "slug" | "title" | "title_bn" | "excerpt" | "category" | "tags" | "published_at">>;
 }
 
 export type TafsirSourceKey = "amilus_tafsir" | "ibn_kathir" | "jalalayn";

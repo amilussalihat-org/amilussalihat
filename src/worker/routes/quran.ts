@@ -346,13 +346,13 @@ quranRoutes.get("/search", (c) =>
       surahsPromise,
       ayahsPromise,
       communityDb.all(
-        `SELECT id, slug, title, title_bn, excerpt, category, published_at
+        `SELECT id, slug, title, title_bn, excerpt, category, COALESCE(tags, '[]') AS tags, published_at
          FROM articles
          WHERE is_published = 1
-           AND (title ${communityDb.ilike} ? OR title_bn ${communityDb.ilike} ? OR excerpt ${communityDb.ilike} ? OR content ${communityDb.ilike} ? OR category ${communityDb.ilike} ?)
+           AND (title ${communityDb.ilike} ? OR title_bn ${communityDb.ilike} ? OR excerpt ${communityDb.ilike} ? OR content ${communityDb.ilike} ? OR category ${communityDb.ilike} ? OR COALESCE(tags, '[]') ${communityDb.ilike} ?)
          ORDER BY published_at DESC
          LIMIT 10`,
-        [pattern, pattern, pattern, pattern, pattern]
+        [pattern, pattern, pattern, pattern, pattern, pattern]
       ),
     ]);
 

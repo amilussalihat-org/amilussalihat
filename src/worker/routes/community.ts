@@ -15,7 +15,9 @@ import {
   setNoStoreAuthHeaders,
 } from "../lib/auth";
 import { hashPassword, timingSafeStringEqual, verifyPassword } from "../lib/crypto";
+import { withEdgeCache } from "../lib/cache";
 import { getCommunityDb, type HybridDb } from "../lib/hybrid-db";
+import { loadSocialLinks } from "../lib/site-store";
 
 export const communityRoutes = new Hono<AppEnv>();
 
@@ -308,6 +310,15 @@ communityRoutes.post("/auth/logout", async (c) => {
   return c.json({ ok: true });
 });
 
+// GET /api/site-settings/social-links - Public footer social links & contact email
+communityRoutes.get("/site-settings/social-links", (c) =>
+  withEdgeCache(c, 3600, async () => {
+    const db = getCommunityDb(c);
+    const socialLinks = await loadSocialLinks(db);
+    return c.json({ socialLinks });
+  })
+);
+
 // GET /api/auth/me - Return current authenticated member/admin or null
 communityRoutes.get("/auth/me", async (c) => {
   setNoStoreAuthHeaders(c);
@@ -529,3 +540,12 @@ communityRoutes.delete("/member/bookmarks/:verseKey", requireAuth, async (c) => 
 
   return c.json({ ok: true });
 });
+
+// GET /api/site-settings/social-links - Public footer social links & contact email
+communityRoutes.get("/site-settings/social-links", (c) =>
+  withEdgeCache(c, 3600, async () => {
+    const db = getCommunityDb(c);
+    const socialLinks = await loadSocialLinks(db);
+    return c.json({ socialLinks });
+  })
+);

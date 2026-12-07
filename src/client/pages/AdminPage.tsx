@@ -7,14 +7,17 @@ import {
   ExternalLink,
   Eye,
   FileText,
+  Hash,
   HeartHandshake,
   LayoutDashboard,
+  Link2,
   Lock,
   Plus,
   RefreshCw,
   Save,
   Trash2,
   Users,
+  X,
 } from "lucide-react";
 import type {
   ActivityPillar,
@@ -28,6 +31,7 @@ import type {
   MemberProfile,
   PaymentStatus,
   SocialActivity,
+  SocialLinksSettings,
   Subscriber,
   Surah,
   TranslationSource,
@@ -35,10 +39,11 @@ import type {
   VolunteerStatus,
 } from "../../shared/types";
 import { buildAutoExcerpt, ensureEditorHtml, stripHtmlToText } from "../../shared/post-html";
+import { DEFAULT_SOCIAL_LINKS, parseArticleTags } from "../../shared/site-settings";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { RichTextEditor } from "../components/RichTextEditor";
 import { useApp } from "../context/AppContext";
-import { apiFetch } from "../lib/api";
+import { apiFetch, clearClientApiCache } from "../lib/api";
 import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
 import {
   formatBdt,
@@ -137,8 +142,22 @@ export function AdminPage() {
   const [purgingCache, setPurgingCache] = useState(false);
   const [quranStatus, setQuranStatus] = useState<string | null>(null);
 
+  // Overview & Footer Social Links
+  const [socialLinksForm, setSocialLinksForm] = useState<SocialLinksSettings>(DEFAULT_SOCIAL_LINKS);
+  const [socialLinksSaving, setSocialLinksSaving] = useState(false);
+  const [socialLinksStatus, setSocialLinksStatus] = useState<string | null>(null);
+
   // Articles Manager
   const [articles, setArticles] = useState<Article[]>([]);
+  const [availableCategories, setAvailableCategories] = useState<string[]>([
+    "Quranic Reflections",
+    "Social Welfare",
+    "Taqwa & Character",
+  ]);
+  const [availableTags, setAvailableTags] = useState<string[]>([]);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [newTagInput, setNewTagInput] = useState("");
+  const [creatingTaxonomy, setCreatingTaxonomy] = useState(false);
   const [adminComments, setAdminComments] = useState<AdminArticleComment[]>([]);
   const [editingArticleId, setEditingArticleId] = useState<number | "new">("new");
   const [articleForm, setArticleForm] = useState({
@@ -146,6 +165,7 @@ export function AdminPage() {
     title: "",
     title_bn: "",
     category: "Quranic Reflections",
+    tags: [] as string[],
     author_name: "আমিলুস সালিহাত সম্পাদকীয়",
     excerpt: "",
     content: "",
@@ -193,12 +213,18 @@ export function AdminPage() {
 
   const loadOverviewAndSurahs = useCallback(async () => {
     if (!isAdmin) return;
-    const [ov, su] = await Promise.all([
+    const [ov, su, sl] = await Promise.all([
       apiFetch<{ stats: AdminStats }>("/api/admin/overview"),
       apiFetch<{ surahs: Surah[] }>("/api/surahs"),
+      apiFetch<{ socialLinks: SocialLinksSettings }>("/api/admin/site-settings/social-links").catch(
+        () => ({ socialLinks: DEFAULT_SOCIAL_LINKS })
+      ),
     ]);
     setStats(ov.stats);
     setSurahs(su.surahs);
+    if (sl?.socialLinks) {
+      setSocialLinksForm(sl.socialLinks);
+    }
   }, [isAdmin]);
 
   const loadSurahForEditor = useCallback(
@@ -232,12 +258,20 @@ export function AdminPage() {
   const loadArticles = useCallback(async () => {
     if (!isAdmin) return;
     const [res, commentsRes] = await Promise.all([
-      apiFetch<{ articles: Article[] }>("/api/admin/articles"),
+      apiFetch<{ articles: Article[]; categories?: string[]; tags?: string[] }>(
+        "/api/admin/articles"
+      ),
       apiFetch<{ comments: AdminArticleComment[] }>("/api/admin/comments").catch(() => ({
         comments: [],
       })),
     ]);
     setArticles(res.articles);
+    if (Array.isArray(res.categories) && res.categories.length > 0) {
+      setAvailableCategories(res.categories);
+    }
+    if (Array.isArray(res.tags)) {
+      setAvailableTags(res.tags);
+    }
     setAdminComments(commentsRes.comments);
     const paramArticleId = Number.parseInt(searchParams.get("articleId") ?? "0", 10);
     if (paramArticleId > 0) {
@@ -357,6 +391,7 @@ export function AdminPage() {
       title: art.title !== art.title_bn ? art.title : "",
       title_bn: art.title_bn || art.title,
       category: art.category,
+      tags: parseArticleTags(art.tags),
       author_name: art.author_name,
       excerpt: existingExcerpt || autoExcerpt,
       content: cleanHtml,
@@ -377,13 +412,125 @@ export function AdminPage() {
       slug: "",
       title: "",
       title_bn: "",
-      category: "Quranic Reflections",
+      category: availableCategories[0] || "Quranic Reflections",
+      tags: [],
       author_name: "আমিলুস সালিহাত সম্পাদকীয়",
       excerpt: "",
       content: "",
       is_published: true,
     });
     setArticleStatus(null);
+  }
+
+  async function handleCreateCategory() {
+    const clean = newCategoryName.trim();
+    if (!clean || creatingTaxonomy) return;
+    setCreatingTaxonomy(true);
+    setArticleStatus(null);
+    try {
+      const res = await apiFetch<{ created: string; categories: string[]; tags: string[] }>(
+        "/api/admin/taxonomies",
+        {
+          method: "POST",
+          body: JSON.stringify({ kind: "category", name: clean }),
+        }
+      );
+      setAvailableCategories(res.categories);
+      setAvailableTags(res.tags);
+      setArticleForm((prev) => ({ ...prev, category: res.created }));
+      setNewCategoryName("");
+    } catch (err) {
+      setArticleStatus({
+        type: "error",
+        text: err instanceof Error ? err.message : t("ক্যাটাগরি তৈরি করা যায়নি।", "Failed to create category."),
+      });
+    } finally {
+      setCreatingTaxonomy(false);
+    }
+  }
+
+  async function handleCreateAndAttachTags() {
+    const rawTags = parseArticleTags(newTagInput);
+    if (rawTags.length === 0 || creatingTaxonomy) return;
+    setCreatingTaxonomy(true);
+    setArticleStatus(null);
+    try {
+      let latestCategories = availableCategories;
+      let latestTags = availableTags;
+      for (const tg of rawTags) {
+        const res = await apiFetch<{ created: string; categories: string[]; tags: string[] }>(
+          "/api/admin/taxonomies",
+          {
+            method: "POST",
+            body: JSON.stringify({ kind: "tag", name: tg }),
+          }
+        );
+        latestCategories = res.categories;
+        latestTags = res.tags;
+      }
+      setAvailableCategories(latestCategories);
+      setAvailableTags(latestTags);
+      setArticleForm((prev) => ({
+        ...prev,
+        tags: parseArticleTags([...prev.tags, ...rawTags]),
+      }));
+      setNewTagInput("");
+    } catch (err) {
+      setArticleStatus({
+        type: "error",
+        text: err instanceof Error ? err.message : t("ট্যাগ যুক্ত করা যায়নি।", "Failed to create tag."),
+      });
+    } finally {
+      setCreatingTaxonomy(false);
+    }
+  }
+
+  function toggleFormTag(tagName: string) {
+    setArticleForm((prev) => {
+      const exists = prev.tags.some((tg) => tg.toLowerCase() === tagName.toLowerCase());
+      return {
+        ...prev,
+        tags: exists
+          ? prev.tags.filter((tg) => tg.toLowerCase() !== tagName.toLowerCase())
+          : [...prev.tags, tagName],
+      };
+    });
+  }
+
+  async function handleSaveSocialLinks(e: FormEvent) {
+    e.preventDefault();
+    setSocialLinksSaving(true);
+    setSocialLinksStatus(null);
+    try {
+      const res = await apiFetch<{ socialLinks: SocialLinksSettings }>(
+        "/api/admin/site-settings/social-links",
+        {
+          method: "PUT",
+          body: JSON.stringify(socialLinksForm),
+        }
+      );
+      if (res.socialLinks) {
+        setSocialLinksForm(res.socialLinks);
+        clearClientApiCache();
+        window.dispatchEvent(
+          new CustomEvent<SocialLinksSettings>("amilus:social-links-updated", {
+            detail: res.socialLinks,
+          })
+        );
+      }
+      setSocialLinksStatus(
+        t(
+          "ফুটারের সোশ্যাল মিডিয়া লিংক সফলভাবে সংরক্ষিত হয়েছে!",
+          "Footer social media links saved successfully."
+        )
+      );
+    } catch (err) {
+      setSocialLinksStatus(
+        err instanceof Error ? err.message : t("লিংক সংরক্ষণ করা যায়নি।", "Failed to save links.")
+      );
+    } finally {
+      setSocialLinksSaving(false);
+    }
   }
 
   async function handleAdminLogin(e: FormEvent) {
@@ -566,15 +713,19 @@ export function AdminPage() {
         editingExisting.title !== editingExisting.title_bn
           ? editingExisting.title
           : "";
+      const extraTypedTags = parseArticleTags(newTagInput);
+      const mergedTags = parseArticleTags([...articleForm.tags, ...extraTypedTags]);
       const body = {
         ...articleForm,
         title: keepLegacyEnTitle,
         title_bn: titleBn,
         excerpt: articleForm.excerpt.trim() || buildAutoExcerpt(articleForm.content),
         category: articleForm.category.trim() || "Quranic Reflections",
+        tags: mergedTags,
         author_name: articleForm.author_name.trim() || "আমিলুস সালিহাত সম্পাদকীয়",
         slug: articleForm.slug.trim(),
       };
+      if (extraTypedTags.length > 0) setNewTagInput("");
       const res =
         editingArticleId === "new"
           ? await apiFetch<{ article: Article }>("/api/admin/articles", {
@@ -961,6 +1112,134 @@ export function AdminPage() {
             {syncMessage && (
               <p className="text-xs font-medium text-emerald-700 dark:text-[#E0CEBA]">
                 {lang === "en" ? instantTranslateBnToEn(syncMessage) : syncMessage}
+              </p>
+            )}
+          </div>
+
+          {/* Footer Social Media Links Settings */}
+          <div
+            data-testid="admin-social-links-card"
+            className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-3">
+              <div className="flex items-center gap-2">
+                <Link2 className="h-4 w-4 text-emerald-700 dark:text-[#E0CEBA]" />
+                <h2 className="font-bengali text-lg font-bold">
+                  {t(
+                    "ফুটার সোশ্যাল মিডিয়া ও যোগাযোগ লিংক (Footer Social Links)",
+                    "Footer Social Media & Contact Links"
+                  )}
+                </h2>
+              </div>
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                {t(
+                  "খালি রাখলে ঐ আইকনটি ফুটারে প্রদর্শিত হবে না",
+                  "Leave blank to hide a specific icon in Footer"
+                )}
+              </span>
+            </div>
+
+            <form onSubmit={handleSaveSocialLinks} className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  Facebook URL
+                </label>
+                <input
+                  type="text"
+                  name="facebook_url"
+                  value={socialLinksForm.facebook_url}
+                  onChange={(e) =>
+                    setSocialLinksForm({ ...socialLinksForm, facebook_url: e.target.value })
+                  }
+                  placeholder="https://facebook.com/amilussalihat"
+                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  YouTube URL
+                </label>
+                <input
+                  type="text"
+                  name="youtube_url"
+                  value={socialLinksForm.youtube_url}
+                  onChange={(e) =>
+                    setSocialLinksForm({ ...socialLinksForm, youtube_url: e.target.value })
+                  }
+                  placeholder="https://youtube.com/@amilussalihat"
+                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  WhatsApp (URL বা নম্বর)
+                </label>
+                <input
+                  type="text"
+                  name="whatsapp_url"
+                  value={socialLinksForm.whatsapp_url}
+                  onChange={(e) =>
+                    setSocialLinksForm({ ...socialLinksForm, whatsapp_url: e.target.value })
+                  }
+                  placeholder="https://wa.me/88017... বা 017..."
+                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  Telegram (URL বা @username)
+                </label>
+                <input
+                  type="text"
+                  name="telegram_url"
+                  value={socialLinksForm.telegram_url}
+                  onChange={(e) =>
+                    setSocialLinksForm({ ...socialLinksForm, telegram_url: e.target.value })
+                  }
+                  placeholder="https://t.me/amilussalihat"
+                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  Email Address
+                </label>
+                <input
+                  type="text"
+                  name="email"
+                  value={socialLinksForm.email.replace(/^mailto:/i, "")}
+                  onChange={(e) =>
+                    setSocialLinksForm({ ...socialLinksForm, email: e.target.value })
+                  }
+                  placeholder="contact@amilussalihat.org"
+                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex items-end">
+                <button
+                  type="submit"
+                  disabled={socialLinksSaving}
+                  data-testid="save-social-links-btn"
+                  className="btn-logo w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm disabled:opacity-60 cursor-pointer"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>
+                    {socialLinksSaving
+                      ? t("সংরক্ষণ হচ্ছে...", "Saving...")
+                      : t("সোশ্যাল লিংক সেভ করুন", "Save Social Links")}
+                  </span>
+                </button>
+              </div>
+            </form>
+
+            {socialLinksStatus && (
+              <p className="text-xs font-semibold text-emerald-700 dark:text-[#E0CEBA]">
+                ✓ {socialLinksStatus}
               </p>
             )}
           </div>
@@ -1583,6 +1862,16 @@ export function AdminPage() {
                           {art.title}
                         </div>
                       )}
+                      <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-[var(--text-secondary)]">
+                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-800 dark:bg-white/10 dark:text-[#E0CEBA]">
+                          {art.category}
+                        </span>
+                        {art.tags?.slice(0, 3).map((tg) => (
+                          <span key={tg} className="opacity-80">
+                            #{tg}
+                          </span>
+                        ))}
+                      </div>
                     </button>
                     <span
                       className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -1678,17 +1967,50 @@ export function AdminPage() {
                     className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">
-                    {t("বিভাগ (Category)", "Category")}
+                <div className="space-y-2">
+                  <label className="font-bengali block text-xs font-semibold">
+                    {t("বিভাগ (Category) *", "Category *")}
                   </label>
-                  <input
-                    type="text"
+                  <select
                     value={articleForm.category}
                     onChange={(e) => setArticleForm({ ...articleForm, category: e.target.value })}
-                    placeholder="Quranic Reflections"
-                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
-                  />
+                    data-testid="article-category-select"
+                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm font-medium"
+                  >
+                    {Array.from(
+                      new Set([articleForm.category, ...availableCategories].filter(Boolean))
+                    ).map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={newCategoryName}
+                      onChange={(e) => setNewCategoryName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleCreateCategory();
+                        }
+                      }}
+                      data-testid="new-category-input"
+                      placeholder={t("নতুন ক্যাটাগরি নাম...", "New category name...")}
+                      className="flex-1 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={!newCategoryName.trim() || creatingTaxonomy}
+                      onClick={() => void handleCreateCategory()}
+                      data-testid="create-category-btn"
+                      className="btn-logo-outline inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{t("তৈরি করুন", "Create")}</span>
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">
@@ -1701,6 +2023,95 @@ export function AdminPage() {
                     placeholder="my-article-slug"
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm font-mono"
                   />
+                </div>
+                <div className="sm:col-span-2 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/60 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="font-bengali inline-flex items-center gap-1.5 text-xs font-semibold">
+                      <Hash className="h-3.5 w-3.5 text-emerald-700 dark:text-[#E0CEBA]" />
+                      <span>{t("ট্যাগসমূহ (Tags — যুক্ত বা নতুন তৈরি করুন)", "Tags (Select or Create New)")}</span>
+                    </label>
+                    <span className="text-[11px] text-[var(--text-secondary)]">
+                      {t("নির্বাচিত:", "Selected:")} {localizeDigits(articleForm.tags.length, lang)}
+                    </span>
+                  </div>
+
+                  {articleForm.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {articleForm.tags.map((tg) => (
+                        <span
+                          key={tg}
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white dark:bg-[#E0CEBA] dark:text-[#23262B]"
+                        >
+                          <span>#{tg}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove tag ${tg}`}
+                            onClick={() => toggleFormTag(tg)}
+                            className="rounded-full p-0.5 hover:bg-black/15 cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newTagInput}
+                      onChange={(e) => setNewTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleCreateAndAttachTags();
+                        }
+                      }}
+                      data-testid="new-tag-input"
+                      placeholder={t(
+                        "নতুন ট্যাগ লিখুন (কমা দিয়ে একাধিক: তাফসীর, রমাদান)...",
+                        "Create tag (comma-separated e.g. Tafsir, Ramadan)..."
+                      )}
+                      className="flex-1 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={!newTagInput.trim() || creatingTaxonomy}
+                      onClick={() => void handleCreateAndAttachTags()}
+                      data-testid="create-tag-btn"
+                      className="btn-logo-outline inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{t("ট্যাগ যোগ করুন", "Add Tag")}</span>
+                    </button>
+                  </div>
+
+                  {availableTags.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <span className="text-[11px] text-[var(--text-secondary)] mr-1">
+                        {t("বিদ্যমান ট্যাগ:", "Existing tags:")}
+                      </span>
+                      {availableTags.map((tg) => {
+                        const selected = articleForm.tags.some(
+                          (item) => item.toLowerCase() === tg.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={tg}
+                            type="button"
+                            onClick={() => toggleFormTag(tg)}
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                              selected
+                                ? "border border-emerald-700 bg-emerald-700/15 text-emerald-800 dark:border-[#E0CEBA] dark:bg-white/15 dark:text-[#E0CEBA]"
+                                : "border border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-emerald-600/40"
+                            }`}
+                          >
+                            {selected ? `✓ #${tg}` : `+ #${tg}`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { Article, ArticleComment } from "../../shared/types";
 import { buildAutoExcerpt } from "../../shared/post-html";
+import { normalizeArticleRecord, parseArticleTags } from "../../shared/site-settings";
 import type { AppEnv } from "../lib/auth";
 import { withEdgeCache } from "../lib/cache";
 import { getCommunityDb } from "../lib/hybrid-db";
@@ -40,18 +41,20 @@ const createCommentSchema = z.object({
 });
 
 function withAutoExcerpt(article: Article): Article {
-  if (article.excerpt?.trim()) return article;
-  return { ...article, excerpt: buildAutoExcerpt(article.content) };
+  const normalized = normalizeArticleRecord(article);
+  if (normalized.excerpt?.trim()) return normalized;
+  return { ...normalized, excerpt: buildAutoExcerpt(normalized.content) };
 }
 
 function setNoStoreHeaders(c: { header: (name: string, val: string) => void }): void {
   c.header("Cache-Control", "no-store, no-cache, must-revalidate, private");
 }
 
-// GET /api/articles - List published articles (supports category & query filtering)
+// GET /api/articles - List published articles (supports category, tag & query filtering)
 articleRoutes.get("/articles", (c) =>
   withEdgeCache(c, 300, async () => {
     const category = (c.req.query("category") ?? "").trim();
+    const tag = (c.req.query("tag") ?? "").trim();
     const q = (c.req.query("q") ?? "").trim();
     const limit = Math.min(
       50,
@@ -60,8 +63,8 @@ articleRoutes.get("/articles", (c) =>
     const offset = Math.max(0, Number.parseInt(c.req.query("offset") ?? "0", 10) || 0);
 
     let sql = `
-      SELECT id, slug, title, title_bn, excerpt, content, category, cover_image,
-             author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
+      SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(tags, '[]') AS tags,
+             cover_image, author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
       FROM articles
       WHERE is_published = 1
     `;
@@ -73,26 +76,53 @@ articleRoutes.get("/articles", (c) =>
       params.push(category);
     }
 
+    if (tag && tag !== "all") {
+      const safeTagLike = tag.replace(/[%_]/g, " ").trim().slice(0, 50);
+      if (safeTagLike) {
+        sql += ` AND COALESCE(tags, '[]') ${db.ilike} ?`;
+        params.push(`%${safeTagLike}%`);
+      }
+    }
+
     if (q) {
       const safeToken = q.replace(/[%_]/g, " ").trim().slice(0, 14).trim() || q.slice(0, 14);
       const pattern = `%${safeToken}%`;
-      sql += ` AND (title ${db.ilike} ? OR title_bn ${db.ilike} ? OR excerpt ${db.ilike} ? OR content ${db.ilike} ?)`;
-      params.push(pattern, pattern, pattern, pattern);
+      sql += ` AND (title ${db.ilike} ? OR title_bn ${db.ilike} ? OR excerpt ${db.ilike} ? OR content ${db.ilike} ? OR COALESCE(tags, '[]') ${db.ilike} ?)`;
+      params.push(pattern, pattern, pattern, pattern, pattern);
     }
 
     sql += " ORDER BY COALESCE(published_at, created_at) DESC LIMIT ? OFFSET ?";
     params.push(limit, offset);
 
-    const [articlesList, categoriesList] = await Promise.all([
+    const [articlesList, publishedTaxonomyRows] = await Promise.all([
       db.all<Article>(sql, params),
-      db.all<{ category: string }>(
-        "SELECT DISTINCT category FROM articles WHERE is_published = 1 ORDER BY category ASC"
+      db.all<{ category: string; tags: string }>(
+        "SELECT category, COALESCE(tags, '[]') AS tags FROM articles WHERE is_published = 1"
       ),
     ]);
 
+    const filteredArticles =
+      tag && tag !== "all"
+        ? articlesList.filter((item) =>
+            parseArticleTags(item.tags).some((tg) => tg.toLowerCase() === tag.toLowerCase())
+          )
+        : articlesList;
+
+    const categorySet = new Set<string>();
+    const tagSet = new Map<string, string>();
+    for (const row of publishedTaxonomyRows) {
+      const cleanCat = (row.category ?? "").trim();
+      if (cleanCat) categorySet.add(cleanCat);
+      for (const tg of parseArticleTags(row.tags)) {
+        const key = tg.toLowerCase();
+        if (!tagSet.has(key)) tagSet.set(key, tg);
+      }
+    }
+
     return c.json({
-      articles: articlesList.map(withAutoExcerpt),
-      categories: categoriesList.map((r) => r.category),
+      articles: filteredArticles.map(withAutoExcerpt),
+      categories: Array.from(categorySet).sort((a, b) => a.localeCompare(b)),
+      tags: Array.from(tagSet.values()).sort((a, b) => a.localeCompare(b)),
     });
   })
 );
