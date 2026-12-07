@@ -1,3 +1,7 @@
+import { cleanArabicForConcordance } from "../../shared/arabic-normalize";
+
+export { cleanArabicForConcordance };
+
 export interface RawConcordanceDatasetV2 {
   v: 2;
   /** [surahNumber, ayahNumber, arabicText] */
@@ -196,20 +200,6 @@ export function grammarBnToEn(grammarBn: string): string {
   const m = clean.match(/\(([^)]+)\)\s*$/);
   if (m) return m[1];
   return clean;
-}
-
-/**
- * Normalizes Arabic text for word, lemma & root lookups
- * (strips harakat, waqf marks, tatweel, and normalizes alef/ya/ta-marbuta).
- */
-export function cleanArabicForConcordance(text: string): string {
-  return String(text || "")
-    .replace(/[\u0640\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E8\u06EA-\u06ED]/g, "")
-    .replace(/[ٱإأآ]/g, "ا")
-    .replace(/ى/g, "ي")
-    .replace(/ة/g, "ه")
-    .replace(/[\s\-\.,/]/g, "")
-    .trim();
 }
 
 /** Normalizes Latin transliteration (strips macrons/dots like ā/ḥ/ṣ -> a/h/s) */

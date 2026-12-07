@@ -2,6 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, Bookmark, BookOpen, GitBranch, Layers, Search, Sparkles } from "lucide-react";
 import type { QuranSearchResult, Surah } from "../../shared/types";
+import {
+  containsArabicScript,
+  matchesSurahSearch,
+  normalizeArabicPhrase,
+} from "../../shared/arabic-normalize";
 import { WordConcordanceModal } from "../components/WordConcordanceModal";
 import { useApp } from "../context/AppContext";
 import { localizeDigits, translateSurahNameBnToEn } from "../lib/auto-translate";
@@ -77,7 +82,10 @@ export function QuranDirectoryPage() {
   useEffect(() => {
     const trimmed = query.trim();
     const isExactKey = /^\d{1,3}:\d{1,3}$/.test(trimmed);
-    if (!isExactKey && trimmed.length < 3) {
+    const hasArabic = containsArabicScript(trimmed);
+    const shouldQueryVerses =
+      isExactKey || (hasArabic ? normalizeArabicPhrase(trimmed).length >= 2 : trimmed.length >= 3);
+    if (!shouldQueryVerses) {
       setVerseMatches([]);
       return;
     }
@@ -102,17 +110,10 @@ export function QuranDirectoryPage() {
   }, [query]);
 
   const filteredSurahs = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const trimmed = query.trim();
     return surahs.filter((s) => {
       if (placeFilter !== "all" && s.revelation_place !== placeFilter) return false;
-      if (!q) return true;
-      return (
-        String(s.surah_number) === q ||
-        s.name_simple.toLowerCase().includes(q) ||
-        s.name_english.toLowerCase().includes(q) ||
-        s.name_bengali.toLowerCase().includes(q) ||
-        s.name_arabic.includes(query.trim())
-      );
+      return matchesSurahSearch(s, trimmed);
     });
   }, [surahs, query, placeFilter]);
 
@@ -159,8 +160,8 @@ export function QuranDirectoryPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t(
-                "সূরার নাম, নম্বর বা আয়াত লিখুন (যেমন: আল-ফাতিহা, Mulk, 2:261, 16:90)...",
-                "Search Surah name, number, or ayah (e.g., Al-Fatihah, Mulk, 2:261, 16:90)..."
+                "সূরার নাম, নম্বর বা আরবি/বাংলা আয়াত লিখুন (যেমন: আল-ফাতিহা, الفاتحة, الحمد, Mulk, 2:261)...",
+                "Search Surah name, number, Arabic or verse (e.g., Al-Fatihah, الفاتحة, الحمد, Mulk, 2:261)..."
               )}
               className="w-full bg-transparent px-3 py-2.5 text-sm sm:text-base text-slate-900 placeholder:text-slate-500 focus:outline-none dark:text-[#E0CEBA] dark:placeholder:text-[#E0CEBA]/60"
             />

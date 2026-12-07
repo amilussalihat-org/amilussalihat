@@ -24,6 +24,11 @@ import {
   X,
 } from "lucide-react";
 import type { QuranSearchResult, Surah } from "../../shared/types";
+import {
+  containsArabicScript,
+  matchesSurahSearch,
+  normalizeArabicPhrase,
+} from "../../shared/arabic-normalize";
 import { toBengaliDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
 import { apiFetch, fetchStaticJson } from "../lib/api";
@@ -110,27 +115,30 @@ export function Header() {
     const trimmed = searchQuery.trim();
     const isExactKey = /^\d{1,3}:\d{1,3}$/.test(trimmed);
     const isNumberQuery = /^\d+$/.test(trimmed);
-    if (!trimmed || (trimmed.length < 2 && !isNumberQuery)) {
+    const hasArabic = containsArabicScript(trimmed);
+    const isSingleArabicSurah = /^[\u0621-\u064A]$/.test(trimmed);
+    const arabicNormLen = hasArabic ? normalizeArabicPhrase(trimmed).length : 0;
+
+    if (!trimmed || (trimmed.length < 2 && !isNumberQuery && !isSingleArabicSurah)) {
       setSearchResult(null);
       return;
     }
 
     const controller = new AbortController();
+    const shouldQueryRemoteSearch =
+      isExactKey ||
+      (!isNumberQuery && (hasArabic ? arabicNormLen >= 2 : trimmed.length >= 3));
 
-    // Short 1-2 character / numeric Surah lookups resolve locally from static index (0 D1 reads)
-    if (!isExactKey && (trimmed.length < 3 || isNumberQuery)) {
-      const qLower = trimmed.toLowerCase();
+    // Short / single-letter / numeric Surah lookups resolve locally from static index (0 D1 reads)
+    if (!shouldQueryRemoteSearch) {
       fetchStaticJson<{ surahs: Surah[] }>("/data/surahs/index.json")
         .then((idx) => {
           if (controller.signal.aborted) return;
           const matchedSurahs = idx.surahs
-            .filter(
-              (s) =>
-                String(s.surah_number) === qLower ||
-                s.name_simple.toLowerCase().includes(qLower) ||
-                s.name_english.toLowerCase().includes(qLower) ||
-                s.name_bengali.toLowerCase().includes(qLower) ||
-                s.name_arabic.includes(trimmed)
+            .filter((s) =>
+              isSingleArabicSurah
+                ? normalizeArabicPhrase(s.name_arabic) === normalizeArabicPhrase(trimmed)
+                : matchesSurahSearch(s, trimmed)
             )
             .slice(0, 12);
           setSearchResult({ surahs: matchedSurahs, ayahs: [], articles: [] });
@@ -953,8 +961,8 @@ export function Header() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t(
-                  "সূরা, আয়াত (যেমন 2:255 বা 1:1), বাংলা/ইংরেজি অর্থ বা প্রবন্ধ খুঁজুন...",
-                  "Search Surahs, verses (e.g. 2:255 or 1:1), translations, or articles..."
+                  "সূরা, আয়াত (2:255), আরবি (الحمد), বাংলা বা ইংরেজি অর্থ খুঁজুন...",
+                  "Search Surahs, verses (2:255), Arabic (الحمد), translations, or articles..."
                 )}
                 className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
               />
@@ -1006,8 +1014,8 @@ export function Header() {
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {(lang === "en"
-                      ? ["1:1", "2:255", "Al-Mulk", "light", "mercy", "righteous"]
-                      : ["1:1", "2:255", "Al-Mulk", "আলো", "দয়া", "সালিহাত"]
+                      ? ["1:1", "2:255", "Al-Mulk", "الحمد", "mercy", "righteous"]
+                      : ["1:1", "2:255", "Al-Mulk", "الحمد", "আলো", "দয়া"]
                     ).map((chip) => (
                       <button
                         key={chip}

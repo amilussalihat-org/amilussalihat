@@ -3,17 +3,22 @@ import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Calendar,
+  Check,
   Clock,
+  Copy,
   Edit3,
+  Mail,
   MessageSquare,
   RefreshCw,
   Send,
+  Share2,
   ShieldCheck,
   Trash2,
   User,
 } from "lucide-react";
 import type { Article, ArticleComment, CommentMathChallenge } from "../../shared/types";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
+import { FacebookIcon, TelegramIcon, WhatsAppIcon } from "../components/SocialIcons";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
 import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
@@ -35,6 +40,7 @@ export function ArticleDetailPage() {
   const [mathAnswer, setMathAnswer] = useState("");
   const [honeypot, setHoneypot] = useState("");
   const [commentSubmitting, setCommentSubmitting] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [commentStatus, setCommentStatus] = useState<{
     type: "success" | "error";
     text: string;
@@ -312,6 +318,123 @@ export function ArticleDetailPage() {
       <div className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 sm:p-10 shadow-sm">
         <MarkdownRenderer content={article.content} />
       </div>
+
+      {/* Post-End Social Share Bar */}
+      {(() => {
+        const shareUrl =
+          typeof window !== "undefined" && window.location?.href
+            ? window.location.href
+            : `https://amilussalihat.org/articles/${article.slug}`;
+        const shareTitle =
+          lang === "en"
+            ? instantTranslateBnToEn(article.title_bn || article.title)
+            : article.title_bn || article.title;
+        const encodedUrl = encodeURIComponent(shareUrl);
+        const encodedTitle = encodeURIComponent(shareTitle);
+        const encodedTextWithUrl = encodeURIComponent(`${shareTitle} — ${shareUrl}`);
+
+        const handleCopyShareLink = async () => {
+          try {
+            if (navigator.clipboard?.writeText) {
+              await navigator.clipboard.writeText(shareUrl);
+            }
+            setCopiedLink(true);
+            window.setTimeout(() => setCopiedLink(false), 2200);
+          } catch {
+            // Fallback silently when clipboard API is restricted
+          }
+        };
+
+        const btnClass =
+          "inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 hover:text-emerald-700 dark:hover:border-[#E0CEBA]/60 dark:hover:text-[#E0CEBA]";
+
+        return (
+          <section
+            aria-label={t("প্রবন্ধটি শেয়ার করুন", "Share this article")}
+            data-testid="article-share-section"
+            className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-5 py-4 shadow-sm"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
+                <Share2 className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="font-bengali text-sm font-semibold text-[var(--text-primary)]">
+                  {t("প্রবন্ধটি শেয়ার করুন", "Share this article")}
+                </h2>
+                <p className="font-bengali text-xs text-[var(--text-secondary)]">
+                  {t("বন্ধু ও পরিবারের মাঝে কল্যাণের বার্তা ছড়িয়ে দিন", "Spread beneficial knowledge with others")}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={`https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={t("ফেসবুকে শেয়ার করুন", "Share on Facebook")}
+                title="Facebook"
+                data-testid="article-share-facebook"
+                className={btnClass}
+              >
+                <FacebookIcon />
+              </a>
+              <a
+                href={`https://wa.me/?text=${encodedTextWithUrl}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={t("হোয়াটসঅ্যাপে শেয়ার করুন", "Share on WhatsApp")}
+                title="WhatsApp"
+                data-testid="article-share-whatsapp"
+                className={btnClass}
+              >
+                <WhatsAppIcon />
+              </a>
+              <a
+                href={`https://t.me/share/url?url=${encodedUrl}&text=${encodedTitle}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={t("টেলিগ্রামে শেয়ার করুন", "Share on Telegram")}
+                title="Telegram"
+                data-testid="article-share-telegram"
+                className={btnClass}
+              >
+                <TelegramIcon />
+              </a>
+              <a
+                href={`mailto:?subject=${encodedTitle}&body=${encodeURIComponent(`${shareTitle}\n\n${shareUrl}`)}`}
+                aria-label={t("ইমেইলে শেয়ার করুন", "Share via Email")}
+                title="Email"
+                data-testid="article-share-email"
+                className={btnClass}
+              >
+                <Mail className="h-4 w-4" />
+              </a>
+              <button
+                type="button"
+                onClick={handleCopyShareLink}
+                aria-label={t("লিংক কপি করুন", "Copy link")}
+                title={copiedLink ? t("কপি হয়েছে!", "Copied!") : t("লিংক কপি করুন", "Copy link")}
+                data-testid="article-share-copy"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 hover:text-emerald-700 dark:hover:border-[#E0CEBA]/60 dark:hover:text-[#E0CEBA] cursor-pointer"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-[#E0CEBA]" />
+                    <span className="font-bengali">{t("কপি হয়েছে", "Copied")}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span className="font-bengali">{t("লিংক কপি", "Copy Link")}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Visitor Comments & Anti-Spam Math Verification */}
       <section

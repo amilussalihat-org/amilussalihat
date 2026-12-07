@@ -1,3 +1,4 @@
+import { buildArabicSearchIndexForms } from "../../shared/arabic-normalize";
 import { latinToBengaliPronunciation, stripHtmlFootnotes } from "../../shared/transliteration";
 import type {
   Ayah,
@@ -1140,6 +1141,51 @@ export async function loadSurahOverlayFromD1(
   };
 }
 
+interface AyahFtsSourceRow {
+  id: number;
+  verse_key: string;
+  arabic_text: string;
+  transliteration: string;
+  transliteration_bn: string;
+  translation_bn: string;
+  translation_en: string;
+  extra_translations: string;
+  words_arabic: string;
+  words_text: string;
+}
+
+const AYAH_FTS_SOURCE_SELECT = `
+  SELECT
+    a.id,
+    a.verse_key,
+    a.arabic_text,
+    a.transliteration,
+    a.transliteration_bn,
+    a.translation_bn,
+    a.translation_en,
+    COALESCE((SELECT GROUP_CONCAT(t.translation_text, ' ') FROM ayah_translations t WHERE t.ayah_id = a.id), '') AS extra_translations,
+    COALESCE((SELECT GROUP_CONCAT(w.arabic_word, ' ') FROM ayah_words w WHERE w.ayah_id = a.id), '') AS words_arabic,
+    COALESCE((SELECT GROUP_CONCAT(w.arabic_word || ' ' || w.meaning_bn || ' ' || w.meaning_en, ' ') FROM ayah_words w WHERE w.ayah_id = a.id), '') AS words_text
+  FROM ayahs a
+`;
+
+function buildAyahFtsSearchText(row: AyahFtsSourceRow): string {
+  const normalizedArabic = buildArabicSearchIndexForms(`${row.arabic_text} ${row.words_arabic}`);
+  return [
+    row.verse_key,
+    row.arabic_text,
+    row.transliteration,
+    row.transliteration_bn,
+    row.translation_bn,
+    row.translation_en,
+    row.extra_translations,
+    row.words_text,
+    normalizedArabic,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /**
  * Keeps the FTS5 trigram search index synced for an individual Ayah after Admin edits
  * using 1-row O(log N) rowid deletion instead of scanning all 6,236 FTS documents.
@@ -1153,20 +1199,14 @@ export async function refreshAyahSearchEntry(db: D1Database, ayahId: number): Pr
     if (!delByRowId.meta?.changes) {
       await db.prepare("DELETE FROM ayah_search_fts WHERE ayah_id = ?").bind(ayahId).run();
     }
-    await db
-      .prepare(
-        `INSERT INTO ayah_search_fts (rowid, ayah_id, search_text)
-         SELECT
-           a.id,
-           a.id,
-           a.verse_key || ' ' || a.arabic_text || ' ' || a.transliteration || ' ' || a.transliteration_bn || ' ' ||
-           a.translation_bn || ' ' || a.translation_en || ' ' ||
-           COALESCE((SELECT GROUP_CONCAT(t.translation_text, ' ') FROM ayah_translations t WHERE t.ayah_id = a.id), '') || ' ' ||
-           COALESCE((SELECT GROUP_CONCAT(w.arabic_word || ' ' || w.meaning_bn || ' ' || w.meaning_en, ' ') FROM ayah_words w WHERE w.ayah_id = a.id), '')
-         FROM ayahs a
-         WHERE a.id = ?`
-      )
+    const row = await db
+      .prepare(`${AYAH_FTS_SOURCE_SELECT} WHERE a.id = ?`)
       .bind(ayahId)
+      .first<AyahFtsSourceRow>();
+    if (!row) return;
+    await db
+      .prepare("INSERT INTO ayah_search_fts (rowid, ayah_id, search_text) VALUES (?, ?, ?)")
+      .bind(row.id, row.id, buildAyahFtsSearchText(row))
       .run();
   } catch (err) {
     if (!isIgnorableMaintenanceWriteError(err)) throw err;
@@ -1182,21 +1222,21 @@ export async function refreshSurahSearchEntries(db: D1Database, surahNumber: num
       .prepare("DELETE FROM ayah_search_fts WHERE rowid IN (SELECT id FROM ayahs WHERE surah_number = ?)")
       .bind(surahNumber)
       .run();
-    await db
-      .prepare(
-        `INSERT INTO ayah_search_fts (rowid, ayah_id, search_text)
-         SELECT
-           a.id,
-           a.id,
-           a.verse_key || ' ' || a.arabic_text || ' ' || a.transliteration || ' ' || a.transliteration_bn || ' ' ||
-           a.translation_bn || ' ' || a.translation_en || ' ' ||
-           COALESCE((SELECT GROUP_CONCAT(t.translation_text, ' ') FROM ayah_translations t WHERE t.ayah_id = a.id), '') || ' ' ||
-           COALESCE((SELECT GROUP_CONCAT(w.arabic_word || ' ' || w.meaning_bn || ' ' || w.meaning_en, ' ') FROM ayah_words w WHERE w.ayah_id = a.id), '')
-         FROM ayahs a
-         WHERE a.surah_number = ?`
-      )
+    const { results } = await db
+      .prepare(`${AYAH_FTS_SOURCE_SELECT} WHERE a.surah_number = ?`)
       .bind(surahNumber)
-      .run();
+      .all<AyahFtsSourceRow>();
+    if (results.length === 0) return;
+
+    const insertStmt = db.prepare(
+      "INSERT INTO ayah_search_fts (rowid, ayah_id, search_text) VALUES (?, ?, ?)"
+    );
+    for (let i = 0; i < results.length; i += 100) {
+      const chunk = results.slice(i, i + 100);
+      await db.batch(
+        chunk.map((row) => insertStmt.bind(row.id, row.id, buildAyahFtsSearchText(row)))
+      );
+    }
   } catch (err) {
     if (!isIgnorableMaintenanceWriteError(err)) throw err;
   }

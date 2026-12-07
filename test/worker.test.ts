@@ -42,6 +42,11 @@ import {
   type StaticSurahBundle,
   type SurahOverlayResponse,
 } from "../src/client/lib/api";
+import {
+  buildArabicSearchIndexForms,
+  normalizeArabicImlaiPhrase,
+  normalizeArabicPhrase,
+} from "../src/shared/arabic-normalize";
 
 type TestEnv = Env & { TEST_MIGRATIONS: D1Migration[] };
 const testEnv = env as TestEnv;
@@ -1836,5 +1841,81 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     };
     expect(tagFilterData.articles.some((a) => a.slug === createdArt.article.slug)).toBe(true);
     expect(tagFilterData.tags).toContain("বদর-দিবস");
+  });
+
+  it("supports Arabic search normalization across diacritics, dagger-alef, Surahs, Ayahs, and short words", async () => {
+    expect(normalizeArabicPhrase("ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ")).toBe(
+      "الحمد لله رب العلمين"
+    );
+    expect(normalizeArabicImlaiPhrase("ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ")).toBe(
+      "الحمد لله رب العالمين"
+    );
+    expect(normalizeArabicImlaiPhrase("مَـٰلِكِ يَوْمِ ٱلدِّينِ")).toBe("مالك يوم الدين");
+    expect(normalizeArabicImlaiPhrase("إِنَّ ٱلَّذِينَ ءَامَنُوا۟ وَعَمِلُوا۟ ٱلصَّـٰلِحَـٰتِ")).toBe(
+      "ان الذين امنوا وعملوا الصالحات"
+    );
+    expect(buildArabicSearchIndexForms("ٱلصَّلَوٰةَ")).toContain("الصلاه");
+
+    // 1) Plain unvocalized Arabic query matching Uthmani ayah 1:2 & Surah name
+    const hamdRes = await exports.default.fetch(
+      `http://example.com/api/search?q=${encodeURIComponent("الحمد")}`
+    );
+    expect(hamdRes.status).toBe(200);
+    const hamdData = (await hamdRes.json()) as {
+      surahs: Array<{ surah_number: number }>;
+      ayahs: Array<{ verse_key: string }>;
+    };
+    expect(hamdData.ayahs.some((a) => a.verse_key === "1:2")).toBe(true);
+
+    // 2) Multi-word keyboard spelling combining standard & expanded dagger-alef (e.g. ذٰلك الكتٰب -> ذلك الكتاب or رب العالمين)
+    const phraseRes = await exports.default.fetch(
+      `http://example.com/api/search?q=${encodeURIComponent("رب العالمين")}`
+    );
+    expect(phraseRes.status).toBe(200);
+    const phraseData = (await phraseRes.json()) as {
+      ayahs: Array<{ verse_key: string }>;
+    };
+    expect(phraseData.ayahs.some((a) => a.verse_key === "1:2")).toBe(true);
+
+    // 3) Surah Arabic name with hamza/ta-marbuta omission ("الاخلاص" matches "الإخلاص", "الفاتحه" matches "الفاتحة")
+    const surahRes = await exports.default.fetch(
+      `http://example.com/api/surahs?q=${encodeURIComponent("الاخلاص")}`
+    );
+    expect(surahRes.status).toBe(200);
+    const surahData = (await surahRes.json()) as {
+      surahs: Array<{ surah_number: number; name_arabic: string }>;
+    };
+    expect(surahData.surahs.some((s) => s.surah_number === 112)).toBe(true);
+
+    const searchSurahRes = await exports.default.fetch(
+      `http://example.com/api/search?q=${encodeURIComponent("الفاتحه")}`
+    );
+    expect(searchSurahRes.status).toBe(200);
+    const searchSurahData = (await searchSurahRes.json()) as {
+      surahs: Array<{ surah_number: number }>;
+    };
+    expect(searchSurahData.surahs.some((s) => s.surah_number === 1)).toBe(true);
+
+    // 4) 2-character Arabic query ("قل") matches seeded Ayahs such as 112:1 or 109:1
+    const qulRes = await exports.default.fetch(
+      `http://example.com/api/search?q=${encodeURIComponent("قل")}`
+    );
+    expect(qulRes.status).toBe(200);
+    const qulData = (await qulRes.json()) as {
+      ayahs: Array<{ verse_key: string }>;
+    };
+    expect(qulData.ayahs.some((a) => a.verse_key === "112:1" || a.verse_key === "109:1")).toBe(
+      true
+    );
+
+    // 5) Multi-word query mixing short 2-char words and >=3-char words ("قل هو الله")
+    const qulHuwaRes = await exports.default.fetch(
+      `http://example.com/api/search?q=${encodeURIComponent("قل هو الله")}`
+    );
+    expect(qulHuwaRes.status).toBe(200);
+    const qulHuwaData = (await qulHuwaRes.json()) as {
+      ayahs: Array<{ verse_key: string }>;
+    };
+    expect(qulHuwaData.ayahs.some((a) => a.verse_key === "112:1")).toBe(true);
   });
 });

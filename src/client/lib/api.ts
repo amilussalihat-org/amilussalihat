@@ -5,6 +5,7 @@ import type {
   Surah,
   TranslationSource,
 } from "../../shared/types";
+import { matchesSurahSearch, matchesTextOrNormalizedArabic } from "../../shared/arabic-normalize";
 import {
   getPreviewBucketForSurah,
   hasEffectiveSurahOverlay,
@@ -173,20 +174,13 @@ async function resolveStaticFallbackFor503(input: string): Promise<unknown | und
 
     if (path === "/api/surahs") {
       const data = await fetchStaticJson<{ surahs: Surah[] }>("/data/surahs/index.json");
-      const q = (u.searchParams.get("q") ?? "").trim().toLowerCase();
+      const rawQ = (u.searchParams.get("q") ?? "").trim();
       const place = (u.searchParams.get("place") ?? "").trim().toLowerCase();
       const filtered = data.surahs.filter((s) => {
         if ((place === "makkah" || place === "madinah") && s.revelation_place !== place) {
           return false;
         }
-        if (!q) return true;
-        return (
-          String(s.surah_number) === q ||
-          s.name_simple.toLowerCase().includes(q) ||
-          s.name_english.toLowerCase().includes(q) ||
-          s.name_bengali.toLowerCase().includes(q) ||
-          s.name_arabic.includes(q)
-        );
+        return matchesSurahSearch(s, rawQ);
       });
       return { surahs: filtered };
     }
@@ -250,10 +244,10 @@ async function resolveStaticFallbackFor503(input: string): Promise<unknown | und
         if (category && category !== "all" && a.category !== category) return false;
         if (!q) return true;
         return (
-          a.title.toLowerCase().includes(q) ||
-          a.title_bn.toLowerCase().includes(q) ||
-          a.excerpt.toLowerCase().includes(q) ||
-          a.content.toLowerCase().includes(q)
+          matchesTextOrNormalizedArabic(a.title, q) ||
+          matchesTextOrNormalizedArabic(a.title_bn, q) ||
+          matchesTextOrNormalizedArabic(a.excerpt, q) ||
+          matchesTextOrNormalizedArabic(a.content, q)
         );
       });
       return {
@@ -313,7 +307,6 @@ async function resolveStaticFallbackFor503(input: string): Promise<unknown | und
         fetchStaticJson<{ surahs: Surah[] }>("/data/surahs/index.json"),
         fetchStaticJson<SiteFallbackBundle>("/data/site-fallback.json"),
       ]);
-      const qLower = q.toLowerCase();
       if (/^\d{1,3}:\d{1,3}$/.test(q)) {
         const sNum = Number.parseInt(q.split(":")[0], 10);
         if (sNum >= 1 && sNum <= 114) {
@@ -336,21 +329,15 @@ async function resolveStaticFallbackFor503(input: string): Promise<unknown | und
         }
       }
       const surahs = surahIdx.surahs
-        .filter(
-          (s) =>
-            String(s.surah_number) === qLower ||
-            s.name_simple.toLowerCase().includes(qLower) ||
-            s.name_english.toLowerCase().includes(qLower) ||
-            s.name_bengali.toLowerCase().includes(qLower) ||
-            s.name_arabic.includes(q)
-        )
+        .filter((s) => matchesSurahSearch(s, q))
         .slice(0, 12);
       const articles = fallback.articles
         .filter(
           (a) =>
-            a.title.toLowerCase().includes(qLower) ||
-            a.title_bn.toLowerCase().includes(qLower) ||
-            a.excerpt.toLowerCase().includes(qLower)
+            matchesTextOrNormalizedArabic(a.title, q) ||
+            matchesTextOrNormalizedArabic(a.title_bn, q) ||
+            matchesTextOrNormalizedArabic(a.excerpt, q) ||
+            matchesTextOrNormalizedArabic(a.content, q)
         )
         .slice(0, 10);
       return { surahs, ayahs: [], articles };

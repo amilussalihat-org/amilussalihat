@@ -2,6 +2,12 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import type { Surah, TranslationSource } from "../../shared/types";
 import {
+  containsArabicScript,
+  matchesSurahSearch,
+  matchesTextOrNormalizedArabic,
+  normalizeArabicPhrase,
+} from "../../shared/arabic-normalize";
+import {
   getPreviewBucketForSurah,
   mergeSurahWithOverlay,
   type StaticAyahPreviewMap,
@@ -72,21 +78,12 @@ function filterSurahsInMemory(
   q: string,
   place: string
 ): Array<Surah & { loaded_ayahs?: number }> {
-  const qLower = q.toLowerCase();
-  const num = Number.parseInt(q, 10);
-  const exactNum = Number.isFinite(num) && String(num) === q;
+  const trimmed = q.trim();
   return surahs.filter((s) => {
     if ((place === "makkah" || place === "madinah") && s.revelation_place !== place) {
       return false;
     }
-    if (!qLower) return true;
-    if (exactNum && s.surah_number === num) return true;
-    return (
-      s.name_simple.toLowerCase().includes(qLower) ||
-      s.name_english.toLowerCase().includes(qLower) ||
-      s.name_bengali.toLowerCase().includes(qLower) ||
-      s.name_arabic.includes(q)
-    );
+    return matchesSurahSearch(s, trimmed);
   });
 }
 
@@ -145,6 +142,13 @@ quranRoutes.get("/surahs", (c) =>
     }
 
     if (q) {
+      if (containsArabicScript(q)) {
+        sql += " ORDER BY s.surah_number ASC";
+        const { results } = await c.env.DB.prepare(sql)
+          .bind(...params)
+          .all<Surah & { loaded_ayahs: number }>();
+        return c.json({ surahs: filterSurahsInMemory(results, q, place) });
+      }
       const num = Number.parseInt(q, 10);
       const pattern = `%${q.slice(0, 14)}%`;
       if (Number.isFinite(num) && String(num) === q) {
@@ -253,7 +257,8 @@ quranRoutes.get("/surahs/:number", (c) =>
 quranRoutes.get("/search", (c) =>
   withEdgeCache(c, 3600, async () => {
     const q = (c.req.query("q") ?? "").trim();
-    if (!q || (q.length < 2 && !/^\d+$/.test(q))) {
+    const isSingleArabicSurahLetter = /^[\u0621-\u064A]$/.test(q);
+    if (!q || (q.length < 2 && !/^\d+$/.test(q) && !isSingleArabicSurahLetter)) {
       return c.json({ surahs: [], ayahs: [], articles: [] });
     }
 
@@ -276,8 +281,11 @@ quranRoutes.get("/search", (c) =>
     }
 
     const normalizedInput = q.replace(/[%_]/g, " ").replace(/\s+/g, " ").trim();
+    const isArabicQuery = containsArabicScript(normalizedInput);
+    const arabicClean = isArabicQuery ? normalizeArabicPhrase(normalizedInput) : "";
     // D1 SQLite raises "LIKE or GLOB pattern too complex" when multi-byte UTF-8 LIKE patterns exceed ~50 bytes
-    const safeLikeToken = (normalizedInput || q).slice(0, 14).trim();
+    const likeSeed = (isArabicQuery ? arabicClean : normalizedInput) || q;
+    const safeLikeToken = likeSeed.slice(0, 14).trim();
     const pattern = `%${safeLikeToken}%`;
     const ftsPhrase = normalizedInput.replace(/"/g, "").trim();
     const num = Number.parseInt(q, 10);
@@ -289,63 +297,161 @@ quranRoutes.get("/search", (c) =>
       Array.from(flagsMap.values()).some((flag) => flag.has_full_edits === 1);
     const staticSurahs = !hasMetaEdits ? await getStaticSurahIndex(c) : null;
 
+    const filterSurahsForSearch = (list: Surah[]) => {
+      if (isSingleArabicSurahLetter) {
+        const target = normalizeArabicPhrase(q);
+        return list.filter((s) => normalizeArabicPhrase(s.name_arabic) === target);
+      }
+      return filterSurahsInMemory(list, q, "").slice(0, 12);
+    };
+
     const surahsPromise = staticSurahs
       ? Promise.resolve({
-          results: filterSurahsInMemory(staticSurahs, q, "").slice(0, 12),
+          results: filterSurahsForSearch(staticSurahs),
         })
-      : c.env.DB.prepare(
-          `SELECT * FROM surahs
-           WHERE surah_number = ?
-              OR name_simple LIKE ?
-              OR name_english LIKE ?
-              OR name_bengali LIKE ?
-              OR name_arabic LIKE ?
-           ORDER BY surah_number ASC
-           LIMIT 12`
-        )
-          .bind(Number.isFinite(num) ? num : -1, pattern, pattern, pattern, pattern)
-          .all<Surah>();
+      : isArabicQuery
+        ? c.env.DB.prepare("SELECT * FROM surahs ORDER BY surah_number ASC")
+            .all<Surah>()
+            .then((r) => ({ results: filterSurahsForSearch(r.results) }))
+        : c.env.DB.prepare(
+            `SELECT * FROM surahs
+             WHERE surah_number = ?
+                OR name_simple LIKE ?
+                OR name_english LIKE ?
+                OR name_bengali LIKE ?
+                OR name_arabic LIKE ?
+             ORDER BY surah_number ASC
+             LIMIT 12`
+          )
+            .bind(Number.isFinite(num) ? num : -1, pattern, pattern, pattern, pattern)
+            .all<Surah>();
 
-    // Bound FTS5 trigram scanning in subquery BEFORE joining ayahs/surahs so common terms don't sort thousands of rows
-    const canSearchAyahsFts = ftsPhrase.length >= 3;
-    const ayahsPromise = !canSearchAyahsFts
-      ? Promise.resolve({ results: [] as unknown[] })
-      : c.env.DB.prepare(
+    const runFtsOrLikeSubquery = async (
+      subqueryWhere: string,
+      subqueryBinds: string[]
+    ): Promise<unknown[]> => {
+      const res = await c.env.DB.prepare(
+        `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
+         FROM (
+           SELECT ayah_id FROM ayah_search_fts WHERE ${subqueryWhere} LIMIT 45
+         ) f
+         JOIN ayahs a ON a.id = f.ayah_id
+         JOIN surahs s ON s.surah_number = a.surah_number
+         ORDER BY CASE WHEN a.verse_key = ? THEN 0 ELSE 1 END, a.surah_number ASC, a.ayah_number ASC
+         LIMIT 30`
+      )
+        .bind(...subqueryBinds, q)
+        .all();
+      return res.results;
+    };
+
+    const queryAyahs = async (): Promise<{ results: unknown[] }> => {
+      if (isSingleArabicSurahLetter) {
+        return { results: [] };
+      }
+
+      if (isArabicQuery) {
+        const arabicTokens = arabicClean
+          .split(/\s+/)
+          .map((tok) => tok.replace(/["'%_]/g, "").trim())
+          .filter(Boolean);
+        if (arabicClean.length < 2 || arabicTokens.length === 0) {
+          return { results: [] };
+        }
+
+        const ftsTokens = arabicTokens.filter((tok) => tok.length >= 3).slice(0, 5);
+        const shortTokens = arabicTokens
+          .filter((tok) => tok.length >= 2 && tok.length < 3)
+          .slice(0, 3);
+
+        try {
+          if (ftsTokens.length > 0) {
+            const matchExpr = ftsTokens.map((tok) => `"${tok}"`).join(" ");
+            if (shortTokens.length === 0) {
+              const rows = await runFtsOrLikeSubquery("ayah_search_fts MATCH ?", [matchExpr]);
+              return { results: rows };
+            }
+            const whereParts = [
+              "ayah_search_fts MATCH ?",
+              ...shortTokens.map(() => "(' ' || search_text || ' ') LIKE ?"),
+            ];
+            const binds = [matchExpr, ...shortTokens.map((tok) => `% ${tok} %`)];
+            const rows = await runFtsOrLikeSubquery(whereParts.join(" AND "), binds);
+            return { results: rows };
+          }
+
+          if (shortTokens.length > 0) {
+            const wordWhere = shortTokens
+              .map(() => "(' ' || search_text || ' ') LIKE ?")
+              .join(" AND ");
+            const exactWordRows = await runFtsOrLikeSubquery(
+              wordWhere,
+              shortTokens.map((tok) => `% ${tok} %`)
+            );
+            if (exactWordRows.length > 0 || shortTokens.length > 1) {
+              return { results: exactWordRows };
+            }
+            const prefixRows = await runFtsOrLikeSubquery("search_text LIKE ?", [
+              `%${shortTokens[0].slice(0, 12)}%`,
+            ]);
+            return { results: prefixRows };
+          }
+          return { results: [] };
+        } catch (err) {
+          if (!isMissingTableError(err)) throw err;
+          return c.env.DB.prepare(
+            `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
+             FROM ayahs a
+             JOIN surahs s ON s.surah_number = a.surah_number
+             WHERE a.arabic_text LIKE ?
+             ORDER BY a.surah_number ASC, a.ayah_number ASC
+             LIMIT 30`
+          )
+            .bind(`%${q.slice(0, 14)}%`)
+            .all();
+        }
+      }
+
+      if (ftsPhrase.length < 3) {
+        return { results: [] };
+      }
+
+      try {
+        const rows = await runFtsOrLikeSubquery("ayah_search_fts MATCH ?", [`"${ftsPhrase}"`]);
+        return { results: rows };
+      } catch (err) {
+        if (!isMissingTableError(err)) throw err;
+        return c.env.DB.prepare(
           `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
-           FROM (
-             SELECT ayah_id FROM ayah_search_fts WHERE ayah_search_fts MATCH ? LIMIT 45
-           ) f
-           JOIN ayahs a ON a.id = f.ayah_id
+           FROM ayahs a
            JOIN surahs s ON s.surah_number = a.surah_number
+           WHERE a.verse_key = ?
+              OR a.arabic_text LIKE ?
+              OR a.transliteration LIKE ?
+              OR a.transliteration_bn LIKE ?
+              OR a.translation_bn LIKE ?
+              OR a.translation_en LIKE ?
            ORDER BY CASE WHEN a.verse_key = ? THEN 0 ELSE 1 END, a.surah_number ASC, a.ayah_number ASC
            LIMIT 30`
         )
-          .bind(`"${ftsPhrase}"`, q)
-          .all()
-          .catch(async (err) => {
-            if (!isMissingTableError(err)) throw err;
-            return c.env.DB.prepare(
-              `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
-               FROM ayahs a
-               JOIN surahs s ON s.surah_number = a.surah_number
-               WHERE a.verse_key = ?
-                  OR a.arabic_text LIKE ?
-                  OR a.transliteration LIKE ?
-                  OR a.transliteration_bn LIKE ?
-                  OR a.translation_bn LIKE ?
-                  OR a.translation_en LIKE ?
-               ORDER BY CASE WHEN a.verse_key = ? THEN 0 ELSE 1 END, a.surah_number ASC, a.ayah_number ASC
-               LIMIT 30`
-            )
-              .bind(q, pattern, pattern, pattern, pattern, pattern, q)
-              .all();
-          });
+          .bind(q, pattern, pattern, pattern, pattern, pattern, q)
+          .all();
+      }
+    };
 
     const communityDb = getCommunityDb(c);
-    const [surahsRes, ayahsRes, articleResults] = await Promise.all([
-      surahsPromise,
-      ayahsPromise,
-      communityDb.all(
+    const queryArticles = async () => {
+      if (isSingleArabicSurahLetter) return [];
+      const rawMatches = await communityDb.all<{
+        id: number;
+        slug: string;
+        title: string;
+        title_bn: string;
+        excerpt: string;
+        category: string;
+        tags: string;
+        published_at: string | null;
+      }>(
         `SELECT id, slug, title, title_bn, excerpt, category, COALESCE(tags, '[]') AS tags, published_at
          FROM articles
          WHERE is_published = 1
@@ -353,7 +459,44 @@ quranRoutes.get("/search", (c) =>
          ORDER BY published_at DESC
          LIMIT 10`,
         [pattern, pattern, pattern, pattern, pattern, pattern]
-      ),
+      );
+      if (!isArabicQuery || rawMatches.length >= 5) {
+        return rawMatches;
+      }
+
+      const candidates = await communityDb.all<{
+        id: number;
+        slug: string;
+        title: string;
+        title_bn: string;
+        excerpt: string;
+        content: string;
+        category: string;
+        tags: string;
+        published_at: string | null;
+      }>(
+        `SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(tags, '[]') AS tags, published_at
+         FROM articles
+         WHERE is_published = 1
+         ORDER BY published_at DESC
+         LIMIT 60`
+      );
+      return candidates
+        .filter(
+          (art) =>
+            matchesTextOrNormalizedArabic(art.title, normalizedInput) ||
+            matchesTextOrNormalizedArabic(art.title_bn, normalizedInput) ||
+            matchesTextOrNormalizedArabic(art.excerpt, normalizedInput) ||
+            matchesTextOrNormalizedArabic(art.content, normalizedInput)
+        )
+        .slice(0, 10)
+        .map(({ content: _c, ...rest }) => rest);
+    };
+
+    const [surahsRes, ayahsRes, articleResults] = await Promise.all([
+      surahsPromise,
+      queryAyahs(),
+      queryArticles(),
     ]);
 
     return c.json({
