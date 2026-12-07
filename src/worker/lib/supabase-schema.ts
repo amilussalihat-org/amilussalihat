@@ -142,7 +142,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     amount BIGINT NOT NULL CHECK (amount >= 10),
     currency TEXT NOT NULL DEFAULT 'BDT',
     frequency TEXT NOT NULL DEFAULT 'one_time' CHECK (frequency IN ('one_time', 'daily', 'monthly')),
-    payment_method TEXT NOT NULL DEFAULT 'bkash' CHECK (payment_method IN ('bkash', 'nagad', 'rocket', 'bank', 'pledge')),
+    payment_method TEXT NOT NULL DEFAULT 'bkash' CHECK (payment_method IN ('bkash', 'nagad', 'rocket', 'bangla_qr', 'bank', 'pledge')),
     transaction_ref TEXT NOT NULL DEFAULT '',
     payment_status TEXT NOT NULL DEFAULT 'pending' CHECK (payment_status IN ('pending', 'verified', 'rejected')),
     note TEXT NOT NULL DEFAULT '',
@@ -153,6 +153,8 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_donations_contact ON donations(donor_contact)`,
   `CREATE INDEX IF NOT EXISTS idx_donations_status ON donations(payment_status, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_donations_fund ON donations(fund_id)`,
+  `ALTER TABLE donations DROP CONSTRAINT IF EXISTS donations_payment_method_check`,
+  `ALTER TABLE donations ADD CONSTRAINT donations_payment_method_check CHECK (payment_method IN ('bkash', 'nagad', 'rocket', 'bangla_qr', 'bank', 'pledge'))`,
 
   `CREATE TABLE IF NOT EXISTS volunteers (
     id BIGSERIAL PRIMARY KEY,

@@ -1,5 +1,11 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+
+const BanglaQrPaymentCard = lazy(() =>
+  import("../components/BanglaQrPaymentCard").then((m) => ({
+    default: m.BanglaQrPaymentCard,
+  }))
+);
 import {
   BookOpen,
   CheckCircle2,
@@ -41,6 +47,10 @@ const PAYMENT_INSTRUCTIONS: Record<PaymentMethod, { bn: string; en: string }> = 
   rocket: {
     bn: "রকেট (Rocket) ট্রান্সফার নির্দেশনা: আপনার ট্রানজেকশন নম্বরটি নিচে লিখুন অথবা অঙ্গীকার রশিদ রাখুন।",
     en: "Rocket Transfer Guide: Enter your transaction reference below or submit as a pledged donation receipt.",
+  },
+  bangla_qr: {
+    bn: "বাংলা QR নির্দেশনা: নিচের Bangla QR কোডটি যেকোনো ব্যাংক বা বিকাশ, নগদ, রকেট ও উপায় অ্যাপ থেকে স্ক্যান করে পেমেন্টের পর ট্রানজেকশন আইডি (Transaction ID) দিন।",
+    en: "Bangla QR Guide: Scan the Bangla QR below using any Bank or MFS app (bKash, Nagad, Rocket, Upay), then enter your Transaction ID.",
   },
   bank: {
     bn: "ব্যাংক ট্রান্সফার (ইসলামী ব্যাংকিং): ট্রান্সফার রেফারেন্স বা স্লিপ নম্বর নিচে উল্লেখ করুন।",
@@ -118,6 +128,15 @@ export function DonatePage() {
           t(
             "অনুগ্রহ করে সর্বনিম্ন ৳১০ বা তার বেশি পূর্ণ সংখ্যা দিন।",
             "Please enter a whole amount of at least BDT 10."
+          )
+        );
+      }
+
+      if (paymentMethod === "bangla_qr" && transactionRef.trim().length < 4) {
+        throw new Error(
+          t(
+            "বাংলা QR পেমেন্টের পর অনুগ্রহ করে সঠিক ট্রানজেকশন আইডি (Transaction ID) দিন।",
+            "Please enter the valid Transaction ID after completing your Bangla QR payment."
           )
         );
       }
@@ -455,7 +474,7 @@ export function DonatePage() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
+                <div className={paymentMethod === "bangla_qr" ? "sm:col-span-2" : ""}>
                   <label
                     htmlFor="donate-payment-method"
                     className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
@@ -467,7 +486,7 @@ export function DonatePage() {
                     name="payment_method"
                     value={paymentMethod}
                     onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-                    toolparamdescription="Payment method: bkash, nagad, rocket, bank, or pledge."
+                    toolparamdescription="Payment method: bkash, nagad, rocket, bangla_qr, bank, or pledge."
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                   >
                     {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
@@ -477,29 +496,51 @@ export function DonatePage() {
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label
-                    htmlFor="donate-transaction-ref"
-                    className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
-                  >
-                    {t("ট্রানজেকশন আইডি / রেফারেন্স (ঐচ্ছিক)", "Transaction ID / Reference (Optional)")}
-                  </label>
-                  <input
-                    id="donate-transaction-ref"
-                    name="transaction_ref"
-                    type="text"
-                    value={transactionRef}
-                    onChange={(e) => setTransactionRef(e.target.value)}
-                    placeholder={t("যেমন: TrxID 9X7A...", "e.g. TrxID 9X7A...")}
-                    toolparamdescription="Optional payment transaction ID or reference code."
-                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
-                  />
-                </div>
+                {paymentMethod !== "bangla_qr" && (
+                  <div>
+                    <label
+                      htmlFor="donate-transaction-ref"
+                      className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                    >
+                      {t("ট্রানজেকশন আইডি / রেফারেন্স (ঐচ্ছিক)", "Transaction ID / Reference (Optional)")}
+                    </label>
+                    <input
+                      id="donate-transaction-ref"
+                      name="transaction_ref"
+                      type="text"
+                      value={transactionRef}
+                      onChange={(e) => setTransactionRef(e.target.value)}
+                      placeholder={t("যেমন: TrxID 9X7A...", "e.g. TrxID 9X7A...")}
+                      toolparamdescription="Optional payment transaction ID or reference code."
+                      className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                )}
               </div>
 
-              <div className="rounded-xl bg-[var(--bg-subtle)]/70 px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
-                {t(PAYMENT_INSTRUCTIONS[paymentMethod].bn, PAYMENT_INSTRUCTIONS[paymentMethod].en)}
-              </div>
+              {paymentMethod === "bangla_qr" ? (
+                <Suspense
+                  fallback={
+                    <div className="h-64 animate-pulse rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70" />
+                  }
+                >
+                  <BanglaQrPaymentCard
+                    lang={lang}
+                    t={t}
+                    fundSlug={activeFund?.slug || ""}
+                    fundTitle={activeFund ? (lang === "en" ? activeFund.title_en : activeFund.title_bn) : ""}
+                    amount={amount}
+                    donorContact={donorContact}
+                    transactionRef={transactionRef}
+                    onTransactionRefChange={setTransactionRef}
+                    txRequired
+                  />
+                </Suspense>
+              ) : (
+                <div className="rounded-xl bg-[var(--bg-subtle)]/70 px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+                  {t(PAYMENT_INSTRUCTIONS[paymentMethod].bn, PAYMENT_INSTRUCTIONS[paymentMethod].en)}
+                </div>
+              )}
 
               <div>
                 <label

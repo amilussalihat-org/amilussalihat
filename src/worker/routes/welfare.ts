@@ -24,7 +24,7 @@ const createDonationSchema = z
       .max(50000000, "পরিমাণ অনুমোদিত সীমার বাইরে।"),
     frequency: z.enum(["one_time", "daily", "monthly"]).optional().default("one_time"),
     payment_method: z
-      .enum(["bkash", "nagad", "rocket", "bank", "pledge"])
+      .enum(["bkash", "nagad", "rocket", "bangla_qr", "bank", "pledge"])
       .optional()
       .default("bkash"),
     transaction_ref: z.string().trim().max(120).optional().default(""),
@@ -32,6 +32,9 @@ const createDonationSchema = z
   })
   .refine((v) => v.fund_id !== undefined || Boolean(v.fund_slug), {
     message: "অনুগ্রহ করে একটি অনুদান তহবিল নির্বাচন করুন।",
+  })
+  .refine((v) => v.payment_method !== "bangla_qr" || v.transaction_ref.trim().length >= 4, {
+    message: "Bangla QR পেমেন্টের পর অনুগ্রহ করে সঠিক ট্রানজেকশন আইডি (Transaction ID) দিন।",
   });
 
 const createVolunteerSchema = z.object({

@@ -20,6 +20,7 @@ import {
   openHyperdrivePostgresDirect,
 } from "../lib/hybrid-db";
 import {
+  bootstrapSupabaseSchema,
   getHybridParityStatus,
   syncDynamicTablesFromD1ToSupabase,
 } from "../lib/hybrid-migration";
@@ -231,6 +232,20 @@ adminRoutes.get("/hybrid/status", async (c) => {
     ...status,
     activeBackend: db.isPostgres ? "supabase_postgres" : "d1",
   });
+});
+
+// POST /api/admin/hybrid/bootstrap-schema - Idempotent schema/constraint sync on Supabase PostgreSQL
+adminRoutes.post("/hybrid/bootstrap-schema", async (c) => {
+  const directPg = openHyperdrivePostgresDirect(c.env);
+  if (!directPg) {
+    return c.json({ error: "Supabase Hyperdrive PostgreSQL is not configured in this environment." }, 400);
+  }
+  try {
+    await bootstrapSupabaseSchema(directPg);
+    return c.json({ ok: true });
+  } finally {
+    await directPg.close();
+  }
 });
 
 // POST /api/admin/hybrid/migrate-from-d1 - Idempotent Supabase schema setup + D1 dynamic data copy

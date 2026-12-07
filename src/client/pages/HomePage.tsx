@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, lazy, Suspense, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowRight,
@@ -28,7 +28,13 @@ import { FundCard } from "../components/FundCard";
 import { useApp } from "../context/AppContext";
 import { apiFetch, prefetchSurah } from "../lib/api";
 import { instantTranslateBnToEn, localizeDigits, translateSurahNameBnToEn } from "../lib/auto-translate";
-import { formatBdt, formatNumber, toQuranVersePath } from "../lib/format";
+import { formatBdt, formatNumber, getPaymentMethodLabel, toQuranVersePath } from "../lib/format";
+
+const BanglaQrPaymentCard = lazy(() =>
+  import("../components/BanglaQrPaymentCard").then((m) => ({
+    default: m.BanglaQrPaymentCard,
+  }))
+);
 
 const DAILY_PRESETS = [10, 20, 30, 50, 100];
 
@@ -102,6 +108,7 @@ export function HomePage() {
   const [quickContact, setQuickContact] = useState("");
   const [quickAmount, setQuickAmount] = useState("500");
   const [quickMethod, setQuickMethod] = useState<PaymentMethod>("bkash");
+  const [quickTransactionRef, setQuickTransactionRef] = useState("");
   const [quickSubmitting, setQuickSubmitting] = useState(false);
   const [quickError, setQuickError] = useState<string | null>(null);
   const [quickReceipt, setQuickReceipt] = useState<DonationRecord | null>(null);
@@ -139,10 +146,40 @@ export function HomePage() {
     setQuickError(null);
     setQuickReceipt(null);
 
+    const targetFundSlug = quickFundSlug || funds[0]?.slug || "";
+    if (!targetFundSlug) {
+      setQuickError(
+        t("অনুগ্রহ করে একটি অনুদান তহবিল নির্বাচন করুন।", "Please select a donation fund.")
+      );
+      return;
+    }
+
+    const cleanContact = quickContact.trim();
+    if (cleanContact.length < 5) {
+      setQuickError(
+        t(
+          "অনুগ্রহ করে সঠিক মোবাইল নম্বর বা ইমেইল ঠিকানা দিন।",
+          "Please enter a valid mobile number or email address."
+        )
+      );
+      return;
+    }
+
     const parsedAmount = Number.parseInt(quickAmount, 10);
     if (!Number.isInteger(parsedAmount) || parsedAmount < 10) {
       setQuickError(
         t("সর্বনিম্ন অনুদান ৳১০ বা তার বেশি দিন।", "Minimum donation amount is BDT 10.")
+      );
+      return;
+    }
+
+    const cleanTxRef = quickTransactionRef.trim();
+    if (quickMethod === "bangla_qr" && cleanTxRef.length < 4) {
+      setQuickError(
+        t(
+          "বাংলা QR স্ক্যান ও পেমেন্ট শেষে অনুগ্রহ করে সঠিক ট্রানজেকশন আইডি (Transaction ID) দিন।",
+          "Please enter the valid Transaction ID after completing your Bangla QR payment."
+        )
       );
       return;
     }
@@ -152,15 +189,17 @@ export function HomePage() {
       const res = await apiFetch<{ donation: DonationRecord }>("/api/donations", {
         method: "POST",
         body: JSON.stringify({
-          fund_slug: quickFundSlug || funds[0]?.slug || "general",
-          donor_contact: quickContact.trim(),
+          fund_slug: targetFundSlug,
+          donor_contact: cleanContact,
           amount: parsedAmount,
           frequency: "one_time",
           payment_method: quickMethod,
+          transaction_ref: quickMethod === "bangla_qr" ? cleanTxRef : "",
         }),
       });
       setQuickReceipt(res.donation);
       setQuickContact("");
+      setQuickTransactionRef("");
     } catch (err) {
       setQuickError(
         err instanceof Error
@@ -270,7 +309,7 @@ export function HomePage() {
             tooldescription="Submit a quick charity or sadaqah pledge for an active Amilus Salihat donation fund."
             className="grid grid-cols-1 gap-3 md:grid-cols-12 items-end"
           >
-            <div className="md:col-span-4">
+            <div className={quickMethod === "bangla_qr" ? "md:col-span-4" : "md:col-span-3"}>
               <label
                 htmlFor="quick-donate-fund"
                 className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
@@ -280,6 +319,7 @@ export function HomePage() {
               <select
                 id="quick-donate-fund"
                 name="fund_slug"
+                required
                 value={quickFundSlug}
                 onChange={(e) => setQuickFundSlug(e.target.value)}
                 toolparamdescription="Slug identifier of the target donation fund."
@@ -333,7 +373,7 @@ export function HomePage() {
               />
             </div>
 
-            <div className="md:col-span-1">
+            <div className={quickMethod === "bangla_qr" ? "md:col-span-3" : "md:col-span-2"}>
               <label
                 htmlFor="quick-donate-method"
                 className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
@@ -346,24 +386,60 @@ export function HomePage() {
                 value={quickMethod}
                 onChange={(e) => setQuickMethod(e.target.value as PaymentMethod)}
                 aria-label="Payment method"
-                toolparamdescription="Payment method: bkash, nagad, rocket, bank, or pledge."
-                className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-2.5 text-xs"
+                toolparamdescription="Payment method: bkash, nagad, rocket, bangla_qr, bank, or pledge."
+                className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2.5 py-2.5 text-xs font-medium"
               >
                 <option value="bkash">bKash</option>
                 <option value="nagad">Nagad</option>
                 <option value="rocket">Rocket</option>
+                <option value="bangla_qr">{t("Bangla QR (বাংলা QR)", "Bangla QR")}</option>
                 <option value="bank">Bank</option>
                 <option value="pledge">{t("অঙ্গীকার", "Pledge")}</option>
               </select>
             </div>
 
-            <div className="md:col-span-2">
+            {quickMethod === "bangla_qr" && (() => {
+              const selectedFund = funds.find((f) => f.slug === quickFundSlug) ?? funds[0];
+              const fundTitle = selectedFund
+                ? lang === "en"
+                  ? selectedFund.title_en
+                  : selectedFund.title_bn
+                : "";
+              return (
+                <Suspense
+                  fallback={
+                    <div className="md:col-span-12 h-64 animate-pulse rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70" />
+                  }
+                >
+                  <BanglaQrPaymentCard
+                    lang={lang}
+                    t={t}
+                    fundSlug={quickFundSlug || funds[0]?.slug || ""}
+                    fundTitle={fundTitle}
+                    amount={quickAmount}
+                    donorContact={quickContact}
+                    transactionRef={quickTransactionRef}
+                    onTransactionRefChange={setQuickTransactionRef}
+                    txRequired
+                  />
+                </Suspense>
+              );
+            })()}
+
+            <div className={quickMethod === "bangla_qr" ? "md:col-span-12 flex justify-end pt-1" : "md:col-span-2"}>
               <button
                 type="submit"
                 disabled={quickSubmitting || funds.length === 0}
-                className="btn-cta w-full rounded-xl py-2.5 text-sm font-bold cursor-pointer disabled:opacity-60"
+                data-testid="quick-donate-submit-btn"
+                className={`btn-cta rounded-xl py-2.5 text-sm font-bold cursor-pointer disabled:opacity-60 ${
+                  quickMethod === "bangla_qr" ? "w-full sm:w-auto sm:min-w-[220px] px-6 py-3" : "w-full"
+                }`}
               >
-                {quickSubmitting ? t("সংরক্ষণ...", "Saving...") : t("দান করুন", "Donate")}
+                {quickSubmitting
+                  ? t("সংরক্ষণ...", "Saving...")
+                  : quickMethod === "bangla_qr"
+                    ? t("অনুদান নিশ্চিত করুন", "Confirm Donation")
+                    : t("দান করুন", "Donate")}
               </button>
             </div>
           </form>
@@ -406,8 +482,10 @@ export function HomePage() {
                 <span>
                   {t("জাযাকাল্লাহু খাইরান! রশিদ", "JazakAllahu Khayran! Receipt")}{" "}
                   <strong>{quickReceipt.receipt_no}</strong> ({formatBdt(quickReceipt.amount, lang)}{" "}
-                  — {lang === "en" ? instantTranslateBnToEn(quickReceipt.fund_title) : quickReceipt.fund_title}){" "}
-                  {t("D1-এ নথিভুক্ত হয়েছে।", "has been recorded.")}
+                  — {lang === "en" ? instantTranslateBnToEn(quickReceipt.fund_title) : quickReceipt.fund_title} •{" "}
+                  {getPaymentMethodLabel(quickReceipt.payment_method, lang)}
+                  {quickReceipt.transaction_ref ? ` • TrxID: ${quickReceipt.transaction_ref}` : ""}){" "}
+                  {t("নথিভুক্ত হয়েছে।", "has been recorded.")}
                 </span>
               </div>
               <Link

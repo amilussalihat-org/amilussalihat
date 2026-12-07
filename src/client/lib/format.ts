@@ -91,6 +91,7 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   bkash: "বিকাশ (bKash)",
   nagad: "নগদ (Nagad)",
   rocket: "রকেট (Rocket)",
+  bangla_qr: "Bangla QR (বাংলা QR)",
   bank: "ব্যাংক ট্রান্সফার",
   pledge: "অনুদান অঙ্গীকার",
 };
@@ -99,6 +100,7 @@ export const PAYMENT_METHOD_LABELS_EN: Record<PaymentMethod, string> = {
   bkash: "bKash",
   nagad: "Nagad",
   rocket: "Rocket",
+  bangla_qr: "Bangla QR",
   bank: "Bank Transfer",
   pledge: "Donation Pledge",
 };

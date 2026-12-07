@@ -15,7 +15,7 @@ export type FundCategory =
 export type ActivityPillar = "education" | "service" | "dawah";
 export type ActivityStatus = "ongoing" | "upcoming" | "completed";
 export type DonationFrequency = "one_time" | "daily" | "monthly";
-export type PaymentMethod = "bkash" | "nagad" | "rocket" | "bank" | "pledge";
+export type PaymentMethod = "bkash" | "nagad" | "rocket" | "bangla_qr" | "bank" | "pledge";
 export type PaymentStatus = "pending" | "verified" | "rejected";
 export type VolunteerRole =
   | "field_relief"

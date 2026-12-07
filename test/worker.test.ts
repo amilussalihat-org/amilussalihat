@@ -1645,4 +1645,68 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(statusData.d1Counts.donation_funds).toBeGreaterThanOrEqual(5);
     expect(statusData.communityCounts.articles).toBe(statusData.d1Counts.articles);
   });
+
+  it("validates Bangla QR EMVCo payload and records bangla_qr donations with transaction ID in D1", async () => {
+    const { buildBanglaQrPayload, computeEmvCrc16 } = await import(
+      "../src/client/lib/bangla-qr"
+    );
+
+    const payload = buildBanglaQrPayload({ amount: 500, fundSlug: "sadaqah-jariyah" });
+    expect(payload).toContain("5303050");
+    expect(payload).toContain("5403500");
+    expect(payload).toContain("5802BD");
+    expect(payload).toContain("bd.org.banglaqr");
+    const bodyWithoutCrc = payload.slice(0, -4);
+    expect(payload.slice(-4)).toBe(computeEmvCrc16(bodyWithoutCrc));
+
+    const missingTxRes = await exports.default.fetch("http://example.com/api/donations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fund_slug: "sadaqah-jariyah",
+        donor_contact: "01711223344",
+        amount: 500,
+        frequency: "one_time",
+        payment_method: "bangla_qr",
+        transaction_ref: "",
+      }),
+    });
+    expect(missingTxRes.status).toBe(400);
+
+    const validQrRes = await exports.default.fetch("http://example.com/api/donations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fund_slug: "sadaqah-jariyah",
+        donor_contact: "01711223344",
+        amount: 500,
+        frequency: "one_time",
+        payment_method: "bangla_qr",
+        transaction_ref: "BQR8899001",
+      }),
+    });
+    expect(validQrRes.status).toBe(201);
+    const created = (await validQrRes.json()) as {
+      donation: { payment_method: string; transaction_ref: string; receipt_no: string; amount: number };
+    };
+    expect(created.donation.payment_method).toBe("bangla_qr");
+    expect(created.donation.transaction_ref).toBe("BQR8899001");
+    expect(created.donation.amount).toBe(500);
+
+    const lookupRes = await exports.default.fetch(
+      "http://example.com/api/donations/lookup?contact=01711223344"
+    );
+    expect(lookupRes.status).toBe(200);
+    const lookup = (await lookupRes.json()) as {
+      donations: Array<{ payment_method: string; transaction_ref: string; receipt_no: string }>;
+    };
+    expect(
+      lookup.donations.some(
+        (d) =>
+          d.receipt_no === created.donation.receipt_no &&
+          d.payment_method === "bangla_qr" &&
+          d.transaction_ref === "BQR8899001"
+      )
+    ).toBe(true);
+  });
 });
