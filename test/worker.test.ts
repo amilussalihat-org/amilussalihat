@@ -1841,6 +1841,78 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     };
     expect(tagFilterData.articles.some((a) => a.slug === createdArt.article.slug)).toBe(true);
     expect(tagFilterData.tags).toContain("বদর-দিবস");
+
+    // Rename Category & Tag and verify propagation to articles and public list
+    const renameCatRes = await exports.default.fetch("http://example.com/api/admin/taxonomies", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({
+        kind: "category",
+        oldName: "সিরাহ ও ইতিহাস",
+        newName: "রাসূল ও সিরাহ",
+      }),
+    });
+    expect(renameCatRes.status).toBe(200);
+    const renameCatData = (await renameCatRes.json()) as {
+      renamed: string;
+      categories: string[];
+    };
+    expect(renameCatData.renamed).toBe("রাসূল ও সিরাহ");
+    expect(renameCatData.categories).toContain("রাসূল ও সিরাহ");
+    expect(renameCatData.categories).not.toContain("সিরাহ ও ইতিহাস");
+
+    const renameTagRes = await exports.default.fetch("http://example.com/api/admin/taxonomies", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({
+        kind: "tag",
+        oldName: "বদর-দিবস",
+        newName: "উহুদ-শিক্ষা",
+      }),
+    });
+    expect(renameTagRes.status).toBe(200);
+
+    const artAfterRename = await exports.default.fetch(
+      `http://example.com/api/articles/${encodeURIComponent(createdArt.article.slug)}`
+    );
+    expect(artAfterRename.status).toBe(200);
+    const artAfterRenameData = (await artAfterRename.json()) as {
+      article: { category: string; tags: string[] };
+    };
+    expect(artAfterRenameData.article.category).toBe("রাসূল ও সিরাহ");
+    expect(artAfterRenameData.article.tags).toContain("উহুদ-শিক্ষা");
+    expect(artAfterRenameData.article.tags).not.toContain("বদর-দিবস");
+
+    // Delete Category & Tag and verify full removal (no lingering ghost entry)
+    const delTagRes = await exports.default.fetch("http://example.com/api/admin/taxonomies", {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({ kind: "tag", name: "উহুদ-শিক্ষা" }),
+    });
+    expect(delTagRes.status).toBe(200);
+    const delTagData = (await delTagRes.json()) as { tags: string[] };
+    expect(delTagData.tags).not.toContain("উহুদ-শিক্ষা");
+
+    const delCatRes = await exports.default.fetch("http://example.com/api/admin/taxonomies", {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({ kind: "category", name: "রাসূল ও সিরাহ" }),
+    });
+    expect(delCatRes.status).toBe(200);
+    const delCatData = (await delCatRes.json()) as { categories: string[] };
+    expect(delCatData.categories).not.toContain("রাসূল ও সিরাহ");
   });
 
   it("supports Arabic search normalization across diacritics, dagger-alef, Surahs, Ayahs, and short words", async () => {

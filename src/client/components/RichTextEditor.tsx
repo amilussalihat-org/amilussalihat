@@ -33,12 +33,78 @@ interface RichTextEditorProps {
 
 interface ActiveBlockOverlay {
   kind: "blockquote" | "card";
-  top: number;
-  right: number;
   boxTop: number;
   boxLeft: number;
   boxWidth: number;
   boxHeight: number;
+}
+
+interface HistoryEntry {
+  html: string;
+  caretOffset: number | null;
+}
+
+function getCaretCharacterOffset(root: HTMLElement): number | null {
+  if (typeof window === "undefined") return null;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || !sel.anchorNode || !root.contains(sel.anchorNode)) {
+    return null;
+  }
+  try {
+    const range = sel.getRangeAt(0);
+    const preRange = document.createRange();
+    preRange.selectNodeContents(root);
+    preRange.setEnd(range.endContainer, range.endOffset);
+    return preRange.toString().length;
+  } catch {
+    return null;
+  }
+}
+
+function computeDiffCaretOffset(prevText: string, nextText: string): number {
+  let i = 0;
+  const maxPrefix = Math.min(prevText.length, nextText.length);
+  while (i < maxPrefix && prevText[i] === nextText[i]) {
+    i++;
+  }
+  return i;
+}
+
+function restoreCaretCharacterOffset(root: HTMLElement, targetOffset: number): void {
+  if (typeof window === "undefined") return;
+  const sel = window.getSelection();
+  if (!sel) return;
+  const clampedTarget = Math.max(0, targetOffset);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let traversed = 0;
+  let lastTextNode: Text | null = null;
+  let node = walker.nextNode();
+  while (node) {
+    if (node instanceof Text) {
+      lastTextNode = node;
+      const len = node.textContent?.length ?? 0;
+      if (traversed + len >= clampedTarget) {
+        const range = document.createRange();
+        range.setStart(node, Math.max(0, Math.min(len, clampedTarget - traversed)));
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return;
+      }
+      traversed += len;
+    }
+    node = walker.nextNode();
+  }
+  const range = document.createRange();
+  if (lastTextNode) {
+    range.setStart(lastTextNode, lastTextNode.textContent?.length ?? 0);
+  } else {
+    range.selectNodeContents(root);
+    range.collapse(false);
+  }
+  range.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(range);
 }
 interface ActiveFormats {
   bold: boolean;
@@ -75,6 +141,7 @@ export function RichTextEditor({
   const editorBodyRef = useRef<HTMLDivElement | null>(null);
   const activeBlockElRef = useRef<HTMLElement | null>(null);
   const lastEmittedRef = useRef<string>("");
+  const lastKnownCaretOffsetRef = useRef<number | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
 
   const [htmlMode, setHtmlMode] = useState(false);
@@ -84,8 +151,8 @@ export function RichTextEditor({
   const [isEmpty, setIsEmpty] = useState(() => !value.trim());
 
   const initialHtml = ensureEditorHtml(value);
-  const historyRef = useRef<{ items: string[]; index: number }>({
-    items: [initialHtml],
+  const historyRef = useRef<{ items: HistoryEntry[]; index: number }>({
+    items: [{ html: initialHtml, caretOffset: null }],
     index: 0,
   });
   const [historyMeta, setHistoryMeta] = useState({ canUndo: false, canRedo: false });
@@ -99,11 +166,12 @@ export function RichTextEditor({
   }, []);
 
   const pushSnapshot = useCallback(
-    (html: string) => {
+    (html: string, caretOffset: number | null = null) => {
       const h = historyRef.current;
-      if (h.items[h.index] === html) return;
+      const currentEntry = h.items[h.index];
+      if (currentEntry?.html === html) return;
       const truncated = h.items.slice(0, h.index + 1);
-      truncated.push(html);
+      truncated.push({ html, caretOffset });
       if (truncated.length > 60) truncated.shift();
       historyRef.current = { items: truncated, index: truncated.length - 1 };
       syncHistoryMeta();
@@ -122,9 +190,10 @@ export function RichTextEditor({
       editorRef.current.innerHTML = normalized;
     }
     activeBlockElRef.current = null;
+    lastKnownCaretOffsetRef.current = null;
     setActiveBlock(null);
     setIsEmpty(!normalized.replace(/<[^>]+>/g, "").trim());
-    historyRef.current = { items: [normalized], index: 0 };
+    historyRef.current = { items: [{ html: normalized, caretOffset: null }], index: 0 };
     syncHistoryMeta();
   }, [value, editorKey, htmlMode, syncHistoryMeta]);
 
@@ -176,13 +245,9 @@ export function RichTextEditor({
     const kind: "blockquote" | "card" = targetEl.classList.contains("article-card-box")
       ? "card"
       : "blockquote";
-    const clampedPillTop = Math.max(6, Math.min(bodyRect.height - 46, rawTop - 16));
-    const rightOffset = Math.max(8, bodyRect.right - blockRect.right + 6);
 
     setActiveBlock({
       kind,
-      top: clampedPillTop,
-      right: rightOffset,
       boxTop: Math.max(0, rawTop),
       boxLeft: Math.max(0, blockRect.left - bodyRect.left),
       boxWidth: Math.min(blockRect.width, bodyRect.width),
@@ -234,6 +299,10 @@ export function RichTextEditor({
         ol: document.queryCommandState("insertOrderedList"),
         blockquote: blockTag === "blockquote",
       });
+      const liveOffset = editorRef.current ? getCaretCharacterOffset(editorRef.current) : null;
+      if (liveOffset !== null) {
+        lastKnownCaretOffsetRef.current = liveOffset;
+      }
       syncActiveBlockFromSelection();
     } catch {
       // Ignore browser selection query quirks
@@ -251,6 +320,11 @@ export function RichTextEditor({
       const el = editorRef.current;
       if (!el) return;
       const clean = sanitizePostHtml(el.innerHTML);
+      const liveOffset = getCaretCharacterOffset(el);
+      if (liveOffset !== null) {
+        lastKnownCaretOffsetRef.current = liveOffset;
+      }
+      const caretOffset = liveOffset ?? lastKnownCaretOffsetRef.current;
       lastEmittedRef.current = clean;
       setIsEmpty(!el.textContent?.trim() && !el.querySelector(".article-card-box"));
       onChange(clean);
@@ -260,13 +334,16 @@ export function RichTextEditor({
           window.clearTimeout(debounceTimerRef.current);
           debounceTimerRef.current = null;
         }
-        pushSnapshot(clean);
+        pushSnapshot(clean, caretOffset);
       } else {
         if (debounceTimerRef.current !== null) {
           window.clearTimeout(debounceTimerRef.current);
         }
         debounceTimerRef.current = window.setTimeout(() => {
-          pushSnapshot(clean);
+          const latestOffset = editorRef.current
+            ? getCaretCharacterOffset(editorRef.current) ?? caretOffset
+            : caretOffset;
+          pushSnapshot(clean, latestOffset);
           debounceTimerRef.current = null;
         }, 420);
       }
@@ -277,7 +354,7 @@ export function RichTextEditor({
   const moveCaretToElement = useCallback((el: HTMLElement, selectContents = false) => {
     const editorEl = editorRef.current;
     if (!editorEl) return;
-    editorEl.focus();
+    editorEl.focus({ preventScroll: true });
     const sel = window.getSelection();
     if (!sel) return;
     const range = document.createRange();
@@ -304,7 +381,7 @@ export function RichTextEditor({
 
   const runCommand = (cmd: string, arg?: string) => {
     if (htmlMode || !editorRef.current) return;
-    editorRef.current.focus();
+    editorRef.current.focus({ preventScroll: true });
     try {
       document.execCommand("defaultParagraphSeparator", false, "p");
     } catch {
@@ -347,7 +424,7 @@ export function RichTextEditor({
 
       const editorEl = editorRef.current;
       if (!editorEl) return;
-      editorEl.focus();
+      editorEl.focus({ preventScroll: true });
 
       const sel = window.getSelection();
       const selectedText = afterEl ? "" : sel?.toString().trim() ?? "";
@@ -481,7 +558,7 @@ export function RichTextEditor({
     } else if (nextFocusEl) {
       moveCaretToElement(nextFocusEl);
     } else {
-      editorEl.focus();
+      editorEl.focus({ preventScroll: true });
     }
 
     activeBlockElRef.current = null;
@@ -525,28 +602,76 @@ export function RichTextEditor({
     showTempNote(t("অটো ফরম্যাট ক্লিন সম্পন্ন", "Auto-format clean applied"));
   };
 
+  const flushPendingSnapshot = () => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+      if (editorRef.current && !htmlMode) {
+        const clean = sanitizePostHtml(editorRef.current.innerHTML);
+        const offset =
+          getCaretCharacterOffset(editorRef.current) ?? lastKnownCaretOffsetRef.current;
+        pushSnapshot(clean, offset);
+      } else if (htmlMode) {
+        pushSnapshot(value, null);
+      }
+    }
+  };
+
   const applyHistoryAt = (targetIndex: number) => {
     const h = historyRef.current;
     if (targetIndex < 0 || targetIndex >= h.items.length) return;
     h.index = targetIndex;
-    const snapshot = h.items[targetIndex] ?? "";
+    const entry = h.items[targetIndex] ?? { html: "", caretOffset: null };
+    const snapshot = entry.html;
     lastEmittedRef.current = snapshot;
-    if (editorRef.current && !htmlMode) {
-      editorRef.current.innerHTML = snapshot;
-      editorRef.current.focus();
+
+    const editorEl = editorRef.current;
+    const prevScrollTop = editorEl?.scrollTop ?? 0;
+    const prevWinX = typeof window !== "undefined" ? window.scrollX : 0;
+    const prevWinY = typeof window !== "undefined" ? window.scrollY : 0;
+    const prevText = editorEl?.textContent ?? "";
+
+    if (editorEl && !htmlMode) {
+      editorEl.innerHTML = snapshot;
+      const nextText = editorEl.textContent ?? "";
+      const restoreOffset =
+        entry.caretOffset !== null
+          ? Math.min(entry.caretOffset, nextText.length)
+          : computeDiffCaretOffset(prevText, nextText);
+      lastKnownCaretOffsetRef.current = restoreOffset;
+      editorEl.focus({ preventScroll: true });
+      restoreCaretCharacterOffset(editorEl, restoreOffset);
+      editorEl.scrollTop = prevScrollTop;
     }
+
     setIsEmpty(!snapshot.replace(/<[^>]+>/g, "").trim());
     onChange(snapshot);
     syncHistoryMeta();
     refreshActiveFormats();
-    window.requestAnimationFrame(() => syncActiveBlockFromSelection());
+
+    if (typeof window !== "undefined") {
+      if (Math.abs(window.scrollY - prevWinY) > 2 || Math.abs(window.scrollX - prevWinX) > 2) {
+        window.scrollTo(prevWinX, prevWinY);
+      }
+      window.requestAnimationFrame(() => {
+        if (editorRef.current && !htmlMode) {
+          editorRef.current.scrollTop = prevScrollTop;
+        }
+        if (Math.abs(window.scrollY - prevWinY) > 2 || Math.abs(window.scrollX - prevWinX) > 2) {
+          window.scrollTo(prevWinX, prevWinY);
+        }
+        syncActiveBlockFromSelection();
+      });
+    }
   };
 
   const handleUndo = () => {
+    flushPendingSnapshot();
     applyHistoryAt(historyRef.current.index - 1);
   };
 
   const handleRedo = () => {
+    flushPendingSnapshot();
     applyHistoryAt(historyRef.current.index + 1);
   };
 
@@ -842,149 +967,126 @@ export function RichTextEditor({
               }
             }}
             aria-label="Article Rich Text Editor"
-            className="article-prose font-bengali min-h-[340px] max-h-[580px] overflow-y-auto px-5 pt-4 pb-16 text-base text-[var(--text-primary)] focus:outline-none"
+            className="article-prose font-bengali min-h-[340px] max-h-[580px] overflow-y-auto px-5 py-4 text-base text-[var(--text-primary)] focus:outline-none"
           />
 
-          {/* Highlight outline & contextual inline actions directly on active/hovered Blockquote or Card Box */}
+          {/* Non-blocking dashed highlight outline around active/hovered Blockquote or Card Box */}
           {activeBlock && (
-            <>
-              <div
-                aria-hidden="true"
-                style={{
-                  top: `${activeBlock.boxTop}px`,
-                  left: `${activeBlock.boxLeft}px`,
-                  width: `${activeBlock.boxWidth}px`,
-                  height: `${activeBlock.boxHeight}px`,
-                }}
-                className={`pointer-events-none absolute z-10 rounded-xl border border-dashed ${
-                  activeBlock.kind === "card"
-                    ? "border-emerald-600/65 dark:border-[#E0CEBA]/55"
-                    : "border-amber-500/75 dark:border-[#E0CEBA]/55"
-                }`}
-              />
-              <div
-                data-testid="block-inline-actions"
-                style={{ top: `${activeBlock.top}px`, right: `${activeBlock.right}px` }}
-                onMouseDown={(e) => e.preventDefault()}
-                className="absolute z-20 flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 px-2 py-1 shadow-lg backdrop-blur-md"
-              >
-                <span
-                  className={`font-bengali mr-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
-                    activeBlock.kind === "card"
-                      ? "bg-emerald-700/12 text-emerald-800 dark:bg-white/15 dark:text-[#E0CEBA]"
-                      : "bg-amber-500/15 text-amber-800 dark:bg-white/15 dark:text-[#E0CEBA]"
-                  }`}
-                >
-                  {activeBlock.kind === "card" ? t("কার্ড বক্স", "Card Box") : t("উদ্ধৃতি", "Quote")}
-                </span>
-
-                <button
-                  type="button"
-                  onClick={handleUndo}
-                  disabled={!historyMeta.canUndo}
-                  title="Undo (Ctrl+Z)"
-                  aria-label="Undo"
-                  data-testid="block-undo-btn"
-                  className={iconBtnClass(false, !historyMeta.canUndo)}
-                >
-                  <Undo2 className="h-3.5 w-3.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleRedo}
-                  disabled={!historyMeta.canRedo}
-                  title="Redo (Ctrl+Y)"
-                  aria-label="Redo"
-                  data-testid="block-redo-btn"
-                  className={iconBtnClass(false, !historyMeta.canRedo)}
-                >
-                  <Redo2 className="h-3.5 w-3.5" />
-                </button>
-
-                <span className="h-4 w-px bg-[var(--border-soft)]" />
-
-                <button
-                  type="button"
-                  onClick={() => insertSpecialBlock(activeBlock.kind, activeBlockElRef.current)}
-                  title={
-                    activeBlock.kind === "card"
-                      ? t("নিচে আরেকটি কার্ড বক্স যোগ করুন", "Add another Card Box below")
-                      : t("নিচে আরেকটি উদ্ধৃতি যোগ করুন", "Add another Blockquote below")
-                  }
-                  data-testid="block-add-another-btn"
-                  className="font-bengali inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-700/10 px-2 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-700/20 dark:bg-white/15 dark:text-[#E0CEBA] dark:hover:bg-white/25 cursor-pointer transition-colors"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>
-                    {activeBlock.kind === "card"
-                      ? t("আরেকটা কার্ড", "Add Card")
-                      : t("আরেকটা উদ্ধৃতি", "Add Quote")}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleExitActiveBlock}
-                  title={t("বক্সের বাইরে নিচে সাধারণ লাইন লিখুন", "Write normal paragraph below")}
-                  aria-label={t("বক্সের নিচে লিখুন", "Exit to paragraph below")}
-                  data-testid="block-exit-after-btn"
-                  className="font-bengali inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10 cursor-pointer transition-colors"
-                >
-                  <CornerDownLeft className="h-3 w-3" />
-                  <span className="hidden sm:inline">{t("বাইরে লিখুন", "Below")}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleDeleteActiveBlock}
-                  title={
-                    activeBlock.kind === "card"
-                      ? t("এই কার্ড বক্সটি মুছে ফেলুন", "Delete this Card Box")
-                      : t("এই উদ্ধৃতিটি মুছে ফেলুন", "Delete this Blockquote")
-                  }
-                  aria-label={t("মুছে ফেলুন", "Delete block")}
-                  data-testid="block-delete-btn"
-                  className="font-bengali inline-flex h-7 items-center gap-1 rounded-lg bg-rose-500/10 px-2 text-[11px] font-semibold text-rose-700 hover:bg-rose-500/20 dark:bg-rose-950/50 dark:text-rose-200 dark:hover:bg-rose-900/60 cursor-pointer transition-colors"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>{t("মুছুন", "Delete")}</span>
-                </button>
-              </div>
-            </>
+            <div
+              aria-hidden="true"
+              style={{
+                top: `${activeBlock.boxTop}px`,
+                left: `${activeBlock.boxLeft}px`,
+                width: `${activeBlock.boxWidth}px`,
+                height: `${activeBlock.boxHeight}px`,
+              }}
+              className={`pointer-events-none absolute z-10 rounded-xl border border-dashed ${
+                activeBlock.kind === "card"
+                  ? "border-emerald-600/65 dark:border-[#E0CEBA]/55"
+                  : "border-amber-500/75 dark:border-[#E0CEBA]/55"
+              }`}
+            />
           )}
           </div>
         )}
+      </div>
 
-          {/* Persistent In-Box Floating Quick Symbols (Undo / Redo / + Quote / + Card / Delete Active) */}
+      {/* Docked Non-Overlapping Contextual Block & Quick Actions Bar */}
+      <div
+        onMouseDown={(e) => e.preventDefault()}
+        onPointerDown={(e) => e.preventDefault()}
+        className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-soft)]/70 bg-[var(--bg-subtle)]/65 px-3 py-1.5"
+      >
+        {!htmlMode && activeBlock ? (
           <div
-            data-testid="editor-canvas-quick-actions"
-            onMouseDown={(e) => e.preventDefault()}
-            className="absolute bottom-3 right-3 z-20 flex items-center gap-1 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 px-2 py-1 shadow-lg backdrop-blur-md"
+            data-testid="block-inline-actions"
+            className="flex flex-wrap items-center gap-1"
           >
+            <span
+              className={`font-bengali mr-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                activeBlock.kind === "card"
+                  ? "bg-emerald-700/12 text-emerald-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+                  : "bg-amber-500/15 text-amber-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+              }`}
+            >
+              {activeBlock.kind === "card" ? t("কার্ড বক্স", "Card Box") : t("উদ্ধৃতি", "Quote")}
+            </span>
+
             <button
               type="button"
               onClick={handleUndo}
               disabled={!historyMeta.canUndo}
               title="Undo (Ctrl+Z)"
               aria-label="Undo"
-              data-testid="editor-box-undo"
+              data-testid="block-undo-btn"
               className={iconBtnClass(false, !historyMeta.canUndo)}
             >
               <Undo2 className="h-3.5 w-3.5" />
             </button>
+
             <button
               type="button"
               onClick={handleRedo}
               disabled={!historyMeta.canRedo}
               title="Redo (Ctrl+Y)"
               aria-label="Redo"
-              data-testid="editor-box-redo"
+              data-testid="block-redo-btn"
               className={iconBtnClass(false, !historyMeta.canRedo)}
             >
               <Redo2 className="h-3.5 w-3.5" />
             </button>
+
             <span className="h-4 w-px bg-[var(--border-soft)]" />
+
+            <button
+              type="button"
+              onClick={() => insertSpecialBlock(activeBlock.kind, activeBlockElRef.current)}
+              title={
+                activeBlock.kind === "card"
+                  ? t("নিচে আরেকটি কার্ড বক্স যোগ করুন", "Add another Card Box below")
+                  : t("নিচে আরেকটি উদ্ধৃতি যোগ করুন", "Add another Blockquote below")
+              }
+              data-testid="block-add-another-btn"
+              className="font-bengali inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-700/10 px-2 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-700/20 dark:bg-white/15 dark:text-[#E0CEBA] dark:hover:bg-white/25 cursor-pointer transition-colors"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>
+                {activeBlock.kind === "card"
+                  ? t("আরেকটা কার্ড", "Add Card")
+                  : t("আরেকটা উদ্ধৃতি", "Add Quote")}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExitActiveBlock}
+              title={t("বক্সের বাইরে নিচে সাধারণ লাইন লিখুন", "Write normal paragraph below")}
+              aria-label={t("বক্সের নিচে লিখুন", "Exit to paragraph below")}
+              data-testid="block-exit-after-btn"
+              className="font-bengali inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10 cursor-pointer transition-colors"
+            >
+              <CornerDownLeft className="h-3 w-3" />
+              <span className="hidden sm:inline">{t("বাইরে লিখুন", "Below")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDeleteActiveBlock}
+              title={
+                activeBlock.kind === "card"
+                  ? t("এই কার্ড বক্সটি মুছে ফেলুন", "Delete this Card Box")
+                  : t("এই উদ্ধৃতিটি মুছে ফেলুন", "Delete this Blockquote")
+              }
+              aria-label={t("মুছে ফেলুন", "Delete block")}
+              data-testid="block-delete-btn"
+              className="font-bengali inline-flex h-7 items-center gap-1 rounded-lg bg-rose-500/10 px-2 text-[11px] font-semibold text-rose-700 hover:bg-rose-500/20 dark:bg-rose-950/50 dark:text-rose-200 dark:hover:bg-rose-900/60 cursor-pointer transition-colors"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{t("মুছুন", "Delete")}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               onClick={() => insertSpecialBlock("blockquote")}
@@ -1005,23 +1107,52 @@ export function RichTextEditor({
               <LayoutGrid className="h-3 w-3" />
               <span>+ {t("কার্ড", "Card")}</span>
             </button>
-            {!htmlMode && activeBlock && (
-              <>
-                <span className="h-4 w-px bg-[var(--border-soft)]" />
-                <button
-                  type="button"
-                  onClick={handleDeleteActiveBlock}
-                  title={t("সক্রিয় বক্সটি মুছে ফেলুন", "Delete active block")}
-                  aria-label={t("বক্স মুছুন", "Delete block")}
-                  data-testid="editor-box-delete-block"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:bg-rose-950/50 dark:text-rose-200 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </>
-            )}
           </div>
+        )}
+
+        <div
+          data-testid="editor-canvas-quick-actions"
+          className="ml-auto flex items-center gap-1"
+        >
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={!historyMeta.canUndo}
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+            data-testid="editor-box-undo"
+            className={iconBtnClass(false, !historyMeta.canUndo)}
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={!historyMeta.canRedo}
+            title="Redo (Ctrl+Y)"
+            aria-label="Redo"
+            data-testid="editor-box-redo"
+            className={iconBtnClass(false, !historyMeta.canRedo)}
+          >
+            <Redo2 className="h-3.5 w-3.5" />
+          </button>
+          {!htmlMode && activeBlock && (
+            <>
+              <span className="h-4 w-px bg-[var(--border-soft)]" />
+              <button
+                type="button"
+                onClick={handleDeleteActiveBlock}
+                title={t("সক্রিয় বক্সটি মুছে ফেলুন", "Delete active block")}
+                aria-label={t("বক্স মুছুন", "Delete block")}
+                data-testid="editor-box-delete-block"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:bg-rose-950/50 dark:text-rose-200 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
         </div>
+      </div>
 
       {/* Footer Status Bar */}
       <div className="flex items-center justify-between border-t border-[var(--border-soft)]/70 bg-[var(--bg-subtle)]/40 px-3.5 py-1.5 text-[11px] text-[var(--text-secondary)]">

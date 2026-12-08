@@ -40,6 +40,7 @@ import {
   deleteArticleTaxonomyItem,
   listArticleTaxonomies,
   loadSocialLinks,
+  renameArticleTaxonomyItem,
   saveSocialLinks,
   upsertArticleTaxonomies,
 } from "../lib/site-store";
@@ -1715,6 +1716,31 @@ adminRoutes.post("/taxonomies", async (c) => {
   return c.json({ ok: true, created, ...taxonomies }, 201);
 });
 
+adminRoutes.put("/taxonomies", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = z
+    .object({
+      kind: z.enum(["category", "tag"]),
+      oldName: z.string().trim().min(1, "পূর্বের নাম প্রয়োজন।").max(80),
+      newName: z.string().trim().min(1, "নতুন নাম ফাঁকা রাখা যাবে না।").max(80),
+    })
+    .safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid taxonomy update payload." }, 400);
+  }
+
+  const db = getCommunityDb(c);
+  const renamed = await renameArticleTaxonomyItem(
+    db,
+    parsed.data.kind,
+    parsed.data.oldName,
+    parsed.data.newName
+  );
+  await purgeArticlesCache(c);
+  const taxonomies = await listArticleTaxonomies(db);
+  return c.json({ ok: true, renamed, oldName: parsed.data.oldName, ...taxonomies });
+});
+
 adminRoutes.delete("/taxonomies", async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = z
@@ -1728,6 +1754,7 @@ adminRoutes.delete("/taxonomies", async (c) => {
   }
   const db = getCommunityDb(c);
   await deleteArticleTaxonomyItem(db, parsed.data.kind, parsed.data.name);
+  await purgeArticlesCache(c);
   const taxonomies = await listArticleTaxonomies(db);
   return c.json({ ok: true, ...taxonomies });
 });

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   BookOpen,
+  Check,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -12,6 +13,7 @@ import {
   LayoutDashboard,
   Link2,
   Lock,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
@@ -158,6 +160,15 @@ export function AdminPage() {
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newTagInput, setNewTagInput] = useState("");
   const [creatingTaxonomy, setCreatingTaxonomy] = useState(false);
+  const [editingTaxonomy, setEditingTaxonomy] = useState<{
+    kind: "category" | "tag";
+    oldName: string;
+  } | null>(null);
+  const [editingTaxonomyValue, setEditingTaxonomyValue] = useState("");
+  const [deletingTaxonomy, setDeletingTaxonomy] = useState<{
+    kind: "category" | "tag";
+    name: string;
+  } | null>(null);
   const [adminComments, setAdminComments] = useState<AdminArticleComment[]>([]);
   const [editingArticleId, setEditingArticleId] = useState<number | "new">("new");
   const [articleForm, setArticleForm] = useState({
@@ -495,6 +506,132 @@ export function AdminPage() {
           : [...prev.tags, tagName],
       };
     });
+  }
+
+  async function handleRenameTaxonomy() {
+    if (!editingTaxonomy || creatingTaxonomy) return;
+    const { kind, oldName } = editingTaxonomy;
+    const cleanNew = editingTaxonomyValue.trim();
+    if (!cleanNew) return;
+    if (cleanNew === oldName) {
+      setEditingTaxonomy(null);
+      return;
+    }
+
+    setCreatingTaxonomy(true);
+    setArticleStatus(null);
+    try {
+      const res = await apiFetch<{ renamed: string; categories: string[]; tags: string[] }>(
+        "/api/admin/taxonomies",
+        {
+          method: "PUT",
+          body: JSON.stringify({ kind, oldName, newName: cleanNew }),
+        }
+      );
+      clearClientApiCache();
+      if (Array.isArray(res.categories) && res.categories.length > 0) {
+        setAvailableCategories(res.categories);
+      }
+      if (Array.isArray(res.tags)) {
+        setAvailableTags(res.tags);
+      }
+      const oldLower = oldName.toLowerCase();
+      if (kind === "category") {
+        setArticleForm((prev) => ({
+          ...prev,
+          category: prev.category.toLowerCase() === oldLower ? res.renamed : prev.category,
+        }));
+        setArticles((prev) =>
+          prev.map((a) =>
+            a.category.toLowerCase() === oldLower ? { ...a, category: res.renamed } : a
+          )
+        );
+        setArticleStatus({
+          type: "success",
+          text: t(
+            `ক্যাটাগরি "${oldName}" পরিবর্তন করে "${res.renamed}" করা হয়েছে।`,
+            `Category "${oldName}" renamed to "${res.renamed}".`
+          ),
+        });
+      } else {
+        setArticleForm((prev) => ({
+          ...prev,
+          tags: parseArticleTags(
+            prev.tags.map((tg) => (tg.toLowerCase() === oldLower ? res.renamed : tg))
+          ),
+        }));
+        setArticleStatus({
+          type: "success",
+          text: t(
+            `ট্যাগ "#${oldName}" পরিবর্তন করে "#${res.renamed}" করা হয়েছে।`,
+            `Tag "#${oldName}" renamed to "#${res.renamed}".`
+          ),
+        });
+      }
+      setEditingTaxonomy(null);
+      setEditingTaxonomyValue("");
+      void loadArticles();
+    } catch (err) {
+      setArticleStatus({
+        type: "error",
+        text: err instanceof Error ? err.message : t("নাম পরিবর্তন করা যায়নি।", "Failed to rename."),
+      });
+    } finally {
+      setCreatingTaxonomy(false);
+    }
+  }
+
+  async function handleDeleteTaxonomy(kind: "category" | "tag", name: string) {
+    if (creatingTaxonomy) return;
+    setCreatingTaxonomy(true);
+    setArticleStatus(null);
+    try {
+      const res = await apiFetch<{ categories: string[]; tags: string[] }>(
+        "/api/admin/taxonomies",
+        {
+          method: "DELETE",
+          body: JSON.stringify({ kind, name }),
+        }
+      );
+      clearClientApiCache();
+      const nextCats = res.categories ?? [];
+      const nextTags = res.tags ?? [];
+      setAvailableCategories(nextCats.length > 0 ? nextCats : ["Quranic Reflections"]);
+      setAvailableTags(nextTags);
+
+      const targetLower = name.toLowerCase();
+      if (kind === "category") {
+        setArticleForm((prev) => ({
+          ...prev,
+          category:
+            prev.category.toLowerCase() === targetLower
+              ? nextCats[0] || "Quranic Reflections"
+              : prev.category,
+        }));
+        setArticleStatus({
+          type: "success",
+          text: t(`ক্যাটাগরি "${name}" মুছে ফেলা হয়েছে।`, `Category "${name}" deleted.`),
+        });
+      } else {
+        setArticleForm((prev) => ({
+          ...prev,
+          tags: prev.tags.filter((tg) => tg.toLowerCase() !== targetLower),
+        }));
+        setArticleStatus({
+          type: "success",
+          text: t(`ট্যাগ "#${name}" মুছে ফেলা হয়েছে।`, `Tag "#${name}" deleted.`),
+        });
+      }
+      setDeletingTaxonomy(null);
+      void loadArticles();
+    } catch (err) {
+      setArticleStatus({
+        type: "error",
+        text: err instanceof Error ? err.message : t("মুছে ফেলা যায়নি।", "Failed to delete."),
+      });
+    } finally {
+      setCreatingTaxonomy(false);
+    }
   }
 
   async function handleSaveSocialLinks(e: FormEvent) {
@@ -2011,6 +2148,152 @@ export function AdminPage() {
                       <span>{t("তৈরি করুন", "Create")}</span>
                     </button>
                   </div>
+
+                  {availableCategories.length > 0 && (
+                    <div className="rounded-xl border border-[var(--border-soft)]/80 bg-[var(--bg-canvas)]/55 p-2.5 space-y-1.5">
+                      <p className="font-bengali text-[11px] font-medium text-[var(--text-secondary)]">
+                        {t(
+                          "ক্যাটাগরি এডিট বা ডিলিট করুন (ট্যাপ করে নির্বাচন করুন):",
+                          "Manage categories (Click to select, Edit or Delete):"
+                        )}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5" data-testid="category-manager-list">
+                        {availableCategories.map((cat) => {
+                          const isSelected = articleForm.category === cat;
+                          const isEditing =
+                            editingTaxonomy?.kind === "category" &&
+                            editingTaxonomy.oldName === cat;
+                          const isDeleting =
+                            deletingTaxonomy?.kind === "category" &&
+                            deletingTaxonomy.name === cat;
+
+                          if (isEditing) {
+                            return (
+                              <div
+                                key={cat}
+                                className="inline-flex items-center gap-1 rounded-xl border border-emerald-600/50 bg-[var(--bg-surface)] px-2 py-1"
+                              >
+                                <input
+                                  type="text"
+                                  value={editingTaxonomyValue}
+                                  onChange={(e) => setEditingTaxonomyValue(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      void handleRenameTaxonomy();
+                                    } else if (e.key === "Escape") {
+                                      setEditingTaxonomy(null);
+                                    }
+                                  }}
+                                  autoFocus
+                                  data-testid="rename-taxonomy-input"
+                                  className="w-28 sm:w-36 bg-transparent text-xs focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={!editingTaxonomyValue.trim() || creatingTaxonomy}
+                                  onClick={() => void handleRenameTaxonomy()}
+                                  data-testid="save-rename-taxonomy-btn"
+                                  aria-label={t("নাম সেভ করুন", "Save rename")}
+                                  className="rounded-lg bg-emerald-700 p-1 text-white hover:bg-emerald-800 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Check className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingTaxonomy(null)}
+                                  aria-label={t("বাতিল", "Cancel")}
+                                  className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </div>
+                            );
+                          }
+
+                          if (isDeleting) {
+                            return (
+                              <div
+                                key={cat}
+                                className="inline-flex items-center gap-1 rounded-xl border border-rose-500/45 bg-rose-500/10 px-2 py-1 text-[11px]"
+                              >
+                                <span className="font-bengali font-semibold text-rose-700 dark:text-rose-200 max-w-[120px] truncate">
+                                  {cat}?
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={creatingTaxonomy}
+                                  onClick={() => void handleDeleteTaxonomy("category", cat)}
+                                  data-testid="confirm-delete-taxonomy-btn"
+                                  className="rounded-lg bg-rose-600 px-2 py-0.5 font-semibold text-white hover:bg-rose-700 cursor-pointer disabled:opacity-50"
+                                >
+                                  {t("মুছুন", "Delete")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingTaxonomy(null)}
+                                  className="rounded-lg px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                                >
+                                  {t("না", "No")}
+                                </button>
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div
+                              key={cat}
+                              className={`inline-flex items-center gap-1 rounded-full border pl-2.5 pr-1 py-0.5 text-[11px] transition-colors ${
+                                isSelected
+                                  ? "border-emerald-700 bg-emerald-700/15 text-emerald-900 dark:border-[#E0CEBA] dark:bg-white/15 dark:text-[#E0CEBA]"
+                                  : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setArticleForm({ ...articleForm, category: cat })}
+                                className="font-medium cursor-pointer"
+                              >
+                                {cat}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeletingTaxonomy(null);
+                                  setEditingTaxonomy({ kind: "category", oldName: cat });
+                                  setEditingTaxonomyValue(cat);
+                                }}
+                                data-testid={`edit-category-${cat}`}
+                                title={t(`"${cat}" এডিট করুন`, `Edit "${cat}"`)}
+                                aria-label={t(`ক্যাটাগরি এডিট ${cat}`, `Edit category ${cat}`)}
+                                className="rounded-full p-1 text-[var(--text-secondary)] hover:bg-black/10 hover:text-[var(--text-primary)] dark:hover:bg-white/15 cursor-pointer"
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={availableCategories.length <= 1}
+                                onClick={() => {
+                                  setEditingTaxonomy(null);
+                                  setDeletingTaxonomy({ kind: "category", name: cat });
+                                }}
+                                data-testid={`delete-category-${cat}`}
+                                title={
+                                  availableCategories.length <= 1
+                                    ? t("অন্তত একটি ক্যাটাগরি থাকতে হবে", "Keep at least one category")
+                                    : t(`"${cat}" ডিলিট করুন`, `Delete "${cat}"`)
+                                }
+                                aria-label={t(`ক্যাটাগরি ডিলিট ${cat}`, `Delete category ${cat}`)}
+                                className="rounded-full p-1 text-rose-600/80 hover:bg-rose-500/15 hover:text-rose-700 dark:text-rose-300 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">
@@ -2095,19 +2378,128 @@ export function AdminPage() {
                         const selected = articleForm.tags.some(
                           (item) => item.toLowerCase() === tg.toLowerCase()
                         );
+                        const isEditing =
+                          editingTaxonomy?.kind === "tag" && editingTaxonomy.oldName === tg;
+                        const isDeleting =
+                          deletingTaxonomy?.kind === "tag" && deletingTaxonomy.name === tg;
+
+                        if (isEditing) {
+                          return (
+                            <div
+                              key={tg}
+                              className="inline-flex items-center gap-1 rounded-full border border-emerald-600/50 bg-[var(--bg-surface)] px-2 py-0.5"
+                            >
+                              <input
+                                type="text"
+                                value={editingTaxonomyValue}
+                                onChange={(e) => setEditingTaxonomyValue(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    void handleRenameTaxonomy();
+                                  } else if (e.key === "Escape") {
+                                    setEditingTaxonomy(null);
+                                  }
+                                }}
+                                autoFocus
+                                data-testid="rename-taxonomy-input"
+                                className="w-24 bg-transparent text-[11px] focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={!editingTaxonomyValue.trim() || creatingTaxonomy}
+                                onClick={() => void handleRenameTaxonomy()}
+                                data-testid="save-rename-taxonomy-btn"
+                                aria-label={t("ট্যাগ সেভ করুন", "Save tag")}
+                                className="rounded-full bg-emerald-700 p-0.5 text-white cursor-pointer"
+                              >
+                                <Check className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingTaxonomy(null)}
+                                aria-label={t("বাতিল", "Cancel")}
+                                className="rounded-full p-0.5 text-[var(--text-secondary)] cursor-pointer"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        if (isDeleting) {
+                          return (
+                            <div
+                              key={tg}
+                              className="inline-flex items-center gap-1 rounded-full border border-rose-500/45 bg-rose-500/10 px-2 py-0.5 text-[11px]"
+                            >
+                              <span className="font-semibold text-rose-700 dark:text-rose-200">
+                                #{tg}?
+                              </span>
+                              <button
+                                type="button"
+                                disabled={creatingTaxonomy}
+                                onClick={() => void handleDeleteTaxonomy("tag", tg)}
+                                data-testid="confirm-delete-taxonomy-btn"
+                                className="rounded-full bg-rose-600 px-1.5 py-0.5 font-semibold text-white cursor-pointer"
+                              >
+                                {t("মুছুন", "Delete")}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingTaxonomy(null)}
+                                className="rounded-full px-1 text-[var(--text-secondary)] cursor-pointer"
+                              >
+                                {t("না", "No")}
+                              </button>
+                            </div>
+                          );
+                        }
+
                         return (
-                          <button
+                          <div
                             key={tg}
-                            type="button"
-                            onClick={() => toggleFormTag(tg)}
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                            className={`inline-flex items-center gap-0.5 rounded-full border pl-2 pr-1 py-0.5 text-[11px] font-medium transition-colors ${
                               selected
-                                ? "border border-emerald-700 bg-emerald-700/15 text-emerald-800 dark:border-[#E0CEBA] dark:bg-white/15 dark:text-[#E0CEBA]"
-                                : "border border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-emerald-600/40"
+                                ? "border-emerald-700 bg-emerald-700/15 text-emerald-800 dark:border-[#E0CEBA] dark:bg-white/15 dark:text-[#E0CEBA]"
+                                : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-emerald-600/40"
                             }`}
                           >
-                            {selected ? `✓ #${tg}` : `+ #${tg}`}
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleFormTag(tg)}
+                              className="cursor-pointer pr-0.5"
+                            >
+                              {selected ? `✓ #${tg}` : `+ #${tg}`}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeletingTaxonomy(null);
+                                setEditingTaxonomy({ kind: "tag", oldName: tg });
+                                setEditingTaxonomyValue(tg);
+                              }}
+                              data-testid={`edit-tag-${tg}`}
+                              title={t(`"#${tg}" এডিট করুন`, `Edit "#${tg}"`)}
+                              aria-label={t(`ট্যাগ এডিট ${tg}`, `Edit tag ${tg}`)}
+                              className="rounded-full p-0.5 opacity-75 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/15 cursor-pointer"
+                            >
+                              <Pencil className="h-2.5 w-2.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTaxonomy(null);
+                                setDeletingTaxonomy({ kind: "tag", name: tg });
+                              }}
+                              data-testid={`delete-tag-${tg}`}
+                              title={t(`"#${tg}" ডিলিট করুন`, `Delete "#${tg}"`)}
+                              aria-label={t(`ট্যাগ ডিলিট ${tg}`, `Delete tag ${tg}`)}
+                              className="rounded-full p-0.5 text-rose-600/80 hover:bg-rose-500/15 hover:text-rose-700 dark:text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
                         );
                       })}
                     </div>

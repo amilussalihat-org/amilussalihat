@@ -5,6 +5,7 @@ import {
   parseArticleTags,
   parseSocialLinksJson,
   sanitizeSocialLinks,
+  serializeArticleTags,
 } from "../../shared/site-settings";
 import type { HybridDb } from "./hybrid-db";
 import { isMissingTableError } from "./quran-hydrator";
@@ -189,14 +190,126 @@ export async function createArticleTaxonomyItem(
   return clean;
 }
 
+export async function renameArticleTaxonomyItem(
+  db: HybridDb,
+  kind: "category" | "tag",
+  oldName: string,
+  newName: string
+): Promise<string> {
+  const cleanOld = oldName.replace(/\s+/g, " ").trim();
+  const cleanNew = newName
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, kind === "category" ? 80 : 50);
+
+  if (!cleanOld || !cleanNew) {
+    throw new Error("Taxonomy name cannot be empty.");
+  }
+  if (cleanOld === cleanNew) {
+    return cleanNew;
+  }
+
+  const nowIso = db.now();
+  await runWithTaxonomiesTable(db, async () => {
+    await db.run(
+      "DELETE FROM article_taxonomies WHERE kind = ? AND lower(name) = lower(?)",
+      [kind, cleanOld]
+    );
+    await db.run(
+      `INSERT INTO article_taxonomies (kind, name, created_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(kind, name) DO NOTHING`,
+      [kind, cleanNew, nowIso]
+    );
+  });
+
+  if (kind === "category") {
+    await db.run(
+      "UPDATE articles SET category = ?, updated_at = ? WHERE lower(category) = lower(?)",
+      [cleanNew, nowIso, cleanOld]
+    );
+  } else {
+    const rows = await db
+      .all<{ id: number; tags: string }>(
+        "SELECT id, tags FROM articles WHERE tags IS NOT NULL AND tags != '' AND tags != '[]'"
+      )
+      .catch(() => [] as Array<{ id: number; tags: string }>);
+    const oldLower = cleanOld.toLowerCase();
+    for (const row of rows) {
+      const parsed = parseArticleTags(row.tags);
+      if (!parsed.some((tg) => tg.toLowerCase() === oldLower)) continue;
+      const nextSerialized = serializeArticleTags(
+        parsed.map((tg) => (tg.toLowerCase() === oldLower ? cleanNew : tg))
+      );
+      await db.run("UPDATE articles SET tags = ?, updated_at = ? WHERE id = ?", [
+        nextSerialized,
+        nowIso,
+        row.id,
+      ]);
+    }
+  }
+
+  return cleanNew;
+}
+
 export async function deleteArticleTaxonomyItem(
   db: HybridDb,
   kind: "category" | "tag",
   name: string
 ): Promise<void> {
-  const clean = name.trim();
+  const clean = name.replace(/\s+/g, " ").trim();
   if (!clean) return;
+  const targetLower = clean.toLowerCase();
+
   await runWithTaxonomiesTable(db, () =>
-    db.run("DELETE FROM article_taxonomies WHERE kind = ? AND name = ?", [kind, clean])
+    db.run("DELETE FROM article_taxonomies WHERE kind = ? AND lower(name) = lower(?)", [
+      kind,
+      clean,
+    ])
   );
+
+  const nowIso = db.now();
+  if (kind === "category") {
+    const affected = await db
+      .all<{ id: number }>(
+        "SELECT id FROM articles WHERE lower(category) = lower(?)",
+        [clean]
+      )
+      .catch(() => [] as Array<{ id: number }>);
+    if (affected.length > 0) {
+      const remainingCats = await runWithTaxonomiesTable(db, () =>
+        db.all<{ name: string }>(
+          "SELECT name FROM article_taxonomies WHERE kind = 'category' ORDER BY name ASC"
+        )
+      ).catch(() => [] as Array<{ name: string }>);
+      const preferred = remainingCats.find(
+        (c) => c.name.toLowerCase() !== targetLower
+      )?.name;
+      const fallback =
+        preferred ||
+        (targetLower !== "quranic reflections" ? "Quranic Reflections" : "General");
+      await db.run(
+        "UPDATE articles SET category = ?, updated_at = ? WHERE lower(category) = lower(?)",
+        [fallback, nowIso, clean]
+      );
+    }
+  } else {
+    const rows = await db
+      .all<{ id: number; tags: string }>(
+        "SELECT id, tags FROM articles WHERE tags IS NOT NULL AND tags != '' AND tags != '[]'"
+      )
+      .catch(() => [] as Array<{ id: number; tags: string }>);
+    for (const row of rows) {
+      const parsed = parseArticleTags(row.tags);
+      if (!parsed.some((tg) => tg.toLowerCase() === targetLower)) continue;
+      const nextSerialized = serializeArticleTags(
+        parsed.filter((tg) => tg.toLowerCase() !== targetLower)
+      );
+      await db.run("UPDATE articles SET tags = ?, updated_at = ? WHERE id = ?", [
+        nextSerialized,
+        nowIso,
+        row.id,
+      ]);
+    }
+  }
 }
