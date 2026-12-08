@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { ArrowRight, BookOpen, HeartHandshake } from "lucide-react";
 import type { DonationFund } from "../../shared/types";
 import { useApp } from "../context/AppContext";
-import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
+import { instantTranslateBnToEnCached, localizeDigits } from "../lib/translate-runtime";
 import {
   formatBdt,
   getFundCategoryLabel,
@@ -26,7 +26,7 @@ export function FundCard({
 
   return (
     <div
-      className={`group flex flex-col justify-between rounded-2xl border bg-[var(--bg-surface)] backdrop-blur-sm p-5 sm:p-6 transition-all hover:-translate-y-0.5 hover:shadow-lg ${
+      className={`group flex flex-col justify-between rounded-2xl border bg-[var(--bg-surface)] p-5 sm:p-6 transition-all hover:-translate-y-0.5 hover:shadow-lg ${
         selected
           ? "border-emerald-700 ring-2 ring-emerald-600/20 dark:border-[#E0CEBA] dark:ring-[#E0CEBA]/20"
           : "border-[var(--border-soft)] hover:border-emerald-600/50 dark:hover:border-white/40"
@@ -51,7 +51,7 @@ export function FundCard({
         </div>
 
         <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)] leading-snug">
-          {lang === "en" ? fund.title_en || instantTranslateBnToEn(fund.title_bn) : fund.title_bn}
+          {lang === "en" ? fund.title_en || instantTranslateBnToEnCached(fund.title_bn) : fund.title_bn}
         </h3>
         {lang !== "en" && fund.title_en && (
           <p className="text-[11px] font-medium text-[var(--text-secondary)]">
@@ -61,7 +61,7 @@ export function FundCard({
 
         <p className="font-bengali text-sm text-[var(--text-secondary)] leading-relaxed line-clamp-3">
           {lang === "en"
-            ? fund.description_en || instantTranslateBnToEn(fund.description_bn)
+            ? fund.description_en || instantTranslateBnToEnCached(fund.description_bn)
             : fund.description_bn}
         </p>
 

@@ -83,9 +83,9 @@ async function purgeQuranCache(c: Context<AppEnv>, surahNumber?: number): Promis
 }
 
 async function purgeArticlesCache(c: Context<AppEnv>, slug?: string): Promise<void> {
-  const paths = ["/api/articles", "/api/articles?limit=3", "/api/health"];
+  const paths = ["/api/articles", "/api/articles?limit=3", "/api/home", "/api/health"];
   if (slug) paths.push(`/api/articles/${encodeURIComponent(slug)}`);
-  await purgeEdgeCache(c, paths, ["/api/articles", "/api/search"]);
+  await purgeEdgeCache(c, paths, ["/api/articles", "/api/home", "/api/search"]);
 }
 
 async function purgeWelfareCache(c: Context<AppEnv>, fundSlug?: string): Promise<void> {
@@ -94,10 +94,11 @@ async function purgeWelfareCache(c: Context<AppEnv>, fundSlug?: string): Promise
     "/api/funds?featured=1",
     "/api/activities",
     "/api/activities?featured=1",
+    "/api/home",
     "/api/health",
   ];
   if (fundSlug) paths.push(`/api/funds/${encodeURIComponent(fundSlug)}`);
-  await purgeEdgeCache(c, paths, ["/api/funds", "/api/activities"]);
+  await purgeEdgeCache(c, paths, ["/api/funds", "/api/activities", "/api/home"]);
 }
 
 const updateSurahSchema = z.object({
@@ -1756,6 +1757,10 @@ adminRoutes.put("/site-settings/social-links", async (c) => {
 
   const db = getCommunityDb(c);
   const socialLinks = await saveSocialLinks(db, parsed.data);
-  await purgeEdgeCache(c, ["/api/site-settings/social-links"], ["/api/site-settings"]);
+  await purgeEdgeCache(
+    c,
+    ["/api/site-settings/social-links", "/api/home"],
+    ["/api/site-settings", "/api/home"]
+  );
   return c.json({ ok: true, socialLinks });
 });

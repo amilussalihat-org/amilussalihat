@@ -8,7 +8,8 @@ import {
 } from "../../shared/site-settings";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
-import { instantTranslateBnToEn } from "../lib/auto-translate";
+import { getHomeBootstrapData } from "../lib/home-bootstrap";
+import { instantTranslateBnToEnCached } from "../lib/translate-runtime";
 import {
   FacebookIcon,
   TelegramIcon,
@@ -26,13 +27,29 @@ export function Footer() {
 
   useEffect(() => {
     let cancelled = false;
-    apiFetch<{ socialLinks: SocialLinksSettings }>("/api/site-settings/social-links")
-      .then((res) => {
-        if (!cancelled && res.socialLinks) {
-          setSocialLinks(res.socialLinks);
-        }
-      })
-      .catch(() => {});
+    const isHome = typeof window !== "undefined" && window.location?.pathname === "/";
+    if (isHome) {
+      getHomeBootstrapData()
+        .then((boot) => {
+          if (!cancelled && boot?.socialLinks) {
+            setSocialLinks(boot.socialLinks);
+            return;
+          }
+          return apiFetch<{ socialLinks: SocialLinksSettings }>("/api/site-settings/social-links")
+            .then((res) => {
+              if (!cancelled && res.socialLinks) setSocialLinks(res.socialLinks);
+            });
+        })
+        .catch(() => {});
+    } else {
+      apiFetch<{ socialLinks: SocialLinksSettings }>("/api/site-settings/social-links")
+        .then((res) => {
+          if (!cancelled && res.socialLinks) {
+            setSocialLinks(res.socialLinks);
+          }
+        })
+        .catch(() => {});
+    }
 
     const onUpdated = (ev: Event) => {
       const detail = (ev as CustomEvent<SocialLinksSettings>).detail;
@@ -70,17 +87,19 @@ export function Footer() {
   }
 
   return (
-    <footer className="mt-16 border-t border-[var(--border-soft)] bg-[var(--bg-surface)]">
+    <footer className="below-fold-section mt-16 border-t border-[var(--border-soft)] bg-[var(--bg-surface)]">
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
           {/* Brand */}
           <div className="md:col-span-4 space-y-3">
             <div className="flex items-center gap-3">
               <img
-                src="/logo.jpg"
+                src="/logo-96.webp"
                 alt={t("আমিলুস সালিহাত (Amilus Salihat) লোগো", "Amilus Salihat Logo")}
                 width={44}
                 height={44}
+                loading="lazy"
+                decoding="async"
                 className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-white/30"
               />
               <div>
@@ -280,7 +299,7 @@ export function Footer() {
             {statusMessage && (
               <p className="flex items-center gap-1.5 text-xs text-emerald-700 dark:text-[#E0CEBA]">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                <span>{lang === "en" ? instantTranslateBnToEn(statusMessage) : statusMessage}</span>
+                <span>{lang === "en" ? instantTranslateBnToEnCached(statusMessage) : statusMessage}</span>
               </p>
             )}
             {error && <p className="text-xs text-rose-600 dark:text-[#E0CEBA]">{error}</p>}

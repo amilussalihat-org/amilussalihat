@@ -1,9 +1,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { DonationFund, DonationRecord, SocialActivity } from "../../shared/types";
+import type { Article, DonationFund, DonationRecord, SocialActivity } from "../../shared/types";
+import { buildAutoExcerpt } from "../../shared/post-html";
+import { normalizeArticleRecord } from "../../shared/site-settings";
 import type { AppEnv } from "../lib/auth";
 import { withEdgeCache } from "../lib/cache";
 import { getCommunityDb } from "../lib/hybrid-db";
+import { loadSocialLinks } from "../lib/site-store";
 
 export const welfareRoutes = new Hono<AppEnv>();
 
@@ -62,6 +65,51 @@ function generateReceiptNumber(): string {
     .slice(0, 6);
   return `AS-${year}-${suffix}`;
 }
+
+// GET /api/home - Single Edge-cached bootstrap payload for homepage sections & footer social links
+welfareRoutes.get("/home", (c) =>
+  withEdgeCache(c, 300, async () => {
+    const db = getCommunityDb(c);
+    const [funds, summaryRow, activities, rawArticles, socialLinks] = await Promise.all([
+      db.all<DonationFund>(
+        "SELECT * FROM donation_funds WHERE is_active = 1 ORDER BY sort_order ASC, id ASC"
+      ),
+      db.first<{ total_raised: number }>(
+        "SELECT COALESCE(SUM(raised_amount), 0) AS total_raised FROM donation_funds WHERE is_active = 1"
+      ),
+      db.all<SocialActivity>(
+        "SELECT * FROM social_activities WHERE is_featured = 1 ORDER BY sort_order ASC, id ASC"
+      ),
+      db.all<Article>(
+        `SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(tags, '[]') AS tags,
+                cover_image, author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
+         FROM articles
+         WHERE is_published = 1
+         ORDER BY COALESCE(published_at, created_at) DESC
+         LIMIT 3`
+      ),
+      loadSocialLinks(db),
+    ]);
+
+    const articles = rawArticles.map((raw) => {
+      const normalized = normalizeArticleRecord(raw);
+      const excerpt = normalized.excerpt?.trim() || buildAutoExcerpt(normalized.content);
+      return {
+        ...normalized,
+        excerpt,
+        content: "",
+      };
+    });
+
+    return c.json({
+      funds,
+      total_raised: summaryRow?.total_raised ?? 0,
+      activities,
+      articles,
+      socialLinks,
+    });
+  })
+);
 
 // GET /api/funds - List all active Quran-grounded donation funds + live totals
 welfareRoutes.get("/funds", (c) =>

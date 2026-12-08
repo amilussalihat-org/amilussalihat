@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ArrowRight, BookOpen, MapPin, Users } from "lucide-react";
 import type { SocialActivity } from "../../shared/types";
 import { useApp } from "../context/AppContext";
-import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
+import { instantTranslateBnToEnCached, localizeDigits } from "../lib/translate-runtime";
 import { getPillarLabel, toQuranVersePath } from "../lib/format";
 
 export function ActivityCard({
@@ -16,17 +16,17 @@ export function ActivityCard({
   const { lang, t } = useApp();
   const [expanded, setExpanded] = useState(false);
 
-  const title = lang === "en" ? activity.title_en || instantTranslateBnToEn(activity.title_bn) : activity.title_bn;
-  const summary = lang === "en" ? instantTranslateBnToEn(activity.summary_bn) : activity.summary_bn;
+  const title = lang === "en" ? activity.title_en || instantTranslateBnToEnCached(activity.title_bn) : activity.title_bn;
+  const summary = lang === "en" ? instantTranslateBnToEnCached(activity.summary_bn) : activity.summary_bn;
   const quranVerse =
-    lang === "en" ? instantTranslateBnToEn(activity.quran_verse_bn) : activity.quran_verse_bn;
+    lang === "en" ? instantTranslateBnToEnCached(activity.quran_verse_bn) : activity.quran_verse_bn;
   const details =
-    lang === "en" ? instantTranslateBnToEn(activity.details_bn) : activity.details_bn;
+    lang === "en" ? instantTranslateBnToEnCached(activity.details_bn) : activity.details_bn;
   const location =
-    lang === "en" ? instantTranslateBnToEn(activity.location_bn) : activity.location_bn;
+    lang === "en" ? instantTranslateBnToEnCached(activity.location_bn) : activity.location_bn;
 
   return (
-    <article className="flex flex-col justify-between rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] backdrop-blur-sm p-5 sm:p-6 transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 dark:hover:border-white/40 hover:shadow-lg">
+    <article className="flex flex-col justify-between rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-5 sm:p-6 transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 dark:hover:border-white/40 hover:shadow-lg">
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="rounded-full bg-emerald-700/10 px-2.5 py-0.5 font-semibold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">

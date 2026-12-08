@@ -172,6 +172,20 @@ export function SurahPage() {
   renderWindowRef.current = renderWindow;
   bookmarksRef.current = bookmarks;
 
+  // Warm Quran audio CDNs only when a Surah reader route is active (avoids unused preconnects on homepage)
+  useEffect(() => {
+    const origins = ["https://audio.qurancdn.com", "https://everyayah.com"];
+    for (const href of origins) {
+      if (!document.head.querySelector(`link[rel="preconnect"][href="${href}"]`)) {
+        const link = document.createElement("link");
+        link.rel = "preconnect";
+        link.href = href;
+        link.crossOrigin = "anonymous";
+        document.head.appendChild(link);
+      }
+    }
+  }, []);
+
   const stopAyahAudio = useCallback(() => {
     playbackTokenRef.current += 1;
     stopActiveWordAudio();

@@ -1917,5 +1917,19 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       ayahs: Array<{ verse_key: string }>;
     };
     expect(qulHuwaData.ayahs.some((a) => a.verse_key === "112:1")).toBe(true);
+
+    // Combined homepage bootstrap endpoint
+    const homeRes = await exports.default.fetch("http://example.com/api/home");
+    expect(homeRes.status).toBe(200);
+    const homeData = (await homeRes.json()) as {
+      funds: Array<{ slug: string }>;
+      total_raised: number;
+      activities: unknown[];
+      articles: unknown[];
+      socialLinks: { email: string };
+    };
+    expect(homeData.funds.length).toBeGreaterThan(0);
+    expect(homeData.articles.length).toBeLessThanOrEqual(3);
+    expect(homeData.socialLinks.email).toContain("mailto:");
   });
 });

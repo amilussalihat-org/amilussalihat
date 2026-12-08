@@ -65,7 +65,7 @@ function getEdgeCache(): Cache | null {
   return null;
 }
 
-const EDGE_CACHE_VERSION = "6";
+const EDGE_CACHE_VERSION = "7";
 
 function buildSortedSearch(url: URL): string {
   const params = new URLSearchParams(url.search);

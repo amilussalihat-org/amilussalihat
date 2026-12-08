@@ -1,9 +1,10 @@
-export interface QuranReciterOption {
-  id: string;
-  qdcReciterId: number;
-  nameBn: string;
-  nameEn: string;
-}
+import {
+  DEFAULT_RECITER_ID,
+  QURAN_RECITERS,
+  type QuranReciterOption,
+} from "../../shared/reciters";
+
+export { DEFAULT_RECITER_ID, QURAN_RECITERS, type QuranReciterOption };
 
 export interface WordTimingSegment {
   pos: number;
@@ -16,29 +17,6 @@ export interface AyahAudioTiming {
   spanMs: number;
   words: WordTimingSegment[];
 }
-
-export const QURAN_RECITERS: readonly QuranReciterOption[] = [
-  {
-    id: "Alafasy_128kbps",
-    qdcReciterId: 7,
-    nameBn: "মিশারী রাশিদ আল-আফাসী",
-    nameEn: "Mishary Rashid Alafasy",
-  },
-  {
-    id: "Husary_128kbps",
-    qdcReciterId: 6,
-    nameBn: "মাহমুদ খলিল আল-হুসারী",
-    nameEn: "Mahmoud Khalil Al-Husary",
-  },
-  {
-    id: "Abdul_Basit_Murattal_192kbps",
-    qdcReciterId: 2,
-    nameBn: "আবদুল বাসিত (মুরাত্তাল)",
-    nameEn: "Abdul Basit (Murattal)",
-  },
-] as const;
-
-export const DEFAULT_RECITER_ID = "Alafasy_128kbps";
 
 const TIMINGS_CACHE = new Map<string, Map<number, AyahAudioTiming>>();
 const IN_FLIGHT_TIMINGS = new Map<string, Promise<Map<number, AyahAudioTiming>>>();

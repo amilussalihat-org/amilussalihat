@@ -19,8 +19,9 @@ import {
   normalizeReadingPrefs,
   sanitizeUserPersonalSettings,
 } from "../../shared/personal-settings";
+import { DEFAULT_RECITER_ID, QURAN_RECITERS } from "../../shared/reciters";
 import { apiFetch } from "../lib/api";
-import { DEFAULT_RECITER_ID, QURAN_RECITERS } from "../lib/quran-audio";
+import { isAutoTranslatorLoaded, preloadAutoTranslator } from "../lib/translate-runtime";
 
 const THEME_STORAGE_KEY = "amilus_theme_v3";
 const LANG_STORAGE_KEY = "amilus_lang";
@@ -215,6 +216,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUserState] = useState<MemberProfile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [settingsSyncStatus, setSettingsSyncStatus] = useState<SettingsSyncStatus>("idle");
+  const [, setTranslatorTick] = useState(0);
 
   const userRef = useRef<MemberProfile | null>(null);
   const appliedUserEmailRef = useRef<string | null>(null);
@@ -360,6 +362,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const setLang = useCallback(
     (next: SiteLanguage) => {
+      if (next === "en" && !isAutoTranslatorLoaded()) {
+        void preloadAutoTranslator().then(() => setTranslatorTick((n) => n + 1));
+      }
       const nextBundle: StoredSettingsBundle = { ...currentBundleRef.current, lang: next };
       currentBundleRef.current = nextBundle;
       setLangState(next);
@@ -465,7 +470,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [flushPendingSync, setUser]);
 
   useEffect(() => {
-    void refreshAuth();
+    if (lang === "en" && !isAutoTranslatorLoaded()) {
+      void preloadAutoTranslator().then(() => setTranslatorTick((n) => n + 1));
+    }
+  }, [lang]);
+
+  useEffect(() => {
+    let hasSessionHint = false;
+    try {
+      hasSessionHint = Boolean(localStorage.getItem(ACTIVE_USER_EMAIL_KEY));
+    } catch {
+      // Ignore storage error
+    }
+    const isHome =
+      typeof window !== "undefined" && window.location && window.location.pathname === "/";
+    if (hasSessionHint || !isHome) {
+      void refreshAuth();
+      return;
+    }
+
+    // Defer anonymous session probe until after homepage initial render & LCP
+    let cancelled = false;
+    const runDeferred = () => {
+      if (!cancelled) void refreshAuth();
+    };
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      const idleId = w.requestIdleCallback(runDeferred, { timeout: 1400 });
+      return () => {
+        cancelled = true;
+        w.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timerId = window.setTimeout(runDeferred, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
   }, [refreshAuth]);
 
   useEffect(() => {
