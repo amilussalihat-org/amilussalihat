@@ -1,15 +1,22 @@
-import { memo, useMemo } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  BookOpen,
   Bookmark,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Code2,
   Copy,
+  Download,
   Edit3,
+  FileText,
   Loader2,
   Pause,
   Play,
+  Share2,
+  StickyNote,
   Volume2,
 } from "lucide-react";
 import type { Ayah, AyahTranslation, TranslationSource } from "../../shared/types";
@@ -20,6 +27,8 @@ import {
   prefetchWordAudio,
   tokenizeArabicTextWithPositions,
 } from "../lib/quran-audio";
+
+type CollapsibleKey = "wbw" | "translit" | "bn" | "en" | "tafsir";
 
 export interface SurahAyahCardProps {
   ayah: Ayah;
@@ -34,6 +43,11 @@ export interface SurahAyahCardProps {
   playingWordPos: number | null;
   isBookmarked: boolean;
   isCopied: boolean;
+  isAudioCached: boolean;
+  personalNote: string;
+  globalCollapseSignal: number;
+  globalCollapsed: boolean;
+  showArabicText: boolean;
   showWordByWord: boolean;
   showTransliteration: boolean;
   showTransliterationBn: boolean;
@@ -78,6 +92,10 @@ export interface SurahAyahCardProps {
   onTogglePlayAyah: (ayahNumber: number) => void;
   onToggleBookmark: (ayah: Ayah) => void;
   onCopyAyah: (ayah: Ayah) => void;
+  onToggleCacheAyahAudio: (ayah: Ayah) => void;
+  onOpenShareAyah: (ayah: Ayah) => void;
+  onOpenEmbedAyah: (ayah: Ayah) => void;
+  onOpenNoteAyah: (ayah: Ayah) => void;
   onOpenWordExplorer: (ayah: Ayah, wordPos: number, fallbackWordText?: string) => void;
   onPlayWordAudio: (audioUrl: string, fallbackUrl?: string, wordKey?: string) => void;
   onToggleIbnKathirLang: () => void;
@@ -103,6 +121,11 @@ function SurahAyahCardInner({
   playingWordPos,
   isBookmarked,
   isCopied,
+  isAudioCached,
+  personalNote,
+  globalCollapseSignal,
+  globalCollapsed,
+  showArabicText,
   showWordByWord,
   showTransliteration,
   showTransliterationBn,
@@ -147,6 +170,10 @@ function SurahAyahCardInner({
   onTogglePlayAyah,
   onToggleBookmark,
   onCopyAyah,
+  onToggleCacheAyahAudio,
+  onOpenShareAyah,
+  onOpenEmbedAyah,
+  onOpenNoteAyah,
   onOpenWordExplorer,
   onPlayWordAudio,
   onToggleIbnKathirLang,
@@ -158,17 +185,43 @@ function SurahAyahCardInner({
   onSaveInlineAmilusTafsir,
   onCancelEditTafsir,
 }: SurahAyahCardProps) {
+  const [arabicOnlyWbw, setArabicOnlyWbw] = useState(false);
+  const [collapsedMap, setCollapsedMap] = useState<Partial<Record<CollapsibleKey, boolean>>>({});
+
+  useEffect(() => {
+    if (globalCollapseSignal === 0) return;
+    setCollapsedMap({
+      wbw: globalCollapsed,
+      translit: globalCollapsed,
+      bn: globalCollapsed,
+      en: globalCollapsed,
+      tafsir: globalCollapsed,
+    });
+  }, [globalCollapseSignal, globalCollapsed]);
+
+  const toggleSectionCollapse = (key: CollapsibleKey) => {
+    setCollapsedMap((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
   const visibleTranslations = useMemo<{ bn: AyahTranslation[]; en: AyahTranslation[] }>(() => {
     const list = ayah.translations ?? [];
-    const bnList = list.filter((tr) => tr.language === "bn" && tr.translation_text.trim().length > 0);
-    const enList = list.filter((tr) => tr.language === "en" && tr.translation_text.trim().length > 0);
+    const bnList = list.filter(
+      (tr) => tr.language === "bn" && tr.translation_text.trim().length > 0
+    );
+    const enList = list.filter(
+      (tr) => tr.language === "en" && tr.translation_text.trim().length > 0
+    );
 
-    const bnFiltered = bnList.filter(
-      (tr) => selectedBnSlugs.size === 0 || selectedBnSlugs.has(tr.source_slug)
-    );
-    const enFiltered = enList.filter(
-      (tr) => selectedEnSlugs.size === 0 || selectedEnSlugs.has(tr.source_slug)
-    );
+    const bnFiltered = bnList
+      .filter((tr) => selectedBnSlugs.size === 0 || selectedBnSlugs.has(tr.source_slug))
+      .sort((a, b) =>
+        a.source_slug === "amilus_bn" ? -1 : b.source_slug === "amilus_bn" ? 1 : 0
+      );
+    const enFiltered = enList
+      .filter((tr) => selectedEnSlugs.size === 0 || selectedEnSlugs.has(tr.source_slug))
+      .sort((a, b) =>
+        a.source_slug === "amilus_en" ? -1 : b.source_slug === "amilus_en" ? 1 : 0
+      );
 
     const bn =
       bnFiltered.length > 0
@@ -212,8 +265,11 @@ function SurahAyahCardInner({
   }, [ayah.translations, ayah.translation_bn, ayah.translation_en, selectedBnSlugs, selectedEnSlugs]);
 
   const arabicTokens = useMemo(
-    () => (showWordByWord ? [] : tokenizeArabicTextWithPositions(ayah.arabic_text)),
-    [showWordByWord, ayah.arabic_text]
+    () =>
+      !showWordByWord || arabicOnlyWbw || !(ayah.words && ayah.words.length > 0)
+        ? tokenizeArabicTextWithPositions(ayah.arabic_text)
+        : [],
+    [showWordByWord, arabicOnlyWbw, ayah.words, ayah.arabic_text]
   );
 
   const selectedBnSourcesPending =
@@ -225,41 +281,76 @@ function SurahAyahCardInner({
       ? enSources.filter((s) => selectedEnSlugs.has(s.slug))
       : [];
 
+  const renderCollapsePill = (key: CollapsibleKey, isCollapsed: boolean) => (
+    <button
+      type="button"
+      onClick={() => toggleSectionCollapse(key)}
+      aria-expanded={!isCollapsed}
+      className="font-bengali inline-flex items-center gap-1 rounded-full border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-emerald-700/40 hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+    >
+      <span>{isCollapsed ? `+ ${t("দেখান", "Show")}` : `— ${t("সংক্ষেপ", "Collapse")}`}</span>
+    </button>
+  );
+
+  const bnCollapsed = Boolean(collapsedMap.bn);
+  const enCollapsed = Boolean(collapsedMap.en);
+  const translitCollapsed = Boolean(collapsedMap.translit);
+  const wbwCollapsed = Boolean(collapsedMap.wbw);
+  const tafsirCollapsed = Boolean(collapsedMap.tafsir);
+
   const bnBlock =
     showBengaliTranslation &&
     (visibleTranslations.bn.length > 0 ? (
       <div className="space-y-2.5">
-        {visibleTranslations.bn.map((tr) => (
-          <div
-            key={tr.source_slug}
-            className="rounded-xl border border-emerald-700/15 bg-emerald-700/[0.03] px-4 py-3 dark:border-white/15 dark:bg-white/[0.03]"
-          >
-            <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-emerald-800 dark:text-[#E0CEBA]">
-              <span className="font-bengali">
-                {lang === "en" ? `Bengali — ${tr.name_en}` : `বাংলা অনুবাদ — ${tr.name_bn}`}
-              </span>
-              {(lang === "en" ? tr.author_en : tr.author_bn) && (
-                <span className="font-bengali font-normal opacity-75">
-                  {lang === "en" ? tr.author_en : tr.author_bn}
-                </span>
+        {visibleTranslations.bn.map((tr) => {
+          const isAmilus = tr.source_slug === "amilus_bn";
+          return (
+            <div
+              key={tr.source_slug}
+              className={`rounded-2xl border px-4 py-3 ${
+                isAmilus
+                  ? "border-emerald-700/25 bg-emerald-700/[0.04] dark:border-[#E0CEBA]/30 dark:bg-white/[0.04]"
+                  : "border-[var(--border-soft)] bg-[var(--bg-canvas)]/55"
+              }`}
+            >
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+                <div className="flex items-center gap-1.5 text-emerald-800 dark:text-[#E0CEBA]">
+                  <FileText className="h-3.5 w-3.5 shrink-0" />
+                  <span className="font-bengali">
+                    {isAmilus
+                      ? t("আমিলুস সালিহাত", "Amilus Salihat")
+                      : lang === "en"
+                        ? tr.name_en
+                        : tr.name_bn}
+                  </span>
+                </div>
+                {renderCollapsePill("bn", bnCollapsed)}
+              </div>
+              {bnCollapsed ? (
+                <p className="font-bengali text-xs italic text-[var(--text-secondary)]">
+                  {t("(গুটিয়ে রাখা হয়েছে)", "(Collapsed)")}
+                </p>
+              ) : (
+                <p
+                  className="font-bengali leading-relaxed text-[var(--text-primary)]"
+                  style={{ fontSize: `${translationBnPx}px` }}
+                >
+                  {tr.translation_text}
+                </p>
               )}
             </div>
-            <p
-              className="font-bengali leading-relaxed text-[var(--text-primary)]"
-              style={{ fontSize: `${translationBnPx}px` }}
-            >
-              {tr.translation_text}
-            </p>
-          </div>
-        ))}
+          );
+        })}
       </div>
     ) : selectedBnSourcesPending.length > 0 ? (
-      <div className="rounded-xl border border-dashed border-emerald-700/20 bg-emerald-700/[0.02] px-4 py-2.5 dark:border-white/15 dark:bg-white/[0.02]">
+      <div className="rounded-2xl border border-dashed border-emerald-700/20 bg-emerald-700/[0.02] px-4 py-2.5 dark:border-white/15 dark:bg-white/[0.02]">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-emerald-800 dark:text-[#E0CEBA]">
           <span className="font-bengali">
-            {lang === "en"
-              ? `Bengali — ${selectedBnSourcesPending.map((s) => s.name_en).join(", ")}`
-              : `বাংলা অনুবাদ — ${selectedBnSourcesPending.map((s) => s.name_bn).join(", ")}`}
+            {selectedBnSourcesPending.some((s) => s.slug === "amilus_bn")
+              ? t("আমিলুস সালিহাত (বাংলা)", "Amilus Salihat (BN)")
+              : lang === "en"
+                ? `Bengali — ${selectedBnSourcesPending.map((s) => s.name_en).join(", ")}`
+                : `বাংলা অনুবাদ — ${selectedBnSourcesPending.map((s) => s.name_bn).join(", ")}`}
           </span>
           {isAdmin && (
             <Link
@@ -283,28 +374,48 @@ function SurahAyahCardInner({
     showEnglishTranslation &&
     (visibleTranslations.en.length > 0 ? (
       <div className="space-y-2.5">
-        {visibleTranslations.en.map((tr) => (
-          <div
-            key={tr.source_slug}
-            className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/35 px-4 py-3"
-          >
-            <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-secondary)]">
-              <span>English — {tr.name_en}</span>
-              {tr.author_en && <span className="font-normal opacity-75">{tr.author_en}</span>}
-            </div>
-            <p
-              className="leading-relaxed text-[var(--text-secondary)]"
-              style={{ fontSize: `${translationEnPx}px` }}
+        {visibleTranslations.en.map((tr) => {
+          const isAmilus = tr.source_slug === "amilus_en";
+          return (
+            <div
+              key={tr.source_slug}
+              className={`rounded-2xl border px-4 py-3 ${
+                isAmilus
+                  ? "border-emerald-700/20 bg-emerald-700/[0.03] dark:border-[#E0CEBA]/25 dark:bg-white/[0.03]"
+                  : "border-[var(--border-soft)] bg-[var(--bg-canvas)]/55"
+              }`}
             >
-              {tr.translation_text}
-            </p>
-          </div>
-        ))}
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-emerald-800 dark:text-[#E0CEBA]">
+                <div className="flex items-center gap-1.5">
+                  <FileText className="h-3.5 w-3.5 shrink-0" />
+                  <span>{isAmilus ? "Amilus Salihat (English)" : tr.name_en}</span>
+                </div>
+                {renderCollapsePill("en", enCollapsed)}
+              </div>
+              {enCollapsed ? (
+                <p className="font-bengali text-xs italic text-[var(--text-secondary)]">
+                  {t("(গুটিয়ে রাখা হয়েছে)", "(Collapsed)")}
+                </p>
+              ) : (
+                <p
+                  className="leading-relaxed text-[var(--text-secondary)]"
+                  style={{ fontSize: `${translationEnPx}px` }}
+                >
+                  {tr.translation_text}
+                </p>
+              )}
+            </div>
+          );
+        })}
       </div>
     ) : selectedEnSourcesPending.length > 0 ? (
-      <div className="rounded-xl border border-dashed border-[var(--border-soft)] bg-[var(--bg-subtle)]/20 px-4 py-2.5">
+      <div className="rounded-2xl border border-dashed border-[var(--border-soft)] bg-[var(--bg-subtle)]/20 px-4 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-secondary)]">
-          <span>English — {selectedEnSourcesPending.map((s) => s.name_en).join(", ")}</span>
+          <span>
+            {selectedEnSourcesPending.some((s) => s.slug === "amilus_en")
+              ? "Amilus Salihat (English)"
+              : `English — ${selectedEnSourcesPending.map((s) => s.name_en).join(", ")}`}
+          </span>
           {isAdmin && (
             <Link
               to={`/admin?tab=quran&surah=${ayah.surah_number}&ayah=${ayah.ayah_number}`}
@@ -371,10 +482,22 @@ function SurahAyahCardInner({
     );
   };
 
+  const verseKeyDisplay =
+    lang === "bn"
+      ? `${localizeDigits(ayah.surah_number, "bn")}:${localizeDigits(ayah.ayah_number, "bn")}`
+      : ayah.verse_key;
+
+  const hasWords = Boolean(ayah.words && ayah.words.length > 0);
+  const wbwSectionTitle =
+    showWordByWord && hasWords
+      ? t("আরবি পাঠ ও শব্দে শব্দে অনুবাদ", "Arabic Text & Word-by-Word")
+      : t("আরবি পাঠ", "Arabic Text");
+
   return (
     <article
       id={`ayah-${ayah.ayah_number}`}
-      className={`scroll-mt-56 lg:scroll-mt-44 rounded-2xl border bg-[var(--bg-surface)] p-5 sm:p-6 transition-all ${
+      data-testid={`ayah-card-${ayah.ayah_number}`}
+      className={`scroll-mt-44 lg:scroll-mt-36 rounded-3xl border bg-[var(--bg-surface)] p-4 sm:p-6 transition-all shadow-xs ${
         isPlayingThis
           ? "border-emerald-600 ring-2 ring-emerald-600/25 dark:border-[#E0CEBA] dark:ring-[#E0CEBA]/25"
           : isHighlighted
@@ -382,15 +505,15 @@ function SurahAyahCardInner({
             : "border-[var(--border-soft)]"
       }`}
     >
-      {/* Ayah Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[var(--border-soft)]/70">
+      {/* Ayah Key Row & Status */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="inline-flex items-center rounded-lg bg-emerald-700/10 px-2.5 py-1 text-xs font-bold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
-            {ayah.verse_key}
-            {lang === "bn"
-              ? ` • ${localizeDigits(ayah.surah_number, "bn")}:${localizeDigits(ayah.ayah_number, "bn")}`
-              : ""}
-          </span>
+          <Link
+            to={`/surah/${ayah.surah_number}?ayah=${ayah.ayah_number}`}
+            className="font-bengali text-base font-extrabold text-emerald-900 hover:underline dark:text-[#E0CEBA]"
+          >
+            {verseKeyDisplay}
+          </Link>
           <span className="text-[11px] text-[var(--text-secondary)]">
             {t("পারা", "Juz")} {localizeDigits(ayah.juz_number, lang)} •{" "}
             {t("পৃষ্ঠা", "Page")} {localizeDigits(ayah.page_number, lang)}
@@ -403,7 +526,20 @@ function SurahAyahCardInner({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        {isAdmin && (
+          <Link
+            to={`/admin?tab=quran&surah=${ayah.surah_number}&ayah=${ayah.ayah_number}`}
+            className="btn-logo-outline inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium"
+          >
+            <Edit3 className="h-3 w-3" />
+            <span>Edit</span>
+          </Link>
+        )}
+      </div>
+
+      {/* Compact Two-Sided Action Icon Toolbar (Play, Bookmark, Cache | Copy, Share, Embed, Note) */}
+      <div className="flex items-center justify-between gap-2 pb-3.5 mb-3.5 border-b border-[var(--border-soft)]/70">
+        <div className="flex items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             onClick={() => onTogglePlayAyah(ayah.ayah_number)}
@@ -413,86 +549,341 @@ function SurahAyahCardInner({
                 ? t("তিলাওয়াত পজ করুন", "Pause Ayah")
                 : isPlayingThis
                   ? t("পুনরায় শুনুন", "Resume Ayah")
-                  : t("এই আয়াত থেকে তিলাওয়াত শুনুন", "Play recitation from this Ayah")
+                  : t("এই আয়াত থেকে শুনুন", "Play recitation from this Ayah")
             }
             aria-label={isActivelyReciting ? t("পজ", "Pause") : t("শুনুন", "Play")}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold border transition-colors cursor-pointer ${
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors cursor-pointer ${
               isPlayingThis
                 ? "btn-logo"
-                : "border-[var(--border-soft)] text-emerald-800 hover:bg-emerald-700/8 dark:text-[#E0CEBA] dark:hover:bg-white/10"
+                : "border-transparent text-emerald-900 hover:bg-emerald-700/10 dark:text-[#E0CEBA] dark:hover:bg-white/10"
             }`}
           >
             {isBufferingThis ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : isActivelyReciting ? (
-              <Pause className="h-3.5 w-3.5 fill-current" />
+              <Pause className="h-4 w-4 fill-current" />
             ) : (
-              <Play className="h-3.5 w-3.5 fill-current" />
+              <Play className="h-4 w-4 fill-current" />
             )}
-            <span>
-              {isBufferingThis
-                ? t("লোড হচ্ছে", "Loading")
-                : isActivelyReciting
-                  ? t("পজ", "Pause")
-                  : isPlayingThis
-                    ? t("চালু করুন", "Resume")
-                    : t("শুনুন", "Play")}
-            </span>
           </button>
+
           <button
             type="button"
             onClick={() => onToggleBookmark(ayah)}
-            title={isBookmarked ? "Remove bookmark" : "Bookmark Ayah"}
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs border transition-colors cursor-pointer ${
+            title={isBookmarked ? t("বুকমার্ক সরান", "Remove bookmark") : t("বুকমার্ক করুন", "Bookmark Ayah")}
+            aria-label={isBookmarked ? t("বুকমার্ক সরান", "Remove bookmark") : t("বুকমার্ক করুন", "Bookmark Ayah")}
+            data-testid={`bookmark-ayah-${ayah.ayah_number}`}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors cursor-pointer ${
               isBookmarked
-                ? "border-amber-500/50 bg-amber-500/15 text-amber-800 dark:border-white/50 dark:bg-white/15 dark:text-[#E0CEBA]"
-                : "border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                ? "border-amber-500/45 bg-amber-500/15 text-amber-800 dark:border-white/45 dark:bg-white/15 dark:text-[#E0CEBA]"
+                : "border-transparent text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
             }`}
           >
-            <Bookmark className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">
-              {isBookmarked ? t("সংরক্ষিত", "Saved") : t("বুকমার্ক", "Bookmark")}
-            </span>
+            <Bookmark className={`h-4 w-4 ${isBookmarked ? "fill-current" : ""}`} />
           </button>
 
           <button
             type="button"
+            onClick={() => onToggleCacheAyahAudio(ayah)}
+            title={
+              isAudioCached
+                ? t("অফলাইন অডিও সংরক্ষিত আছে (সরাতে ক্লিক করুন)", "Offline audio cached (click to remove)")
+                : t("অফলাইনের জন্য অডিও ক্যাশ করুন", "Cache audio for offline playback")
+            }
+            aria-label={t("অডিও ক্যাশ", "Cache Ayah Audio")}
+            data-testid={`cache-ayah-${ayah.ayah_number}`}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors cursor-pointer ${
+              isAudioCached
+                ? "border-emerald-600/35 bg-emerald-500/15 text-emerald-700 dark:border-[#E0CEBA]/40 dark:bg-white/15 dark:text-[#E0CEBA]"
+                : "border-transparent text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
+            }`}
+          >
+            {isAudioCached ? (
+              <CheckCircle2 className="h-4 w-4" />
+            ) : (
+              <Download className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1 sm:gap-1.5">
+          <button
+            type="button"
             onClick={() => onCopyAyah(ayah)}
-            title="Copy Ayah text and translations"
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-soft)] px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            title={t("আয়াত সম্পূর্ণ কপি করুন", "Copy Ayah text and translations")}
+            aria-label={t("কপি করুন", "Copy Ayah")}
+            data-testid={`copy-ayah-${ayah.ayah_number}`}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10 cursor-pointer"
           >
             {isCopied ? (
-              <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-[#E0CEBA]" />
+              <Check className="h-4 w-4 text-emerald-600 dark:text-[#E0CEBA]" />
             ) : (
-              <Copy className="h-3.5 w-3.5" />
+              <Copy className="h-4 w-4" />
             )}
-            <span className="hidden sm:inline">
-              {isCopied ? t("কপি হয়েছে", "Copied") : t("কপি", "Copy")}
-            </span>
           </button>
 
-          {isAdmin && (
-            <Link
-              to={`/admin?tab=quran&surah=${ayah.surah_number}&ayah=${ayah.ayah_number}`}
-              className="btn-logo-outline inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium"
-            >
-              <Edit3 className="h-3.5 w-3.5" />
-              <span>Edit</span>
-            </Link>
-          )}
+          <button
+            type="button"
+            onClick={() => onOpenShareAyah(ayah)}
+            title={t("আয়াত শেয়ার করুন", "Share this Ayah")}
+            aria-label={t("শেয়ার", "Share Ayah")}
+            data-testid={`share-ayah-${ayah.ayah_number}`}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10 cursor-pointer"
+          >
+            <Share2 className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenEmbedAyah(ayah)}
+            title={t("আয়াত এম্বেড উইজেট কোড", "Embed Ayah Widget")}
+            aria-label={t("এম্বেড কোড", "Embed Ayah")}
+            data-testid={`embed-ayah-${ayah.ayah_number}`}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10 cursor-pointer"
+          >
+            <Code2 className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenNoteAyah(ayah)}
+            title={t("ব্যক্তিগত নোট যুক্ত করুন", "Add personal note")}
+            aria-label={t("ব্যক্তিগত নোট", "Personal note")}
+            data-testid={`note-ayah-${ayah.ayah_number}`}
+            className={`relative inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer ${
+              personalNote
+                ? "bg-amber-500/15 text-amber-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+                : "text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
+            }`}
+          >
+            <StickyNote className="h-4 w-4" />
+            {personalNote && (
+              <span className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-amber-600 dark:bg-[#E0CEBA]" />
+            )}
+          </button>
         </div>
       </div>
 
-      {/* Main Arabic Text */}
-      <div className="py-5">
-        <p
-          className="font-arabic text-right leading-[2.3] text-[var(--text-primary)]"
-          style={{ fontSize: `${arabicFontPx}px` }}
-          lang="ar"
-          dir="rtl"
-        >
-          {!showWordByWord
-            ? arabicTokens.map((tok, idx) => {
+      {/* Arabic Text & Word-by-Word Interactive Breakdown Card */}
+      {showArabicText && (
+        <div className="mb-3.5 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/55 p-3.5 sm:p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900 dark:text-[#E0CEBA]">
+              <BookOpen className="h-3.5 w-3.5 shrink-0" />
+              <span className="font-bengali">{wbwSectionTitle}</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {showWordByWord && hasWords && (
+                <button
+                  type="button"
+                  onClick={() => setArabicOnlyWbw((v) => !v)}
+                  className={`font-bengali rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                    arabicOnlyWbw
+                      ? "btn-logo"
+                      : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-emerald-700/40 hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {arabicOnlyWbw
+                    ? `+ ${t("শব্দার্থ দেখান", "Show Meanings")}`
+                    : `— ${t("শুধু আরবি", "Arabic Only")}`}
+                </button>
+              )}
+              {renderCollapsePill("wbw", wbwCollapsed)}
+            </div>
+          </div>
+
+          {wbwCollapsed ? (
+            <p className="font-bengali text-xs italic text-[var(--text-secondary)]">
+              {t("(গুটিয়ে রাখা হয়েছে)", "(Collapsed)")}
+            </p>
+          ) : showWordByWord && hasWords && !arabicOnlyWbw ? (
+            <div
+              className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:justify-start"
+              dir="rtl"
+            >
+              {ayah.words!.map((word) => {
+                const isActiveWord = isPlayingThis && activeWordPos === word.word_position;
+                const wordKey = `${ayah.surah_number}:${ayah.ayah_number}:${word.word_position}`;
+                const canonicalWordAudio = buildWordAudioUrl(
+                  ayah.surah_number,
+                  ayah.ayah_number,
+                  word.word_position
+                );
+                const isSpeakingThisWord = playingWordPos === word.word_position;
+                return (
+                  <div
+                    key={`${ayah.verse_key}-w-${word.word_position}`}
+                    role="button"
+                    tabIndex={0}
+                    onPointerEnter={() => prefetchWordAudio(canonicalWordAudio)}
+                    onPointerDown={() => prefetchWordAudio(canonicalWordAudio)}
+                    onClick={() => onOpenWordExplorer(ayah, word.word_position, word.arabic_word)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onOpenWordExplorer(ayah, word.word_position, word.arabic_word);
+                      }
+                    }}
+                    data-testid={`wbw-word-${ayah.ayah_number}-${word.word_position}`}
+                    data-active-word={isActiveWord ? "true" : undefined}
+                    title={t(
+                      "এই শব্দ ও এর রুট কুরআনের কোন কোন আয়াতে আছে দেখুন",
+                      "Click to find all Quran Ayahs containing this word & its root"
+                    )}
+                    className={`group relative flex w-full sm:w-auto sm:min-w-[116px] sm:max-w-[180px] flex-col items-center justify-center rounded-2xl border px-3 pt-7 pb-3 text-center transition-all duration-200 cursor-pointer ${
+                      isActiveWord
+                        ? "quran-word-active"
+                        : "border-[var(--border-soft)] bg-[var(--bg-surface)] hover:border-emerald-600/50 dark:hover:border-white/45 hover:shadow-sm"
+                    }`}
+                    dir="ltr"
+                  >
+                    {(canonicalWordAudio || word.audio_url) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onPlayWordAudio(canonicalWordAudio, word.audio_url, wordKey);
+                        }}
+                        title={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
+                        aria-label={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
+                        data-testid={`wbw-speaker-${ayah.ayah_number}-${word.word_position}`}
+                        className={`absolute top-1.5 right-1.5 rounded-full p-1 transition-colors cursor-pointer ${
+                          isSpeakingThisWord
+                            ? "bg-blue-600/15 text-blue-700 dark:bg-sky-400/20 dark:text-sky-300 animate-pulse"
+                            : "text-emerald-700/75 hover:bg-emerald-700/12 hover:text-emerald-800 dark:text-[#E0CEBA]/75 dark:hover:bg-white/15 dark:hover:text-[#E0CEBA]"
+                        }`}
+                      >
+                        <Volume2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+
+                    <span
+                      className={`quran-word-arabic font-arabic leading-[1.7] pb-0.5 ${
+                        isActiveWord
+                          ? "text-blue-700 dark:text-sky-300"
+                          : "text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA]"
+                      }`}
+                      style={{ fontSize: `${wbwArabicPx}px` }}
+                      lang="ar"
+                      dir="rtl"
+                    >
+                      {word.arabic_word}
+                    </span>
+
+                    {(showTransliterationBn || showTransliteration) && (
+                      <div className="mt-1 space-y-0.5">
+                        {lang === "en" ? (
+                          <>
+                            {showTransliteration && word.transliteration && (
+                              <div
+                                className="font-semibold italic text-amber-700 dark:text-[#E0CEBA]"
+                                style={{ fontSize: `${wbwTranslitPrimaryPx}px` }}
+                              >
+                                {word.transliteration}
+                              </div>
+                            )}
+                            {showTransliterationBn && word.transliteration_bn && (
+                              <div
+                                className="font-bengali text-[var(--text-secondary)]"
+                                style={{ fontSize: `${wbwTranslitSubPx}px` }}
+                              >
+                                {word.transliteration_bn}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {showTransliterationBn && word.transliteration_bn && (
+                              <div
+                                className="font-bengali font-semibold text-amber-700 dark:text-[#E0CEBA]"
+                                style={{ fontSize: `${wbwTranslitPrimaryPx}px` }}
+                              >
+                                {word.transliteration_bn}
+                              </div>
+                            )}
+                            {showTransliteration && word.transliteration && (
+                              <div
+                                className="italic text-[var(--text-secondary)]"
+                                style={{ fontSize: `${wbwTranslitSubPx}px` }}
+                              >
+                                {word.transliteration}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {lang === "en" ? (
+                      <>
+                        {showWordMeaningEn && word.meaning_en && (
+                          <div
+                            className="mt-1 font-medium text-[var(--text-primary)]"
+                            style={{ fontSize: `${wbwMeaningPrimaryPx}px` }}
+                          >
+                            {word.meaning_en}
+                          </div>
+                        )}
+                        {showWordMeaningBn && word.meaning_bn && (
+                          <div
+                            className="mt-0.5 font-bengali text-[var(--text-secondary)]"
+                            style={{ fontSize: `${wbwMeaningSubPx}px` }}
+                          >
+                            {word.meaning_bn}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {showWordMeaningBn && word.meaning_bn && (
+                          <div
+                            className="mt-1 font-bengali font-medium text-[var(--text-primary)]"
+                            style={{ fontSize: `${wbwMeaningPrimaryPx}px` }}
+                          >
+                            {word.meaning_bn}
+                          </div>
+                        )}
+                        {showWordMeaningEn && word.meaning_en && (
+                          <div
+                            className="mt-0.5 text-[var(--text-secondary)]"
+                            style={{ fontSize: `${wbwMeaningSubPx}px` }}
+                          >
+                            {word.meaning_en}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* End-of-Ayah Ornamental Medallion */}
+              <div
+                className="flex flex-col items-center justify-center px-3 py-2 text-center select-none"
+                dir="ltr"
+              >
+                <button
+                  type="button"
+                  onClick={() => onTogglePlayAyah(ayah.ayah_number)}
+                  title={t("আয়াত শুনুন", "Play Ayah")}
+                  className="flex h-10 w-10 items-center justify-center rounded-full border border-emerald-700/30 bg-emerald-700/10 font-arabic text-sm font-bold text-emerald-900 hover:bg-emerald-700/20 dark:border-[#E0CEBA]/35 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
+                >
+                  ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
+                </button>
+                <span className="mt-1 font-bengali text-[11px] font-medium text-[var(--text-secondary)]">
+                  {t("আয়াত", "Ayah")} {localizeDigits(ayah.ayah_number, lang)}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <p
+              className="font-arabic text-right leading-[2.3] text-[var(--text-primary)] py-1"
+              style={{ fontSize: `${arabicFontPx}px` }}
+              lang="ar"
+              dir="rtl"
+            >
+              {arabicTokens.map((tok, idx) => {
                 const pos = tok.wordPos;
                 return pos !== null ? (
                   <span
@@ -517,197 +908,37 @@ function SurahAyahCardInner({
                 ) : (
                   <span key={idx}>{tok.text} </span>
                 );
-              })
-            : `${ayah.arabic_text} `}
-          <span className="inline-block text-amber-700 dark:text-[#E0CEBA] text-[0.75em]">
-            ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
-          </span>
-        </p>
-      </div>
-
-      {/* Word-by-Word Interactive Breakdown */}
-      {showWordByWord && ayah.words && ayah.words.length > 0 && (
-        <div className="mb-5 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 p-3.5">
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-            <span>
-              {t(
-                "শব্দে শব্দে বিশ্লেষণ (শব্দ ও রুট দেখতে কার্ডে ক্লিক করুন • 🔊-এ উচ্চারণ)",
-                "Word-by-Word (Click word for Root & Ayahs • 🔊 for audio)"
-              )}
-            </span>
-            <span>
-              {localizeDigits(ayah.words.length, lang)} {t("শব্দ", "words")}
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-2.5 justify-start" dir="rtl">
-            {ayah.words.map((word) => {
-              const isActiveWord = isPlayingThis && activeWordPos === word.word_position;
-              const wordKey = `${ayah.surah_number}:${ayah.ayah_number}:${word.word_position}`;
-              const canonicalWordAudio = buildWordAudioUrl(
-                ayah.surah_number,
-                ayah.ayah_number,
-                word.word_position
-              );
-              const isSpeakingThisWord = playingWordPos === word.word_position;
-              return (
-                <div
-                  key={`${ayah.verse_key}-w-${word.word_position}`}
-                  role="button"
-                  tabIndex={0}
-                  onPointerEnter={() => prefetchWordAudio(canonicalWordAudio)}
-                  onPointerDown={() => prefetchWordAudio(canonicalWordAudio)}
-                  onClick={() => onOpenWordExplorer(ayah, word.word_position, word.arabic_word)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onOpenWordExplorer(ayah, word.word_position, word.arabic_word);
-                    }
-                  }}
-                  data-testid={`wbw-word-${ayah.ayah_number}-${word.word_position}`}
-                  data-active-word={isActiveWord ? "true" : undefined}
-                  title={t(
-                    "এই শব্দ ও এর রুট কুরআনের কোন কোন আয়াতে আছে দেখুন",
-                    "Click to find all Quran Ayahs containing this word & its root"
-                  )}
-                  className={`group flex min-w-[92px] max-w-[170px] flex-col items-center rounded-xl border px-3 py-2.5 text-center transition-colors duration-200 cursor-pointer ${
-                    isActiveWord
-                      ? "quran-word-active"
-                      : "border-[var(--border-soft)] bg-[var(--bg-surface)] hover:border-emerald-600/50 dark:hover:border-white/45 hover:shadow-sm"
-                  }`}
-                  dir="ltr"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`quran-word-arabic font-arabic leading-[1.7] pb-0.5 ${
-                        isActiveWord
-                          ? "text-blue-700 dark:text-sky-300"
-                          : "text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA]"
-                      }`}
-                      style={{ fontSize: `${wbwArabicPx}px` }}
-                      lang="ar"
-                      dir="rtl"
-                    >
-                      {word.arabic_word}
-                    </span>
-                    {(canonicalWordAudio || word.audio_url) && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onPlayWordAudio(canonicalWordAudio, word.audio_url, wordKey);
-                        }}
-                        title={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
-                        aria-label={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
-                        data-testid={`wbw-speaker-${ayah.ayah_number}-${word.word_position}`}
-                        className={`rounded-full p-1 transition-colors cursor-pointer ${
-                          isSpeakingThisWord
-                            ? "bg-blue-600/15 text-blue-700 dark:bg-sky-400/20 dark:text-sky-300 animate-pulse"
-                            : "text-emerald-700/75 hover:bg-emerald-700/12 hover:text-emerald-800 dark:text-[#E0CEBA]/75 dark:hover:bg-white/15 dark:hover:text-[#E0CEBA]"
-                        }`}
-                      >
-                        <Volume2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-
-                  {(showTransliterationBn || showTransliteration) && (
-                    <div className="mt-1.5 space-y-0.5">
-                      {lang === "en" ? (
-                        <>
-                          {showTransliteration && word.transliteration && (
-                            <div
-                              className="font-semibold italic text-amber-700 dark:text-[#E0CEBA]"
-                              style={{ fontSize: `${wbwTranslitPrimaryPx}px` }}
-                            >
-                              {word.transliteration}
-                            </div>
-                          )}
-                          {showTransliterationBn && word.transliteration_bn && (
-                            <div
-                              className="font-bengali text-[var(--text-secondary)]"
-                              style={{ fontSize: `${wbwTranslitSubPx}px` }}
-                            >
-                              {word.transliteration_bn}
-                            </div>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          {showTransliterationBn && word.transliteration_bn && (
-                            <div
-                              className="font-bengali font-semibold text-amber-700 dark:text-[#E0CEBA]"
-                              style={{ fontSize: `${wbwTranslitPrimaryPx}px` }}
-                            >
-                              {word.transliteration_bn}
-                            </div>
-                          )}
-                          {showTransliteration && word.transliteration && (
-                            <div
-                              className="italic text-[var(--text-secondary)]"
-                              style={{ fontSize: `${wbwTranslitSubPx}px` }}
-                            >
-                              {word.transliteration}
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
-
-                  {lang === "en" ? (
-                    <>
-                      {showWordMeaningEn && word.meaning_en && (
-                        <div
-                          className="mt-1.5 font-medium text-[var(--text-primary)]"
-                          style={{ fontSize: `${wbwMeaningPrimaryPx}px` }}
-                        >
-                          {word.meaning_en}
-                        </div>
-                      )}
-                      {showWordMeaningBn && word.meaning_bn && (
-                        <div
-                          className="mt-0.5 font-bengali text-[var(--text-secondary)]"
-                          style={{ fontSize: `${wbwMeaningSubPx}px` }}
-                        >
-                          {word.meaning_bn}
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      {showWordMeaningBn && word.meaning_bn && (
-                        <div
-                          className="mt-1.5 font-bengali font-medium text-[var(--text-primary)]"
-                          style={{ fontSize: `${wbwMeaningPrimaryPx}px` }}
-                        >
-                          {word.meaning_bn}
-                        </div>
-                      )}
-                      {showWordMeaningEn && word.meaning_en && (
-                        <div
-                          className="mt-0.5 text-[var(--text-secondary)]"
-                          style={{ fontSize: `${wbwMeaningSubPx}px` }}
-                        >
-                          {word.meaning_en}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+              })}
+              <span className="inline-block text-amber-700 dark:text-[#E0CEBA] text-[0.75em]">
+                ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
+              </span>
+            </p>
+          )}
         </div>
       )}
 
-      {/* Full Ayah Transliteration & Translations */}
-      <div className="space-y-3 pt-1">
+      {/* Full Ayah Transliteration, Translations, Personal Note & Tafsirs */}
+      <div className="space-y-3">
         {(showTransliterationBn || showTransliteration) && (
-          <div className="rounded-xl bg-[var(--bg-subtle)]/60 px-4 py-2.5 space-y-1">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-800 dark:text-[#E0CEBA]">
-              {t("উচ্চারণ (Transliteration)", "Transliteration")}
+          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/55 px-4 py-3 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-amber-800 dark:text-[#E0CEBA]">
+              <button
+                type="button"
+                onClick={() => onTogglePlayAyah(ayah.ayah_number)}
+                className="inline-flex items-center gap-1.5 hover:underline cursor-pointer"
+              >
+                <Volume2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="font-bengali">
+                  {t("উচ্চারণ (Transliteration)", "Transliteration")}
+                </span>
+              </button>
+              {renderCollapsePill("translit", translitCollapsed)}
             </div>
-            {lang === "en" ? (
+            {translitCollapsed ? (
+              <p className="font-bengali text-xs italic text-[var(--text-secondary)]">
+                {t("(গুটিয়ে রাখা হয়েছে)", "(Collapsed)")}
+              </p>
+            ) : lang === "en" ? (
               <>
                 {showTransliteration && ayah.transliteration && (
                   <p
@@ -761,6 +992,27 @@ function SurahAyahCardInner({
           </>
         )}
 
+        {personalNote && (
+          <div className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.06] px-4 py-2.5 flex items-start justify-between gap-2 dark:border-[#E0CEBA]/30 dark:bg-white/[0.04]">
+            <div className="space-y-0.5 text-xs">
+              <div className="font-bengali font-semibold text-amber-800 dark:text-[#E0CEBA] inline-flex items-center gap-1">
+                <StickyNote className="h-3.5 w-3.5" />
+                <span>{t("ব্যক্তিগত নোট:", "Personal Note:")}</span>
+              </div>
+              <p className="font-bengali text-[var(--text-primary)] whitespace-pre-line">
+                {personalNote}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenNoteAyah(ayah)}
+              className="shrink-0 text-[11px] font-semibold text-emerald-700 hover:underline dark:text-[#E0CEBA] cursor-pointer"
+            >
+              {t("সম্পাদনা", "Edit")}
+            </button>
+          </div>
+        )}
+
         {showTafsir && (showAmilusTafsir || showIbnKathir || showJalalayn) && (
           <div
             data-testid={`tafsir-section-${ayah.ayah_number}`}
@@ -770,9 +1022,9 @@ function SurahAyahCardInner({
             {showAmilusTafsir && (
               <div
                 data-testid={`tafsir-row-amilus-${ayah.ayah_number}`}
-                className="rounded-xl border border-emerald-700/20 bg-emerald-700/[0.04] px-4 py-3 dark:border-[#E0CEBA]/30 dark:bg-white/[0.04]"
+                className="rounded-2xl border border-emerald-700/20 bg-emerald-700/[0.04] px-4 py-3 dark:border-[#E0CEBA]/30 dark:bg-white/[0.04]"
               >
-                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-emerald-800 dark:text-[#E0CEBA]">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-emerald-800 dark:text-[#E0CEBA]">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bengali">
                       {t("তাফসীর — আমিলুস সালিহাত", "Tafsir — Amilus Salihat")}
@@ -781,20 +1033,27 @@ function SurahAyahCardInner({
                       {t("সম্পাদনাযোগ্য", "Editorial")}
                     </span>
                   </div>
-                  {isAdmin && !isEditingTafsir && (
-                    <button
-                      type="button"
-                      data-testid={`edit-amilus-tafsir-${ayah.ayah_number}`}
-                      onClick={() => onStartEditTafsir(ayah)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-700/30 px-2 py-0.5 text-[11px] hover:bg-emerald-700/10 dark:border-[#E0CEBA]/35 dark:hover:bg-white/10 cursor-pointer"
-                    >
-                      <Edit3 className="h-3 w-3" />
-                      <span>{t("সম্পাদনা করুন", "Edit")}</span>
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {isAdmin && !isEditingTafsir && (
+                      <button
+                        type="button"
+                        data-testid={`edit-amilus-tafsir-${ayah.ayah_number}`}
+                        onClick={() => onStartEditTafsir(ayah)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-700/30 px-2 py-0.5 text-[11px] hover:bg-emerald-700/10 dark:border-[#E0CEBA]/35 dark:hover:bg-white/10 cursor-pointer"
+                      >
+                        <Edit3 className="h-3 w-3" />
+                        <span>{t("সম্পাদনা করুন", "Edit")}</span>
+                      </button>
+                    )}
+                    {renderCollapsePill("tafsir", tafsirCollapsed)}
+                  </div>
                 </div>
 
-                {isEditingTafsir ? (
+                {tafsirCollapsed && !isEditingTafsir ? (
+                  <p className="font-bengali text-xs italic text-[var(--text-secondary)]">
+                    {t("(গুটিয়ে রাখা হয়েছে)", "(Collapsed)")}
+                  </p>
+                ) : isEditingTafsir ? (
                   <div className="space-y-2.5 pt-1">
                     <textarea
                       rows={3}
@@ -873,25 +1132,32 @@ function SurahAyahCardInner({
             {showIbnKathir && (
               <div
                 data-testid={`tafsir-row-ibn-kathir-${ayah.ayah_number}`}
-                className="rounded-xl border border-amber-700/20 bg-amber-500/[0.04] px-4 py-3 dark:border-white/15 dark:bg-white/[0.03]"
+                className="rounded-2xl border border-amber-700/20 bg-amber-500/[0.04] px-4 py-3 dark:border-white/15 dark:bg-white/[0.03]"
               >
-                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-amber-800 dark:text-[#E0CEBA]">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-amber-800 dark:text-[#E0CEBA]">
                   <span className="font-bengali">
                     {activeIkIsEnglish
                       ? "Tafsir — Ibn Kathir (Hafiz Ibn Kathir)"
                       : "তাফসীর — ইবনে কাসীর (তাওহীদ পাবলিকেশন)"}
                   </span>
-                  {ikBn && ikEn && lang === "bn" && (
-                    <button
-                      type="button"
-                      onClick={onToggleIbnKathirLang}
-                      className="rounded-full border border-amber-700/25 px-2 py-0.5 text-[10px] font-medium hover:bg-amber-700/10 dark:border-white/25 cursor-pointer"
-                    >
-                      {ibnKathirForceEn ? "বাংলা দেখুন" : "English"}
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {ikBn && ikEn && lang === "bn" && (
+                      <button
+                        type="button"
+                        onClick={onToggleIbnKathirLang}
+                        className="rounded-full border border-amber-700/25 px-2 py-0.5 text-[10px] font-medium hover:bg-amber-700/10 dark:border-white/25 cursor-pointer"
+                      >
+                        {ibnKathirForceEn ? "বাংলা দেখুন" : "English"}
+                      </button>
+                    )}
+                    {renderCollapsePill("tafsir", tafsirCollapsed)}
+                  </div>
                 </div>
-                {activeIkText ? (
+                {tafsirCollapsed ? (
+                  <p className="font-bengali text-xs italic text-[var(--text-secondary)]">
+                    {t("(গুটিয়ে রাখা হয়েছে)", "(Collapsed)")}
+                  </p>
+                ) : activeIkText ? (
                   renderExpandableBody(
                     activeIkText,
                     `${ayah.verse_key}:ik:${activeIkIsEnglish ? "en" : "bn"}`,
@@ -915,56 +1181,67 @@ function SurahAyahCardInner({
             {showJalalayn && (
               <div
                 data-testid={`tafsir-row-jalalayn-${ayah.ayah_number}`}
-                className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/40 px-4 py-3"
+                className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/40 px-4 py-3"
               >
-                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-primary)]">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[var(--text-primary)]">
                   <span className="font-bengali">
                     {lang === "en"
                       ? "Tafsir — Al-Jalalayn (Al-Mahalli & Al-Suyuti)"
                       : "তাফসীর — আল-জালালাইন (Al-Mahalli & Al-Suyuti — English)"}
                   </span>
-                  {jalAr && (
-                    <button
-                      type="button"
-                      onClick={onToggleJalalaynArabic}
-                      className="rounded-full border border-[var(--border-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      {jalalaynShowArabic
-                        ? t("আরবি লুকান", "Hide Arabic")
-                        : t("মূল আরবি দেখুন", "Show Arabic")}
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {jalAr && (
+                      <button
+                        type="button"
+                        onClick={onToggleJalalaynArabic}
+                        className="rounded-full border border-[var(--border-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        {jalalaynShowArabic
+                          ? t("আরবি লুকান", "Hide Arabic")
+                          : t("মূল আরবি দেখুন", "Show Arabic")}
+                      </button>
+                    )}
+                    {renderCollapsePill("tafsir", tafsirCollapsed)}
+                  </div>
                 </div>
-                {jalalaynShowArabic && jalAr && (
-                  <p
-                    className="font-arabic mb-2 border-b border-[var(--border-soft)]/70 pb-2 text-right leading-[2] text-[var(--text-primary)]"
-                    style={{ fontSize: `${tafsirArabicPx}px` }}
-                    lang="ar"
-                    dir="rtl"
-                  >
-                    {jalAr}
-                  </p>
-                )}
-                {jalEn ? (
-                  renderExpandableBody(jalEn, `${ayah.verse_key}:jal:en`, true, isJalExpanded)
-                ) : jalAr ? (
-                  <p
-                    className="font-arabic text-right leading-[2] text-[var(--text-secondary)]"
-                    style={{ fontSize: `${tafsirArabicPx}px` }}
-                    lang="ar"
-                    dir="rtl"
-                  >
-                    {jalAr}
+                {tafsirCollapsed ? (
+                  <p className="font-bengali text-xs italic text-[var(--text-secondary)]">
+                    {t("(গুটিয়ে রাখা হয়েছে)", "(Collapsed)")}
                   </p>
                 ) : (
-                  <p className="text-xs italic text-[var(--text-secondary)]">
-                    {tafsirLoading
-                      ? t("তাফসীর লোড হচ্ছে...", "Loading tafsir...")
-                      : t(
-                          "এই আয়াতের তাফসীর পাওয়া যায়নি।",
-                          "Tafsir unavailable for this Ayah."
-                        )}
-                  </p>
+                  <>
+                    {jalalaynShowArabic && jalAr && (
+                      <p
+                        className="font-arabic mb-2 border-b border-[var(--border-soft)]/70 pb-2 text-right leading-[2] text-[var(--text-primary)]"
+                        style={{ fontSize: `${tafsirArabicPx}px` }}
+                        lang="ar"
+                        dir="rtl"
+                      >
+                        {jalAr}
+                      </p>
+                    )}
+                    {jalEn ? (
+                      renderExpandableBody(jalEn, `${ayah.verse_key}:jal:en`, true, isJalExpanded)
+                    ) : jalAr ? (
+                      <p
+                        className="font-arabic text-right leading-[2] text-[var(--text-secondary)]"
+                        style={{ fontSize: `${tafsirArabicPx}px` }}
+                        lang="ar"
+                        dir="rtl"
+                      >
+                        {jalAr}
+                      </p>
+                    ) : (
+                      <p className="text-xs italic text-[var(--text-secondary)]">
+                        {tafsirLoading
+                          ? t("তাফসীর লোড হচ্ছে...", "Loading tafsir...")
+                          : t(
+                              "এই আয়াতের তাফসীর পাওয়া যায়নি।",
+                              "Tafsir unavailable for this Ayah."
+                            )}
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
             )}

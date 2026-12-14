@@ -47,6 +47,7 @@ import {
   normalizeArabicImlaiPhrase,
   normalizeArabicPhrase,
 } from "../src/shared/arabic-normalize";
+import { parseQuranJumpQuery } from "../src/client/lib/quran-jump";
 
 type TestEnv = Env & { TEST_MIGRATIONS: D1Migration[] };
 const testEnv = env as TestEnv;
@@ -2003,5 +2004,72 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(homeData.funds.length).toBeGreaterThan(0);
     expect(homeData.articles.length).toBeLessThanOrEqual(3);
     expect(homeData.socialLinks.email).toContain("mailto:");
+  });
+
+  it("parses Surah/Ayah quick-jump queries across Bengali, Arabic, and ASCII inputs", () => {
+    const sampleSurahs = [
+      {
+        id: 1,
+        surah_number: 1,
+        name_arabic: "الفاتحة",
+        name_simple: "Al-Fatihah",
+        name_english: "The Opener",
+        name_bengali: "আল-ফাতিহা",
+        revelation_place: "makkah" as const,
+        revelation_order: 5,
+        bismillah_pre: 0,
+        ayah_count: 7,
+        summary_bn: "",
+        summary_en: "",
+      },
+      {
+        id: 2,
+        surah_number: 2,
+        name_arabic: "البقرة",
+        name_simple: "Al-Baqarah",
+        name_english: "The Cow",
+        name_bengali: "আল-বাকারাহ",
+        revelation_place: "madinah" as const,
+        revelation_order: 87,
+        bismillah_pre: 1,
+        ayah_count: 286,
+        summary_bn: "",
+        summary_en: "",
+      },
+    ];
+
+    expect(parseQuranJumpQuery("২/২৫৫", sampleSurahs, 1, 7)).toEqual({
+      kind: "ayah",
+      surahNumber: 2,
+      ayahNumber: 255,
+    });
+    expect(parseQuranJumpQuery("২ঃ২৫৫", sampleSurahs, 1, 7)).toEqual({
+      kind: "ayah",
+      surahNumber: 2,
+      ayahNumber: 255,
+    });
+    expect(parseQuranJumpQuery("2:255", sampleSurahs, 1, 7)).toEqual({
+      kind: "ayah",
+      surahNumber: 2,
+      ayahNumber: 255,
+    });
+    expect(parseQuranJumpQuery("2-255", sampleSurahs, 1, 7)).toEqual({
+      kind: "ayah",
+      surahNumber: 2,
+      ayahNumber: 255,
+    });
+    expect(parseQuranJumpQuery("২৫৫", sampleSurahs, 2, 286)).toEqual({
+      kind: "ayah",
+      surahNumber: 2,
+      ayahNumber: 255,
+    });
+    expect(parseQuranJumpQuery("বাঁকারা", sampleSurahs, 1, 7)).toMatchObject({
+      kind: "surah",
+      surahNumber: 2,
+    });
+    expect(parseQuranJumpQuery("الفاتحة", sampleSurahs, 2, 286)).toMatchObject({
+      kind: "surah",
+      surahNumber: 1,
+    });
   });
 });

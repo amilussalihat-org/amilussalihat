@@ -15,6 +15,7 @@ const VALID_TAFSIR_SOURCES: readonly TafsirSourceKey[] = [
 const SLUG_REGEX = /^[a-z0-9_-]{1,40}$/;
 
 export const DEFAULT_READING_PREFS: ReadingPreferences = {
+  showArabicText: true,
   showWordByWord: true,
   showTransliteration: true,
   showTransliterationBn: true,
@@ -81,6 +82,7 @@ export function sanitizePartialReadingPrefs(
   const out: Partial<ReadingPreferences> = {};
 
   const boolKeys = [
+    "showArabicText",
     "showWordByWord",
     "showTransliteration",
     "showTransliterationBn",

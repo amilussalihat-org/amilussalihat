@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { ArrowUp } from "lucide-react";
 import { useApp } from "../context/AppContext";
 
 export function ScrollToTopButton() {
   const { t } = useApp();
+  const { pathname } = useLocation();
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -18,6 +20,10 @@ export function ScrollToTopButton() {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
   }, []);
+
+  if (pathname.startsWith("/surah/")) {
+    return null;
+  }
 
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: "smooth" });

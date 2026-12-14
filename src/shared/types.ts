@@ -277,6 +277,7 @@ export interface QuranSearchResult {
 export type TafsirSourceKey = "amilus_tafsir" | "ibn_kathir" | "jalalayn";
 
 export interface ReadingPreferences {
+  showArabicText?: boolean;
   showWordByWord: boolean;
   showTransliteration: boolean;
   showTransliterationBn: boolean;

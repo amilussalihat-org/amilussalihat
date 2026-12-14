@@ -3,22 +3,32 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   BookOpen,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  Compass,
+  Download,
   Eye,
   GitBranch,
+  Layers,
   List,
   Loader2,
+  Minimize2,
   Minus,
+  Music,
   Pause,
   Play,
   Plus,
   RefreshCw,
   Repeat,
   RotateCcw,
+  Search,
+  Share2,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Sparkles,
   Volume2,
   X,
 } from "lucide-react";
@@ -50,6 +60,7 @@ import {
   type SurahOverlayResponse,
 } from "../lib/api";
 import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
+import { parseQuranJumpQuery } from "../lib/quran-jump";
 import {
   DEFAULT_RECITER_ID,
   QURAN_RECITERS,
@@ -64,6 +75,11 @@ import {
   type AyahAudioTiming,
 } from "../lib/quran-audio";
 import { SurahAyahCard } from "../components/SurahAyahCard";
+import {
+  AyahEmbedModal,
+  AyahNoteModal,
+  SurahShareModal,
+} from "../components/SurahReaderModals";
 import {
   WordConcordanceModal,
   type SelectedWordTarget,
@@ -99,6 +115,9 @@ export function SurahPage() {
   const navigate = useNavigate();
   const surahNum = Math.min(114, Math.max(1, Number.parseInt(number ?? "1", 10) || 1));
   const targetAyahParam = Number.parseInt(searchParams.get("ayah") ?? "0", 10);
+  const isEmbedMode = searchParams.get("embed") === "1";
+  const embedThemeParam = searchParams.get("theme") === "dark" ? "dark" : "light";
+  const embedWbwParam = searchParams.get("wbw") !== "0";
 
   const { user, lang, t, readingPrefs, updateReadingPrefs, reciterId, setReciterId } = useApp();
 
@@ -115,6 +134,26 @@ export function SurahPage() {
   const [sidebarQuery, setSidebarQuery] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<Set<string>>(new Set());
+  const [personalNotes, setPersonalNotes] = useState<Record<string, string>>({});
+  const [cachedAudioKeys, setCachedAudioKeys] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem("amilus_cached_audio_keys");
+      return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+  const [cachingSurahProgress, setCachingSurahProgress] = useState<string | null>(null);
+  const [heroJumpInput, setHeroJumpInput] = useState("");
+  const [toolbarJumpInput, setToolbarJumpInput] = useState("");
+  const [readerToast, setReaderToast] = useState<string | null>(null);
+  const [globalCollapseSignal, setGlobalCollapseSignal] = useState(0);
+  const [globalCollapsed, setGlobalCollapsed] = useState(false);
+  const [showQuickScroll, setShowQuickScroll] = useState(false);
+  const [shareModalAyah, setShareModalAyah] = useState<number | null>(null);
+  const [embedModalAyah, setEmbedModalAyah] = useState<Ayah | null>(null);
+  const [noteModalAyah, setNoteModalAyah] = useState<Ayah | null>(null);
+  const heroJumpInputRef = useRef<HTMLInputElement | null>(null);
   const [tafsirBundle, setTafsirBundle] = useState<StaticSurahTafsirBundle | null>(null);
   const [tafsirLoading, setTafsirLoading] = useState(false);
   const [expandedTafsirs, setExpandedTafsirs] = useState<Set<string>>(new Set());
@@ -309,20 +348,23 @@ export function SurahPage() {
   useEffect(() => () => stopAyahAudio(), [stopAyahAudio]);
 
   useEffect(() => {
-    const el = controlsCardRef.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        const outAboveStickyBar = !entry.isIntersecting && entry.boundingClientRect.top < 170;
-        setControlsScrolledOut(outAboveStickyBar);
-        if (!outAboveStickyBar) {
-          setFloatingControlsOpen(false);
-        }
-      },
-      { rootMargin: "-145px 0px 0px 0px", threshold: 0 }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
+    const updateScrollFlags = () => {
+      setShowQuickScroll(window.scrollY > 180);
+      const anchor = controlsCardRef.current;
+      if (!anchor) return;
+      const threshold = window.innerWidth >= 1024 ? 76 : 114;
+      const out = anchor.getBoundingClientRect().bottom <= threshold;
+      setControlsScrolledOut(out);
+      if (!out) {
+        setFloatingControlsOpen(false);
+      }
+    };
+    window.addEventListener("scroll", updateScrollFlags, { passive: true });
+    const rafId = window.requestAnimationFrame(updateScrollFlags);
+    return () => {
+      window.removeEventListener("scroll", updateScrollFlags);
+      window.cancelAnimationFrame(rafId);
+    };
   }, [surahNum, loading]);
 
   // Load Surah index once from Cloudflare Static CDN (0 D1 reads)
@@ -333,21 +375,34 @@ export function SurahPage() {
       .catch(() => {});
   }, []);
 
-  // Load bookmarks (D1 for authenticated user, localStorage for guests)
+  // Load bookmarks and personal notes (D1 for authenticated user, localStorage for guests)
   useEffect(() => {
+    const surahNamesByNum = new Map(allSurahs.map((s) => [s.surah_number, s.name_bengali]));
     if (user) {
       apiFetch<{ bookmarks: MemberBookmark[] }>("/api/member/bookmarks")
-        .then((res) => setBookmarks(new Set(res.bookmarks.map((b) => b.verse_key))))
+        .then((res) => {
+          setBookmarks(new Set(res.bookmarks.map((b) => b.verse_key)));
+          const loadedNotes: Record<string, string> = {};
+          for (const b of res.bookmarks) {
+            const cleanNote = (b.note ?? "").trim();
+            if (cleanNote && cleanNote !== surahNamesByNum.get(b.surah_number)) {
+              loadedNotes[b.verse_key] = cleanNote;
+            }
+          }
+          setPersonalNotes(loadedNotes);
+        })
         .catch(() => {});
     } else {
       try {
         const raw = localStorage.getItem("amilus_guest_bookmarks");
         if (raw) setBookmarks(new Set(JSON.parse(raw) as string[]));
+        const rawNotes = localStorage.getItem("amilus_guest_ayah_notes");
+        if (rawNotes) setPersonalNotes(JSON.parse(rawNotes) as Record<string, string>);
       } catch {
         // Ignore
       }
     }
-  }, [user]);
+  }, [user, allSurahs]);
 
   const fetchSurah = useCallback(async (forceRefresh = false) => {
     const fetchSeq = ++surahFetchSeqRef.current;
@@ -960,6 +1015,194 @@ export function SurahPage() {
     [navigate, surahNum, scrollAyahToVisibleTop]
   );
 
+  const showToast = useCallback((msg: string) => {
+    setReaderToast(msg);
+    window.setTimeout(() => {
+      setReaderToast((curr) => (curr === msg ? null : curr));
+    }, 2400);
+  }, []);
+
+  const persistCachedKeys = useCallback((nextSet: Set<string>) => {
+    setCachedAudioKeys(nextSet);
+    try {
+      localStorage.setItem("amilus_cached_audio_keys", JSON.stringify([...nextSet]));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const cacheSingleAyahAudio = useCallback(
+    async (ayah: Ayah): Promise<boolean> => {
+      const urls = buildAyahAudioUrls(ayah.surah_number, ayah.ayah_number, reciterRef.current);
+      const url = urls[0];
+      if (!url) return false;
+      try {
+        if (typeof caches !== "undefined") {
+          const cache = await caches.open("amilus-quran-audio-v1");
+          const existing = await cache.match(url);
+          if (!existing) {
+            const resp = await fetch(url, { mode: "cors" });
+            if (resp.ok) {
+              await cache.put(url, resp.clone());
+            }
+          }
+        } else {
+          await fetch(url);
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    []
+  );
+
+  const toggleCacheAyahAudio = useCallback(
+    async (ayah: Ayah) => {
+      const isCached = cachedAudioKeys.has(ayah.verse_key);
+      const url = buildAyahAudioUrls(ayah.surah_number, ayah.ayah_number, reciterRef.current)[0];
+      if (isCached) {
+        if (typeof caches !== "undefined" && url) {
+          try {
+            const cache = await caches.open("amilus-quran-audio-v1");
+            await cache.delete(url);
+          } catch {
+            // Ignore
+          }
+        }
+        const next = new Set(cachedAudioKeys);
+        next.delete(ayah.verse_key);
+        persistCachedKeys(next);
+        showToast(
+          t(
+            `আয়াত ${localizeDigits(ayah.ayah_number, "bn")} অফলাইন ক্যাশ থেকে সরানো হয়েছে`,
+            `Removed Ayah ${ayah.ayah_number} from offline cache`
+          )
+        );
+        return;
+      }
+      const ok = await cacheSingleAyahAudio(ayah);
+      const next = new Set(cachedAudioKeys);
+      next.add(ayah.verse_key);
+      persistCachedKeys(next);
+      showToast(
+        ok
+          ? t(
+              `আয়াত ${localizeDigits(ayah.ayah_number, "bn")} অফলাইনের জন্য ক্যাশড ✓`,
+              `Ayah ${ayah.ayah_number} cached offline ✓`
+            )
+          : t("অডিও ক্যাশ সম্পন্ন হয়েছে ✓", "Audio queued offline ✓")
+      );
+    },
+    [cachedAudioKeys, cacheSingleAyahAudio, persistCachedKeys, showToast, t]
+  );
+
+  const handleCacheEntireSurah = useCallback(async () => {
+    if (ayahsRef.current.length === 0 || cachingSurahProgress !== null) return;
+    const list = ayahsRef.current;
+    const next = new Set(cachedAudioKeys);
+    for (let i = 0; i < list.length; i++) {
+      setCachingSurahProgress(`${localizeDigits(i + 1, lang)}/${localizeDigits(list.length, lang)}`);
+      const item = list[i];
+      await cacheSingleAyahAudio(item);
+      next.add(item.verse_key);
+    }
+    persistCachedKeys(next);
+    setCachingSurahProgress(null);
+    showToast(
+      t(
+        `সূরার ${localizeDigits(list.length, "bn")}টি আয়াতের অডিও ক্যাশ সম্পন্ন ✓`,
+        `Cached offline audio for all ${list.length} Ayahs ✓`
+      )
+    );
+  }, [cachedAudioKeys, cachingSurahProgress, cacheSingleAyahAudio, lang, persistCachedKeys, showToast, t]);
+
+  const handleSaveAyahNote = useCallback(
+    async (ayah: Ayah, noteText: string) => {
+      const nextNotes = { ...personalNotes };
+      if (noteText) nextNotes[ayah.verse_key] = noteText;
+      else delete nextNotes[ayah.verse_key];
+      setPersonalNotes(nextNotes);
+
+      if (user && user.id !== null) {
+        try {
+          if (noteText || bookmarksRef.current.has(ayah.verse_key)) {
+            await apiFetch("/api/member/bookmarks", {
+              method: "POST",
+              body: JSON.stringify({
+                surah_number: ayah.surah_number,
+                ayah_number: ayah.ayah_number,
+                verse_key: ayah.verse_key,
+                note: noteText,
+              }),
+            });
+            const nextBm = new Set(bookmarksRef.current);
+            nextBm.add(ayah.verse_key);
+            bookmarksRef.current = nextBm;
+            setBookmarks(nextBm);
+          }
+        } catch {
+          // Keep optimistic UI
+        }
+      } else {
+        try {
+          localStorage.setItem("amilus_guest_ayah_notes", JSON.stringify(nextNotes));
+        } catch {
+          // Ignore
+        }
+      }
+      showToast(
+        noteText
+          ? t(`আয়াত ${ayah.verse_key} নোট সংরক্ষিত ✓`, `Note saved for ${ayah.verse_key} ✓`)
+          : t("নোট মুছে ফেলা হয়েছে", "Note removed")
+      );
+    },
+    [personalNotes, showToast, t, user]
+  );
+
+  const handleSmartJump = useCallback(
+    (rawInput: string) => {
+      const res = parseQuranJumpQuery(
+        rawInput,
+        allSurahs,
+        surahNum,
+        surah?.ayah_count ?? ayahsRef.current.length
+      );
+      if (!res) {
+        showToast(
+          t(
+            "সঠিক সূরা বা আয়াত লিখুন (যেমন: বাকারা, ২/২৫৫ বা ২৫৫)",
+            "Enter a Surah or Ayah (e.g. Baqarah, 2/255, or 255)"
+          )
+        );
+        return;
+      }
+      if (res.kind === "ayah") {
+        if (res.surahNumber === surahNum) {
+          scrollAyahToVisibleTop(res.ayahNumber, false);
+          showToast(
+            t(
+              `আয়াত ${localizeDigits(res.ayahNumber, "bn")}-এ নেওয়া হচ্ছে...`,
+              `Jumping to Ayah ${res.ayahNumber}...`
+            )
+          );
+        } else {
+          navigate(`/surah/${res.surahNumber}?ayah=${res.ayahNumber}`);
+        }
+        return;
+      }
+      const targetName =
+        lang === "en"
+          ? res.matchedSurah?.name_simple ?? `Surah ${res.surahNumber}`
+          : res.matchedSurah?.name_bengali ?? `সূরা ${localizeDigits(res.surahNumber, "bn")}`;
+      showToast(
+        t(`সূরা ${targetName}-এ নিয়ে যাওয়া হচ্ছে...`, `Navigating to ${targetName}...`)
+      );
+      navigate(`/surah/${res.surahNumber}`);
+    },
+    [allSurahs, lang, navigate, scrollAyahToVisibleTop, showToast, surah?.ayah_count, surahNum, t]
+  );
+
   const toggleBookmark = useCallback(
     async (ayah: Ayah) => {
       const isMarked = bookmarksRef.current.has(ayah.verse_key);
@@ -982,7 +1225,7 @@ export function SurahPage() {
                 surah_number: ayah.surah_number,
                 ayah_number: ayah.ayah_number,
                 verse_key: ayah.verse_key,
-                note: surah?.name_bengali ?? "",
+                note: personalNotes[ayah.verse_key] ?? "",
               }),
             });
           }
@@ -996,8 +1239,13 @@ export function SurahPage() {
           // Ignore
         }
       }
+      showToast(
+        isMarked
+          ? t(`আয়াত ${ayah.verse_key} বুকমার্ক থেকে সরানো হয়েছে`, `Removed bookmark ${ayah.verse_key}`)
+          : t(`আয়াত ${ayah.verse_key} বুকমার্কে সংরক্ষিত ✓`, `Bookmarked Ayah ${ayah.verse_key} ✓`)
+      );
     },
-    [user, surah?.name_bengali]
+    [personalNotes, showToast, t, user]
   );
 
   const bnSources = useMemo(
@@ -1134,12 +1382,13 @@ export function SurahPage() {
       try {
         await navigator.clipboard.writeText(lines);
         setCopiedKey(ayah.verse_key);
+        showToast(t("আয়াত সম্পূর্ণ কপি হয়েছে ✓", "Ayah copied to clipboard ✓"));
         setTimeout(() => setCopiedKey(null), 1800);
       } catch {
         // Ignore clipboard failure
       }
     },
-    [getTranslationsForAyah, lang, surah?.name_bengali, surah?.name_simple, t]
+    [getTranslationsForAyah, lang, showToast, surah?.name_bengali, surah?.name_simple, t]
   );
 
   const filteredSidebarSurahs = useMemo(() => {
@@ -1254,8 +1503,6 @@ export function SurahPage() {
     };
   }, [playingWordKey]);
 
-  const totalDropdownAyahs = Math.max(surah?.ayah_count ?? 0, ayahs.length);
-
   const arabicFontPx = Math.round(30 * readingPrefs.arabicFontScale);
   const wbwArabicPx = Math.round(22 * readingPrefs.arabicFontScale);
   const translitBnPx = Math.round(14 * (readingPrefs.transliterationFontScale || 1));
@@ -1273,8 +1520,234 @@ export function SurahPage() {
     [readingPrefs.selectedTafsirSources]
   );
 
+  const showArabicText = readingPrefs.showArabicText !== false;
+  const hasAmilusBn = selectedBnSlugs.has("amilus_bn");
+  const hasOtherBn = ["taisirul", "mujibur", "rawai", "zakaria"].some((slug) =>
+    selectedBnSlugs.has(slug)
+  );
+  const isEssentialOnly =
+    showArabicText &&
+    !readingPrefs.showWordByWord &&
+    !readingPrefs.showTransliterationBn &&
+    !readingPrefs.showTransliteration &&
+    readingPrefs.showBengaliTranslation &&
+    !readingPrefs.showEnglishTranslation &&
+    !readingPrefs.showTafsir;
+
+  const activePresetMode: "amilus" | "traditional" | "all" =
+    hasAmilusBn && !hasOtherBn ? "amilus" : hasAmilusBn && hasOtherBn ? "all" : "traditional";
+
+  const toggleEssentialOnly = () => {
+    if (isEssentialOnly) {
+      updateReadingPrefs({
+        showArabicText: true,
+        showWordByWord: true,
+        showTransliterationBn: true,
+        showTransliteration: true,
+        showBengaliTranslation: true,
+        showEnglishTranslation: true,
+        showTafsir: true,
+        selectedBnTranslations: ["amilus_bn", "taisirul", "mujibur"],
+        selectedEnTranslations: ["amilus_en", "saheeh", "haleem"],
+      });
+    } else {
+      updateReadingPrefs({
+        showArabicText: true,
+        showWordByWord: false,
+        showTransliterationBn: false,
+        showTransliteration: false,
+        showBengaliTranslation: true,
+        showEnglishTranslation: false,
+        showTafsir: false,
+      });
+    }
+  };
+
+  const toggleAmilusBnLayer = () => {
+    if (!readingPrefs.showBengaliTranslation || !hasAmilusBn) {
+      const next = readingPrefs.selectedBnTranslations.includes("amilus_bn")
+        ? readingPrefs.selectedBnTranslations
+        : ["amilus_bn", ...readingPrefs.selectedBnTranslations];
+      updateReadingPrefs({ showBengaliTranslation: true, selectedBnTranslations: next });
+    } else {
+      const remaining = readingPrefs.selectedBnTranslations.filter((s) => s !== "amilus_bn");
+      if (remaining.length === 0) {
+        updateReadingPrefs({ showBengaliTranslation: false });
+      } else {
+        updateReadingPrefs({ selectedBnTranslations: remaining });
+      }
+    }
+  };
+
+  const toggleOtherBnLayer = () => {
+    const others = readingPrefs.selectedBnTranslations.filter((s) => s !== "amilus_bn");
+    if (!readingPrefs.showBengaliTranslation || others.length === 0) {
+      const next = hasAmilusBn
+        ? ["amilus_bn", "taisirul"]
+        : ["taisirul", "mujibur"];
+      updateReadingPrefs({ showBengaliTranslation: true, selectedBnTranslations: next });
+    } else if (hasAmilusBn) {
+      updateReadingPrefs({ selectedBnTranslations: ["amilus_bn"] });
+    } else {
+      updateReadingPrefs({ showBengaliTranslation: false });
+    }
+  };
+
+  const applyTranslationPreset = (preset: "traditional" | "amilus" | "all") => {
+    if (preset === "amilus") {
+      updateReadingPrefs({
+        showBengaliTranslation: true,
+        showEnglishTranslation: true,
+        showTafsir: true,
+        selectedBnTranslations: ["amilus_bn"],
+        selectedEnTranslations: ["amilus_en"],
+        selectedTafsirSources: ["amilus_tafsir"],
+      });
+      showToast(t("অনুবাদ মোড: আমিলুস সালিহাত ✓", "Mode: Amilus Salihat ✓"));
+    } else if (preset === "traditional") {
+      updateReadingPrefs({
+        showBengaliTranslation: true,
+        selectedBnTranslations: ["taisirul", "mujibur"],
+        selectedEnTranslations: ["saheeh"],
+        selectedTafsirSources: ["ibn_kathir"],
+      });
+      showToast(t("অনুবাদ মোড: প্রচলিত অনুবাদ ✓", "Mode: Traditional Translations ✓"));
+    } else {
+      updateReadingPrefs({
+        showArabicText: true,
+        showWordByWord: true,
+        showTransliterationBn: true,
+        showTransliteration: true,
+        showBengaliTranslation: true,
+        showEnglishTranslation: true,
+        showTafsir: true,
+        selectedBnTranslations:
+          bnSources.length > 0 ? bnSources.map((s) => s.slug) : ["amilus_bn", "taisirul", "mujibur"],
+        selectedEnTranslations:
+          enSources.length > 0 ? enSources.map((s) => s.slug) : ["amilus_en", "saheeh", "haleem"],
+        selectedTafsirSources: ["amilus_tafsir", "ibn_kathir", "jalalayn"],
+      });
+      showToast(t("সকল অনুবাদ ও তাফসীর সক্রিয় ✓", "All translations & tafsirs active ✓"));
+    }
+  };
+
+  const prevSurahMeta =
+    surahNum > 1 ? allSurahs.find((s) => s.surah_number === surahNum - 1) : undefined;
+  const nextSurahMeta =
+    surahNum < 114 ? allSurahs.find((s) => s.surah_number === surahNum + 1) : undefined;
+  const surahAllCached =
+    ayahs.length > 0 && ayahs.every((a) => cachedAudioKeys.has(a.verse_key));
+
+  if (isEmbedMode) {
+    const targetNum = targetAyahParam > 0 ? targetAyahParam : 1;
+    const embedAyah = ayahs.find((a) => a.ayah_number === targetNum) ?? ayahs[0];
+    return (
+      <div
+        className={`mx-auto max-w-2xl px-4 py-6 ${
+          embedThemeParam === "dark" ? "bg-[#26292E] text-[#E0CEBA]" : ""
+        }`}
+      >
+        {loading ? (
+          <div className="h-44 animate-pulse rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)]" />
+        ) : embedAyah ? (
+          <div className="space-y-3">
+            <SurahAyahCard
+              ayah={embedAyah}
+              lang={lang}
+              t={t}
+              isAdmin={false}
+              isHighlighted={false}
+              isPlayingThis={playingAyahNum === embedAyah.ayah_number}
+              isActivelyReciting={playingAyahNum === embedAyah.ayah_number && !isAudioPaused}
+              isBufferingThis={audioLoadingAyah === embedAyah.ayah_number}
+              activeWordPos={playingAyahNum === embedAyah.ayah_number ? activeWordPos : null}
+              playingWordPos={
+                playingWordParts.ayahNum === embedAyah.ayah_number
+                  ? playingWordParts.wordPos
+                  : null
+              }
+              isBookmarked={bookmarks.has(embedAyah.verse_key)}
+              isCopied={copiedKey === embedAyah.verse_key}
+              isAudioCached={cachedAudioKeys.has(embedAyah.verse_key)}
+              personalNote=""
+              globalCollapseSignal={0}
+              globalCollapsed={false}
+              showArabicText
+              showWordByWord={embedWbwParam}
+              showTransliteration={readingPrefs.showTransliteration}
+              showTransliterationBn={readingPrefs.showTransliterationBn}
+              showBengaliTranslation
+              showEnglishTranslation={readingPrefs.showEnglishTranslation}
+              showWordMeaningBn={readingPrefs.showWordMeaningBn}
+              showWordMeaningEn={readingPrefs.showWordMeaningEn}
+              showTafsir={false}
+              showAmilusTafsir={false}
+              showIbnKathir={false}
+              showJalalayn={false}
+              bnSources={bnSources}
+              enSources={enSources}
+              selectedBnSlugs={selectedBnSlugs}
+              selectedEnSlugs={selectedEnSlugs}
+              ikBn=""
+              ikEn=""
+              jalEn=""
+              jalAr=""
+              tafsirLoading={false}
+              ibnKathirForceEn={false}
+              jalalaynShowArabic={false}
+              isIkExpanded={false}
+              isJalExpanded={false}
+              isEditingTafsir={false}
+              editingTafsirBn=""
+              editingTafsirEn=""
+              savingInlineTafsir={false}
+              inlineTafsirError={null}
+              arabicFontPx={arabicFontPx}
+              wbwArabicPx={wbwArabicPx}
+              translitBnPx={translitBnPx}
+              translitEnPx={translitEnPx}
+              wbwTranslitPrimaryPx={wbwTranslitPrimaryPx}
+              wbwTranslitSubPx={wbwTranslitSubPx}
+              translationBnPx={translationBnPx}
+              translationEnPx={translationEnPx}
+              wbwMeaningPrimaryPx={wbwMeaningPrimaryPx}
+              wbwMeaningSubPx={wbwMeaningSubPx}
+              tafsirFontPx={tafsirFontPx}
+              tafsirArabicPx={tafsirArabicPx}
+              onTogglePlayAyah={togglePlayAyah}
+              onToggleBookmark={toggleBookmark}
+              onCopyAyah={copyAyah}
+              onToggleCacheAyahAudio={toggleCacheAyahAudio}
+              onOpenShareAyah={(a) => setShareModalAyah(a.ayah_number)}
+              onOpenEmbedAyah={setEmbedModalAyah}
+              onOpenNoteAyah={setNoteModalAyah}
+              onOpenWordExplorer={openWordExplorer}
+              onPlayWordAudio={playWordAudio}
+              onToggleIbnKathirLang={toggleIbnKathirLang}
+              onToggleJalalaynArabic={toggleJalalaynArabic}
+              onToggleTafsirExpanded={toggleTafsirExpanded}
+              onStartEditTafsir={startEditTafsir}
+              onChangeEditingTafsirBn={setEditingTafsirBn}
+              onChangeEditingTafsirEn={setEditingTafsirEn}
+              onSaveInlineAmilusTafsir={saveInlineAmilusTafsir}
+              onCancelEditTafsir={cancelEditTafsir}
+            />
+            <div className="text-center">
+              <Link
+                to={`/surah/${surahNum}?ayah=${targetNum}`}
+                className="font-bengali text-xs font-semibold text-emerald-700 hover:underline dark:text-[#E0CEBA]"
+              >
+                {t("আমিলুস সালিহাতে পূর্ণ সূরা পড়ুন →", "Read full Surah on Amilus Salihat →")}
+              </Link>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
-    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-7xl px-3 py-3 sm:px-6 sm:py-6 lg:px-8">
       <div className="flex gap-6">
         {/* Desktop Sidebar Surah List */}
         <aside className="hidden lg:block w-72 shrink-0">
@@ -1386,116 +1859,12 @@ export function SurahPage() {
         {/* Main Reader Column */}
         <div className="min-w-0 flex-1 space-y-4">
           {(() => {
-            const renderReaderControls = () => (
-              <>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateReadingPrefs({ showWordByWord: !readingPrefs.showWordByWord })
-                    }
-                    className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                      readingPrefs.showWordByWord
-                        ? "btn-logo"
-                        : "border-[var(--border-soft)] text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {t("শব্দে শব্দে (WBW)", "Word-by-Word")}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateReadingPrefs({
-                        showTransliteration: !readingPrefs.showTransliteration,
-                        showTransliterationBn: !readingPrefs.showTransliterationBn,
-                      })
-                    }
-                    className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                      readingPrefs.showTransliteration || readingPrefs.showTransliterationBn
-                        ? "btn-logo"
-                        : "border-[var(--border-soft)] text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {t("উচ্চারণ", "Transliteration")}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateReadingPrefs({
-                        showBengaliTranslation: !readingPrefs.showBengaliTranslation,
-                      })
-                    }
-                    className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                      readingPrefs.showBengaliTranslation
-                        ? "btn-logo"
-                        : "border-[var(--border-soft)] text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {t("বাংলা অনুবাদ", "Bengali")}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateReadingPrefs({
-                        showEnglishTranslation: !readingPrefs.showEnglishTranslation,
-                      })
-                    }
-                    className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                      readingPrefs.showEnglishTranslation
-                        ? "btn-logo"
-                        : "border-[var(--border-soft)] text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    English
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="toggle-tafsir-btn"
-                    onClick={() =>
-                      updateReadingPrefs({
-                        showTafsir: !readingPrefs.showTafsir,
-                      })
-                    }
-                    className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                      readingPrefs.showTafsir
-                        ? "btn-logo"
-                        : "border-[var(--border-soft)] text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {t("তাফসীর", "Tafsir")}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSettingsOpen((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-soft)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-                    aria-label="Toggle reading settings"
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">{t("সেটিংস", "Settings")}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => void fetchSurah(true)}
-                    disabled={loading}
-                    data-testid="refresh-surah-btn"
-                    title={t("সর্বশেষ অনুবাদ রিফ্রেশ করুন", "Refresh latest translations")}
-                    aria-label={t("রিফ্রেশ", "Refresh")}
-                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-soft)] px-2 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer disabled:opacity-50"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-                  </button>
-                </div>
-
-                {/* Multiple Bengali & English Translator Selector Strip */}
+            const renderSettingsPanel = () => (
+              <div className="flex flex-col gap-3.5 border-t border-[var(--border-soft)] pt-3 text-xs text-left">
+                {/* Bengali & English Translator Selector Strips */}
                 {(readingPrefs.showBengaliTranslation || readingPrefs.showEnglishTranslation) &&
                   translationSources.length > 0 && (
-                    <div className="flex flex-col gap-2 border-t border-[var(--border-soft)]/70 pt-2.5 text-[11px]">
+                    <div className="flex flex-col gap-2 text-[11px]">
                       {readingPrefs.showBengaliTranslation && bnSources.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-bengali font-semibold text-emerald-800 dark:text-[#E0CEBA] mr-1">
@@ -1619,319 +1988,665 @@ export function SurahPage() {
                   </div>
                 )}
 
-                {/* Extended Display Options Drawer */}
-                {settingsOpen && (
-                  <div className="flex flex-col gap-3.5 border-t border-[var(--border-soft)] pt-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={readingPrefs.showWordMeaningBn}
-                            onChange={(e) =>
-                              updateReadingPrefs({ showWordMeaningBn: e.target.checked })
-                            }
-                          />
-                          <span>{t("শব্দার্থ (বাংলা)", "Word Meaning (BN)")}</span>
-                        </label>
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={readingPrefs.showWordMeaningEn}
-                            onChange={(e) =>
-                              updateReadingPrefs({ showWordMeaningEn: e.target.checked })
-                            }
-                          />
-                          <span>{t("শব্দার্থ (English)", "Word Meaning (EN)")}</span>
-                        </label>
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={readingPrefs.showTransliterationBn}
-                            onChange={(e) =>
-                              updateReadingPrefs({ showTransliterationBn: e.target.checked })
-                            }
-                          />
-                          <span>{t("বাংলা উচ্চারণ", "Bengali Pronunciation")}</span>
-                        </label>
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={readingPrefs.showTransliteration}
-                            onChange={(e) =>
-                              updateReadingPrefs({ showTransliteration: e.target.checked })
-                            }
-                          />
-                          <span>{t("ইংরেজি উচ্চারণ (Latin)", "Latin Transliteration")}</span>
-                        </label>
-                        <label className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-[#E0CEBA] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            data-testid="settings-tafsir-checkbox"
-                            checked={readingPrefs.showTafsir}
-                            onChange={(e) =>
-                              updateReadingPrefs({ showTafsir: e.target.checked })
-                            }
-                          />
-                          <span>{t("তাফসীর দেখান", "Show Tafsir")}</span>
-                        </label>
-                      </div>
-
-                      <div className="inline-flex rounded-lg border border-[var(--border-soft)] p-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => updateReadingPrefs({ readingMode: "verse-by-verse" })}
-                          className={`px-2 py-1 rounded-md cursor-pointer ${
-                            readingPrefs.readingMode === "verse-by-verse"
-                              ? "btn-logo"
-                              : ""
-                          }`}
-                        >
-                          {t("আয়াত ভিউ", "Translation View")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateReadingPrefs({ readingMode: "mushaf-clean" })}
-                          className={`px-2 py-1 rounded-md cursor-pointer ${
-                            readingPrefs.readingMode === "mushaf-clean"
-                              ? "btn-logo"
-                              : ""
-                          }`}
-                        >
-                          {t("মুসহাফ ভিউ", "Mushaf Flow")}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Comprehensive Typography Font Size Controls */}
-                    <div className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 p-2.5 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-[var(--text-primary)]">
-                          {t("ফন্ট সাইজ সেটিংস (ছোট / বড়)", "Font Size Settings")}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateReadingPrefs({
-                              arabicFontScale: 1,
-                              transliterationFontScale: 1,
-                              translationFontScale: 1,
-                              tafsirFontScale: 1,
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-soft)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          <span>{t("ডিফল্ট", "Reset")}</span>
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                        {(
-                          [
-                            {
-                              key: "arabicFontScale" as const,
-                              bn: "আরবি আয়াত",
-                              en: "Arabic Ayah",
-                            },
-                            {
-                              key: "transliterationFontScale" as const,
-                              bn: "উচ্চারণ",
-                              en: "Transliteration",
-                            },
-                            {
-                              key: "translationFontScale" as const,
-                              bn: "অনুবাদ",
-                              en: "Translation",
-                            },
-                            {
-                              key: "tafsirFontScale" as const,
-                              bn: "তাফসীর",
-                              en: "Tafsir",
-                            },
-                          ] as const
-                        ).map((fc) => {
-                          const scaleVal = readingPrefs[fc.key] || 1;
-                          const pct = Math.round(scaleVal * 100);
-                          return (
-                            <div
-                              key={fc.key}
-                              className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-1.5"
-                            >
-                              <span className="font-bengali text-[11px] font-medium text-[var(--text-secondary)] truncate">
-                                {t(fc.bn, fc.en)}
-                              </span>
-                              <div className="flex items-center gap-1 shrink-0">
-                                <button
-                                  type="button"
-                                  data-testid={`font-dec-${fc.key}`}
-                                  onClick={() => adjustFontScale(fc.key, -0.1)}
-                                  disabled={scaleVal <= 0.75}
-                                  className="rounded border border-[var(--border-soft)] p-1 hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
-                                  aria-label={`Decrease ${fc.en} font size`}
-                                >
-                                  <Minus className="h-3 w-3" />
-                                </button>
-                                <span className="w-9 text-center text-[11px] font-semibold tabular-nums text-[var(--text-primary)]">
-                                  {localizeDigits(pct, lang)}%
-                                </span>
-                                <button
-                                  type="button"
-                                  data-testid={`font-inc-${fc.key}`}
-                                  onClick={() => adjustFontScale(fc.key, 0.1)}
-                                  disabled={scaleVal >= 1.6}
-                                  className="rounded border border-[var(--border-soft)] p-1 hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
-                                  aria-label={`Increase ${fc.en} font size`}
-                                >
-                                  <Plus className="h-3 w-3" />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-3 w-full border-t border-[var(--border-soft)]/70 pt-2.5">
-                      <label className="inline-flex items-center gap-1.5">
-                        <span className="font-semibold text-[var(--text-secondary)]">
-                          {t("কারী:", "Reciter:")}
-                        </span>
-                        <select
-                          aria-label={t("কারী নির্বাচন করুন", "Select Reciter")}
-                          value={reciterId}
-                          onChange={(e) => handleReciterChange(e.target.value)}
-                          className="rounded-lg border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--text-primary)]"
-                        >
-                          {QURAN_RECITERS.map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {lang === "en" ? r.nameEn : r.nameBn}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={autoAdvanceAudio}
-                          onChange={(e) => setAutoAdvanceAudio(e.target.checked)}
-                        />
-                        <span>{t("পরপর আয়াত প্লে", "Auto Next Ayah")}</span>
-                      </label>
-
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={loopAyahAudio}
-                          onChange={(e) => setLoopAyahAudio(e.target.checked)}
-                        />
-                        <span>{t("আয়াত রিপিট", "Repeat Ayah")}</span>
-                      </label>
-                    </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-soft)]/70 pt-2.5">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={readingPrefs.showWordMeaningBn}
+                        onChange={(e) =>
+                          updateReadingPrefs({ showWordMeaningBn: e.target.checked })
+                        }
+                      />
+                      <span>{t("শব্দার্থ (বাংলা)", "Word Meaning (BN)")}</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={readingPrefs.showWordMeaningEn}
+                        onChange={(e) =>
+                          updateReadingPrefs({ showWordMeaningEn: e.target.checked })
+                        }
+                      />
+                      <span>{t("শব্দার্থ (English)", "Word Meaning (EN)")}</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={readingPrefs.showTransliterationBn}
+                        onChange={(e) =>
+                          updateReadingPrefs({ showTransliterationBn: e.target.checked })
+                        }
+                      />
+                      <span>{t("বাংলা উচ্চারণ", "Bengali Pronunciation")}</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={readingPrefs.showTransliteration}
+                        onChange={(e) =>
+                          updateReadingPrefs({ showTransliteration: e.target.checked })
+                        }
+                      />
+                      <span>{t("ইংরেজি উচ্চারণ (Latin)", "Latin Transliteration")}</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-[#E0CEBA] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        data-testid="settings-tafsir-checkbox"
+                        checked={readingPrefs.showTafsir}
+                        onChange={(e) =>
+                          updateReadingPrefs({ showTafsir: e.target.checked })
+                        }
+                      />
+                      <span>{t("তাফসীর দেখান", "Show Tafsir")}</span>
+                    </label>
                   </div>
-                )}
-              </>
+
+                  <div className="inline-flex rounded-lg border border-[var(--border-soft)] p-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => updateReadingPrefs({ readingMode: "verse-by-verse" })}
+                      className={`px-2 py-1 rounded-md cursor-pointer ${
+                        readingPrefs.readingMode === "verse-by-verse"
+                          ? "btn-logo"
+                          : ""
+                      }`}
+                    >
+                      {t("আয়াত ভিউ", "Translation View")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateReadingPrefs({ readingMode: "mushaf-clean" })}
+                      className={`px-2 py-1 rounded-md cursor-pointer ${
+                        readingPrefs.readingMode === "mushaf-clean"
+                          ? "btn-logo"
+                          : ""
+                      }`}
+                    >
+                      {t("মুসহাফ ভিউ", "Mushaf Flow")}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Typography Font Size Controls */}
+                <div className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {t("ফন্ট সাইজ সেটিংস (ছোট / বড়)", "Font Size Settings")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateReadingPrefs({
+                          arabicFontScale: 1,
+                          transliterationFontScale: 1,
+                          translationFontScale: 1,
+                          tafsirFontScale: 1,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border-soft)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>{t("ডিফল্ট", "Reset")}</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    {(
+                      [
+                        {
+                          key: "arabicFontScale" as const,
+                          bn: "আরবি আয়াত",
+                          en: "Arabic Ayah",
+                        },
+                        {
+                          key: "transliterationFontScale" as const,
+                          bn: "উচ্চারণ",
+                          en: "Transliteration",
+                        },
+                        {
+                          key: "translationFontScale" as const,
+                          bn: "অনুবাদ",
+                          en: "Translation",
+                        },
+                        {
+                          key: "tafsirFontScale" as const,
+                          bn: "তাফসীর",
+                          en: "Tafsir",
+                        },
+                      ] as const
+                    ).map((fc) => {
+                      const scaleVal = readingPrefs[fc.key] || 1;
+                      const pct = Math.round(scaleVal * 100);
+                      return (
+                        <div
+                          key={fc.key}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-1.5"
+                        >
+                          <span className="font-bengali text-[11px] font-medium text-[var(--text-secondary)] truncate">
+                            {t(fc.bn, fc.en)}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              data-testid={`font-dec-${fc.key}`}
+                              onClick={() => adjustFontScale(fc.key, -0.1)}
+                              disabled={scaleVal <= 0.75}
+                              className="rounded border border-[var(--border-soft)] p-1 hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+                              aria-label={`Decrease ${fc.en} font size`}
+                            >
+                              <Minus className="h-3 w-3" />
+                            </button>
+                            <span className="w-9 text-center text-[11px] font-semibold tabular-nums text-[var(--text-primary)]">
+                              {localizeDigits(pct, lang)}%
+                            </span>
+                            <button
+                              type="button"
+                              data-testid={`font-inc-${fc.key}`}
+                              onClick={() => adjustFontScale(fc.key, 0.1)}
+                              disabled={scaleVal >= 1.6}
+                              className="rounded border border-[var(--border-soft)] p-1 hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+                              aria-label={`Increase ${fc.en} font size`}
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-soft)]/70 pt-2.5">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-1.5">
+                      <span className="font-semibold text-[var(--text-secondary)]">
+                        {t("কারী:", "Reciter:")}
+                      </span>
+                      <select
+                        aria-label={t("কারী নির্বাচন করুন", "Select Reciter")}
+                        value={reciterId}
+                        onChange={(e) => handleReciterChange(e.target.value)}
+                        className="rounded-lg border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--text-primary)]"
+                      >
+                        {QURAN_RECITERS.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {lang === "en" ? r.nameEn : r.nameBn}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoAdvanceAudio}
+                        onChange={(e) => setAutoAdvanceAudio(e.target.checked)}
+                      />
+                      <span>{t("পরপর আয়াত প্লে", "Auto Next Ayah")}</span>
+                    </label>
+
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={loopAyahAudio}
+                        onChange={(e) => setLoopAyahAudio(e.target.checked)}
+                      />
+                      <span>{t("আয়াত রিপিট", "Repeat Ayah")}</span>
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setStandaloneExplorerTab("root")}
+                      data-testid="surah-open-root-explorer"
+                      className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                    >
+                      <GitBranch className="h-3.5 w-3.5" />
+                      <span className="font-bengali">
+                        {t("রুট ও মূল শব্দ খুঁজুন", "Root & Word Search")}
+                      </span>
+                    </button>
+                    {user && (
+                      <Link
+                        to="/profile"
+                        className="btn-logo-outline inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold"
+                      >
+                        <span>{t("প্রোফাইল সেটিংস", "Profile Settings")}</span>
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              </div>
             );
 
             return (
               <>
-                {/* Compact Sticky Surah Name Bar (remains sticky while reading) */}
+                {/* 1. Surah Hero Card */}
+                {surah && (
+                  <div
+                    data-testid="surah-hero-card"
+                    className="rounded-3xl border border-[var(--border-soft)] bg-gradient-to-br from-[var(--bg-surface)] to-[var(--bg-subtle)]/75 p-3.5 sm:p-6 text-center shadow-sm space-y-2.5 sm:space-y-3.5"
+                  >
+                    {/* Top 3 Metadata Pills */}
+                    <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-700/25 bg-emerald-700/10 px-3 py-1 font-bengali font-semibold text-emerald-900 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
+                        <BookOpen className="h-3.5 w-3.5" />
+                        <span>
+                          {t("সূরা নং", "Surah No.")} {localizeDigits(surah.surah_number, lang)}
+                        </span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 font-bengali font-semibold text-amber-900 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
+                        <Compass className="h-3.5 w-3.5" />
+                        <span>
+                          {surah.revelation_place === "makkah"
+                            ? t("মাক্কী", "Makkan")
+                            : t("মাদানী", "Madinan")}
+                        </span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 font-bengali font-semibold text-amber-900 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>
+                          {t("মোট আয়াত:", "Total Ayahs:")}{" "}
+                          {localizeDigits(surah.ayah_count, lang)}
+                        </span>
+                      </span>
+                    </div>
+
+                    {/* Titles */}
+                    <div className="space-y-2">
+                      <div
+                        className="font-arabic text-3xl sm:text-5xl leading-[1.6] pb-1 text-emerald-900 dark:text-[#E0CEBA]"
+                        lang="ar"
+                        dir="rtl"
+                      >
+                        {surah.name_arabic.includes("سورة") || surah.name_arabic.includes("سُورَة")
+                          ? surah.name_arabic
+                          : `سُورَةُ ${surah.name_arabic}`}
+                      </div>
+                      <h1 className="font-bengali text-xl sm:text-3xl font-bold text-[var(--text-primary)]">
+                        {lang === "en"
+                          ? `${surah.name_simple} (${surah.name_english})`
+                          : `${surah.name_bengali} `}
+                        {lang !== "en" && (
+                          <span className="text-base sm:text-xl font-normal text-[var(--text-secondary)]">
+                            ({surah.name_simple})
+                          </span>
+                        )}
+                      </h1>
+                      {(surah.summary_bn || surah.summary_en) && (
+                        <p className="mx-auto max-w-2xl font-bengali text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed pt-0.5">
+                          {lang === "en"
+                            ? surah.summary_en || instantTranslateBnToEn(surah.summary_bn || "")
+                            : surah.summary_bn || surah.summary_en}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Surah / Ayah Search & Jump Capsule */}
+                    <div className="mx-auto max-w-2xl space-y-2">
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          handleSmartJump(heroJumpInput);
+                        }}
+                        className="flex items-center gap-1.5 rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-1.5 shadow-inner"
+                      >
+                        <Search className="ml-2.5 h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
+                        <input
+                          ref={heroJumpInputRef}
+                          type="text"
+                          value={heroJumpInput}
+                          onChange={(e) => setHeroJumpInput(e.target.value)}
+                          data-testid="surah-hero-jump-input"
+                          placeholder={t(
+                            "সূরার নাম বা আয়াত (যেমন: বাকারা, ফাতেহা, ২/২৫৫)...",
+                            "Surah name or Ayah (e.g. Baqarah, Fatiha, 2/255)..."
+                          )}
+                          className="font-bengali min-w-0 flex-1 bg-transparent px-1.5 py-1 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/75 focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          data-testid="surah-hero-jump-btn"
+                          className="shrink-0 rounded-full bg-amber-600/90 hover:bg-amber-700 px-4 py-1.5 font-bengali text-xs font-bold text-white dark:bg-[#E0CEBA] dark:text-[#23262B] cursor-pointer transition-colors"
+                        >
+                          {t("যান", "Go")}
+                        </button>
+                      </form>
+
+                      <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                        <span className="font-bengali">{t("ফরম্যাট:", "Format:")}</span>
+                        {["২/২৫৫", "২ঃ২৫৫", "২:255", "2-255"].map((sample) => (
+                          <button
+                            key={sample}
+                            type="button"
+                            onClick={() => handleSmartJump(sample)}
+                            className="rounded-lg border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-0.5 font-medium text-[var(--text-primary)] hover:border-emerald-700/40 cursor-pointer"
+                          >
+                            {sample}
+                          </button>
+                        ))}
+                        <span className="hidden sm:inline font-bengali">
+                          {t("বা শুধু আয়াত (যেমন: ২৫৫)", "or Ayah number (e.g. 255)")}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Visibility Check-Pills ("তথ্য দেখুন:") */}
+                    <div
+                      data-testid="reader-controls-card"
+                      className="pt-2 border-t border-[var(--border-soft)]/70 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs">
+                        <span className="font-bengali inline-flex items-center gap-1 font-semibold text-[var(--text-secondary)] mr-1">
+                          <Layers className="h-3.5 w-3.5" />
+                          <span>{t("তথ্য দেখুন:", "Show Layers:")}</span>
+                        </span>
+
+                        {(
+                          [
+                            {
+                              id: "arabic",
+                              label: t("আরবি পাঠ", "Arabic Text"),
+                              active: showArabicText,
+                              onClick: () =>
+                                updateReadingPrefs({ showArabicText: !showArabicText }),
+                            },
+                            {
+                              id: "wbw",
+                              label: t("শব্দে শব্দে", "Word-by-Word"),
+                              active: readingPrefs.showWordByWord,
+                              onClick: () =>
+                                updateReadingPrefs({ showWordByWord: !readingPrefs.showWordByWord }),
+                            },
+                            {
+                              id: "translit",
+                              label: t("উচ্চারণ", "Transliteration"),
+                              active:
+                                readingPrefs.showTransliterationBn ||
+                                readingPrefs.showTransliteration,
+                              onClick: () => {
+                                const nextVal = !(
+                                  readingPrefs.showTransliterationBn ||
+                                  readingPrefs.showTransliteration
+                                );
+                                updateReadingPrefs({
+                                  showTransliterationBn: nextVal,
+                                  showTransliteration: nextVal,
+                                });
+                              },
+                            },
+                            {
+                              id: "amilus-bn",
+                              label: t("আমিলুস সালিহাত (বাং)", "Amilus Salihat (BN)"),
+                              active: readingPrefs.showBengaliTranslation && hasAmilusBn,
+                              onClick: toggleAmilusBnLayer,
+                            },
+                            {
+                              id: "other-bn",
+                              label: t("প্রচলিত বাংলা", "Literal / Classic BN"),
+                              active: readingPrefs.showBengaliTranslation && hasOtherBn,
+                              onClick: toggleOtherBnLayer,
+                            },
+                            {
+                              id: "amilus-en",
+                              label: t("আমিলুস সালিহাত (En)", "Amilus Salihat (En)"),
+                              active: readingPrefs.showEnglishTranslation,
+                              onClick: () =>
+                                updateReadingPrefs({
+                                  showEnglishTranslation: !readingPrefs.showEnglishTranslation,
+                                }),
+                            },
+                            {
+                              id: "tafsir",
+                              testId: "toggle-tafsir-btn",
+                              label: t("তাফসীর", "Tafsir"),
+                              active: readingPrefs.showTafsir,
+                              onClick: () =>
+                                updateReadingPrefs({ showTafsir: !readingPrefs.showTafsir }),
+                            },
+                          ] as Array<{
+                            id: string;
+                            testId?: string;
+                            label: string;
+                            active: boolean;
+                            onClick: () => void;
+                          }>
+                        ).map((pill) => (
+                          <button
+                            key={pill.id}
+                            type="button"
+                            onClick={pill.onClick}
+                            data-testid={pill.testId}
+                            aria-pressed={pill.active}
+                            className={`font-bengali inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                              pill.active
+                                ? "border-emerald-700/35 bg-emerald-700/10 text-emerald-900 dark:border-white/35 dark:bg-white/15 dark:text-[#E0CEBA]"
+                                : "border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
+                            }`}
+                          >
+                            <span
+                              className={`flex h-4 w-4 items-center justify-center rounded-md border text-[10px] ${
+                                pill.active
+                                  ? "border-emerald-700 bg-emerald-700 text-white dark:border-[#E0CEBA] dark:bg-[#E0CEBA] dark:text-[#23262B]"
+                                  : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-transparent"
+                              }`}
+                            >
+                              <Check className="h-3 w-3 stroke-[3]" />
+                            </span>
+                            <span>{pill.label}</span>
+                          </button>
+                        ))}
+
+                        <button
+                          type="button"
+                          onClick={toggleEssentialOnly}
+                          data-testid="essential-only-toggle"
+                          className={`font-bengali rounded-full border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                            isEssentialOnly
+                              ? "btn-logo"
+                              : "border-amber-500/35 bg-amber-500/12 text-amber-900 hover:bg-amber-500/20 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]"
+                          }`}
+                        >
+                          {isEssentialOnly
+                            ? t("সব চালু", "Show All")
+                            : t("শুধু মূল পাঠ", "Essential Only")}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setSettingsOpen((v) => !v)}
+                          data-testid="hero-settings-btn"
+                          aria-expanded={settingsOpen}
+                          className={`font-bengali inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                            settingsOpen
+                              ? "btn-logo"
+                              : "border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                          }`}
+                        >
+                          <SlidersHorizontal className="h-3 w-3" />
+                          <span>{t("সেটিংস", "Settings")}</span>
+                        </button>
+                      </div>
+
+                      {settingsOpen && renderSettingsPanel()}
+                    </div>
+
+                    {surah.bismillah_pre === 1 &&
+                      surah.surah_number !== 1 &&
+                      surah.surah_number !== 9 && (
+                        <div className="pt-3 border-t border-[var(--border-soft)]/70">
+                          <p
+                            className="font-arabic text-2xl sm:text-3xl text-[var(--text-primary)]"
+                            lang="ar"
+                            dir="rtl"
+                          >
+                            بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ
+                          </p>
+                        </div>
+                      )}
+                  </div>
+                )}
+
+                {/* 2. Top Previous / Next Surah Quick Card Row */}
+                <div
+                  ref={controlsCardRef}
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                >
+                  {prevSurahMeta ? (
+                    <Link
+                      to={`/surah/${prevSurahMeta.surah_number}`}
+                      onMouseEnter={() => prefetchSurah(prevSurahMeta.surah_number)}
+                      onTouchStart={() => prefetchSurah(prevSurahMeta.surah_number)}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 px-4 py-3 shadow-xs hover:border-emerald-700/40 transition-colors"
+                    >
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
+                        <ChevronLeft className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0 text-right">
+                        <div className="font-bengali text-[11px] text-[var(--text-secondary)]">
+                          {t("পূর্ববর্তী সূরা", "Previous Surah")}
+                        </div>
+                        <div className="font-bengali text-sm font-bold text-[var(--text-primary)] truncate">
+                          {localizeDigits(prevSurahMeta.surah_number, lang)}.{" "}
+                          {lang === "en" ? prevSurahMeta.name_simple : prevSurahMeta.name_bengali}
+                        </div>
+                      </div>
+                    </Link>
+                  ) : (
+                    <div className="hidden sm:block" />
+                  )}
+
+                  {nextSurahMeta && (
+                    <Link
+                      to={`/surah/${nextSurahMeta.surah_number}`}
+                      onMouseEnter={() => prefetchSurah(nextSurahMeta.surah_number)}
+                      onTouchStart={() => prefetchSurah(nextSurahMeta.surah_number)}
+                      data-testid="hero-next-surah-card"
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 px-4 py-3 shadow-xs hover:border-emerald-700/40 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1 text-right">
+                        <div className="font-bengali text-[11px] text-[var(--text-secondary)]">
+                          {t("পরবর্তী সূরা", "Next Surah")}
+                        </div>
+                        <div className="font-bengali text-sm font-bold text-[var(--text-primary)] truncate">
+                          {localizeDigits(nextSurahMeta.surah_number, lang)}.{" "}
+                          {lang === "en" ? nextSurahMeta.name_simple : nextSurahMeta.name_bengali}
+                        </div>
+                      </div>
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
+                        <ChevronRight className="h-4 w-4" />
+                      </span>
+                    </Link>
+                  )}
+                </div>
+
+                {/* 3. Sticky Dual-Row Surah Toolbar */}
                 <div
                   data-testid="sticky-surah-bar"
-                  className="sticky top-[101px] lg:top-16 z-30 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 px-3 py-2 shadow-sm backdrop-blur-md"
+                  className="sticky top-[101px] lg:top-16 z-30 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 px-3 py-2.5 shadow-sm backdrop-blur-md space-y-2.5"
                 >
-                  <div className="flex items-center justify-between gap-2 min-w-0">
-                    <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+                  {/* Toolbar Row 1 (Always Visible, Compact on Scroll) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
                       <button
                         type="button"
-                        onClick={() => setSidebarOpen(true)}
-                        className="lg:hidden shrink-0 inline-flex items-center gap-1 rounded-xl border border-[var(--border-soft)] px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
+                        onClick={() => {
+                          if (window.innerWidth < 1024) setSidebarOpen(true);
+                          else heroJumpInputRef.current?.focus();
+                        }}
+                        title={t("সূরা তালিকা দেখুন", "Browse 114 Surahs")}
+                        className="flex h-8 min-w-[32px] px-2 shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--border-soft)] bg-[var(--bg-subtle)] font-bengali text-xs font-bold text-emerald-900 dark:text-[#E0CEBA] cursor-pointer"
                       >
-                        <List className="h-4 w-4 shrink-0" />
-                        <span>{t("সূরা", "Surahs")}</span>
+                        <List className="h-3.5 w-3.5 lg:hidden shrink-0" />
+                        <span>{localizeDigits(surahNum, lang)}</span>
                       </button>
-
                       {surah && (
-                        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                          <span className="shrink-0 rounded-lg bg-emerald-700/10 px-2 py-1 text-xs font-bold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
-                            {t("সূরা", "Surah")} {localizeDigits(surah.surah_number, lang)}
-                          </span>
-                          <span className="font-bengali text-sm font-bold text-[var(--text-primary)] truncate">
-                            {lang === "en"
-                              ? `${surah.name_simple} (${surah.name_english})`
-                              : `${surah.name_bengali} (${surah.name_simple})`}
-                          </span>
+                        <div className="min-w-0">
+                          <div className="font-bengali text-sm font-bold text-[var(--text-primary)] truncate flex items-center gap-1.5">
+                            <span className="truncate">
+                              {lang === "en" ? surah.name_simple : surah.name_bengali}
+                            </span>
+                            <span className="hidden sm:inline font-arabic text-base font-normal text-emerald-800 dark:text-[#E0CEBA]">
+                              ({surah.name_arabic})
+                            </span>
+                          </div>
+                          <div className="font-bengali text-[11px] text-[var(--text-secondary)] truncate">
+                            {surah.revelation_place === "makkah"
+                              ? t("মাক্কী", "Makkan")
+                              : t("মাদানী", "Madinan")}{" "}
+                            • {t("আয়াত", "Ayahs")} {localizeDigits(surah.ayah_count, lang)}
+                          </div>
                         </div>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {ayahs.length > 0 && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={togglePlaySurah}
-                            data-testid="sticky-play-surah-btn"
-                            title={
-                              playingAyahNum !== null && !isAudioPaused
-                                ? t("তিলাওয়াত পজ করুন", "Pause Recitation")
-                                : t("সূরা তিলাওয়াত শুনুন", "Play Surah Recitation")
-                            }
-                            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                              playingAyahNum !== null && !isAudioPaused
-                                ? "btn-logo"
-                                : "border-[var(--border-soft)] text-emerald-800 hover:bg-[var(--bg-subtle)] dark:text-[#E0CEBA]"
-                            }`}
-                          >
-                            {audioLoadingAyah !== null ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : playingAyahNum !== null && !isAudioPaused ? (
-                              <Pause className="h-3.5 w-3.5 fill-current" />
-                            ) : (
-                              <Play className="h-3.5 w-3.5 fill-current" />
-                            )}
-                            <span className="hidden md:inline">
-                              {playingAyahNum !== null && !isAudioPaused
-                                ? t("পজ", "Pause")
-                                : t("শুনুন", "Listen")}
-                            </span>
-                          </button>
+                    <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                      {/* Quick Inline Ayah Jump Input */}
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          handleSmartJump(toolbarJumpInput);
+                        }}
+                        className="flex items-center rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] pl-2.5 pr-1 py-0.5"
+                      >
+                        <Search className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0 mr-1" />
+                        <input
+                          type="text"
+                          value={toolbarJumpInput}
+                          onChange={(e) => setToolbarJumpInput(e.target.value)}
+                          data-testid="toolbar-jump-input"
+                          placeholder={t("২/২৫৫...", "2/255...")}
+                          aria-label={t("আয়াতে যান", "Jump to Ayah")}
+                          className="w-16 sm:w-24 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          data-testid="toolbar-jump-btn"
+                          className="rounded-full bg-emerald-700/15 hover:bg-emerald-700/25 px-2.5 py-1 font-bengali text-[11px] font-bold text-emerald-900 dark:bg-white/15 dark:text-[#E0CEBA] cursor-pointer"
+                        >
+                          {t("যান", "Go")}
+                        </button>
+                      </form>
 
-                          <select
-                            aria-label="Jump to Ayah"
-                            value={targetAyahParam > 0 ? String(targetAyahParam) : ""}
-                            onChange={(e) => {
-                              const val = Number.parseInt(e.target.value, 10);
-                              if (Number.isInteger(val) && val > 0) {
-                                scrollAyahToVisibleTop(val, false);
-                              }
-                            }}
-                            className="max-w-[116px] sm:max-w-none rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1.5 text-xs text-[var(--text-primary)]"
-                          >
-                            <option value="">{t("আয়াতে যান (Jump)", "Jump to Ayah")}</option>
-                            {Array.from({ length: totalDropdownAyahs }, (_, idx) => idx + 1).map(
-                              (ayahNumOption) => (
-                                <option key={ayahNumOption} value={ayahNumOption}>
-                                  {t("আয়াত", "Ayah")} {localizeDigits(ayahNumOption, lang)}
-                                </option>
-                              )
-                            )}
-                          </select>
-                        </>
-                      )}
+                      <button
+                        type="button"
+                        disabled={surahNum <= 1}
+                        onClick={() => navigate(`/surah/${surahNum - 1}`)}
+                        title={
+                          surahNum <= 1
+                            ? t("এটি প্রথম সূরা", "First Surah")
+                            : t("পূর্ববর্তী সূরা", "Previous Surah")
+                        }
+                        aria-label={t("পূর্ববর্তী সূরা", "Previous Surah")}
+                        className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={surahNum >= 114}
+                        onClick={() => navigate(`/surah/${surahNum + 1}`)}
+                        title={t("পরবর্তী সূরা", "Next Surah")}
+                        aria-label={t("পরবর্তী সূরা", "Next Surah")}
+                        className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
 
                       {controlsScrolledOut && (
                         <button
                           type="button"
                           onClick={() => setFloatingControlsOpen((v) => !v)}
-                          aria-label={t("পঠন অপশন", "Reading Options")}
-                          title={t("পঠন ও অনুবাদ অপশন", "Reading & Translation Options")}
+                          aria-label={t("টুলবার দেখান", "Expand Toolbar")}
                           aria-expanded={floatingControlsOpen}
                           data-testid="sticky-controls-toggle"
-                          className={`inline-flex h-8 w-8 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                          className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors cursor-pointer ${
                             floatingControlsOpen
                               ? "btn-logo"
-                              : "border-[var(--border-soft)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                              : "border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
                           }`}
                         >
                           <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -1940,114 +2655,181 @@ export function SurahPage() {
                     </div>
                   </div>
 
-                  {controlsScrolledOut && floatingControlsOpen && (
-                    <div className="mt-2.5 max-h-[60vh] overflow-y-auto border-t border-[var(--border-soft)] pt-2.5 space-y-3">
-                      {renderReaderControls()}
+                  {/* Toolbar Row 2 (Action Pills — Collapses When Scrolled Past Hero) */}
+                  {(!controlsScrolledOut || floatingControlsOpen) && ayahs.length > 0 && (
+                    <div
+                      data-testid="toolbar-action-row"
+                      className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border-soft)]/70 pt-2 text-xs"
+                    >
+                      <select
+                        aria-label={t("অনুবাদ ও তাফসীর মোড", "Translation Mode")}
+                        data-testid="reader-preset-select"
+                        value={activePresetMode}
+                        onChange={(e) =>
+                          applyTranslationPreset(
+                            e.target.value as "traditional" | "amilus" | "all"
+                          )
+                        }
+                        className="font-bengali rounded-full border border-amber-500/40 bg-amber-500/12 px-3 py-1 text-xs font-semibold text-amber-950 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
+                      >
+                        <option value="amilus">
+                          {t("🔍 অনুবাদ: আমিলুস সালিহাত", "🔍 Mode: Amilus Salihat")}
+                        </option>
+                        <option value="traditional">
+                          {t("📜 অনুবাদ: প্রচলিত", "📜 Mode: Traditional")}
+                        </option>
+                        <option value="all">
+                          {t("📚 সব অনুবাদ ও তাফসীর", "📚 Mode: All Active")}
+                        </option>
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={togglePlaySurah}
+                        data-testid="sticky-play-surah-btn"
+                        className={`font-bengali inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                          playingAyahNum !== null && !isAudioPaused
+                            ? "btn-logo"
+                            : "border-[var(--border-soft)] bg-[var(--bg-canvas)] text-emerald-900 hover:bg-[var(--bg-subtle)] dark:text-[#E0CEBA]"
+                        }`}
+                      >
+                        {audioLoadingAyah !== null ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : playingAyahNum !== null && !isAudioPaused ? (
+                          <Pause className="h-3.5 w-3.5 fill-current" />
+                        ) : (
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                        )}
+                        <span>
+                          {playingAyahNum !== null && !isAudioPaused
+                            ? `${t("থামান", "Pause")} (${localizeDigits(playingAyahNum, lang)})`
+                            : t("শুনুন", "Listen")}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLoopAyahAudio((v) => {
+                            const next = !v;
+                            showToast(
+                              next
+                                ? t("রিপিট (লুপ) চালু ✓", "Ayah Repeat On ✓")
+                                : t("রিপিট বন্ধ", "Ayah Repeat Off")
+                            );
+                            return next;
+                          });
+                        }}
+                        aria-pressed={loopAyahAudio}
+                        title={t("রিপিট / লুপ চালু করুন", "Repeat / Loop Ayah")}
+                        className={`inline-flex h-7 w-7 items-center justify-center rounded-full border transition-colors cursor-pointer ${
+                          loopAyahAudio
+                            ? "btn-logo"
+                            : "border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                        }`}
+                      >
+                        <Repeat className="h-3.5 w-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void fetchSurah(true).then(() =>
+                            showToast(t("সর্বশেষ অনুবাদ সিঙ্ক সম্পন্ন ✓", "Synced latest translations ✓"))
+                          );
+                        }}
+                        disabled={loading}
+                        data-testid="refresh-surah-btn"
+                        className="font-bengali inline-flex items-center gap-1 rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
+                        <span>{t("সিঙ্ক", "Sync")}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !globalCollapsed;
+                          setGlobalCollapsed(next);
+                          setGlobalCollapseSignal((s) => s + 1);
+                          showToast(
+                            next
+                              ? t("সব আয়াত সংক্ষিপ্ত করা হয়েছে", "Collapsed all Ayah sections")
+                              : t("সব আয়াত বিস্তারিত খোলা হয়েছে", "Expanded all Ayah sections")
+                          );
+                        }}
+                        data-testid="collapse-all-ayahs-btn"
+                        className={`font-bengali inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                          globalCollapsed
+                            ? "btn-logo"
+                            : "border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                        }`}
+                      >
+                        <Minimize2 className="h-3 w-3" />
+                        <span>
+                          {globalCollapsed
+                            ? t("সব খুলুন", "Expand All")
+                            : t("গুটিয়ে", "Collapse")}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShareModalAyah(playingAyahNum ?? 1)}
+                        data-testid="toolbar-share-btn"
+                        className="font-bengali inline-flex items-center gap-1 rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                      >
+                        <Share2 className="h-3 w-3" />
+                        <span>{t("শেয়ার", "Share")}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleCacheEntireSurah()}
+                        disabled={cachingSurahProgress !== null}
+                        data-testid="toolbar-cache-surah-btn"
+                        className={`font-bengali inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                          surahAllCached
+                            ? "border-emerald-600/40 bg-emerald-500/12 text-emerald-800 dark:border-[#E0CEBA]/35 dark:bg-white/15 dark:text-[#E0CEBA]"
+                            : "border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                        }`}
+                      >
+                        {cachingSurahProgress !== null ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : surahAllCached ? (
+                          <Check className="h-3 w-3" />
+                        ) : (
+                          <Download className="h-3 w-3" />
+                        )}
+                        <span>
+                          {cachingSurahProgress !== null
+                            ? `${t("ক্যাশ", "Caching")} (${cachingSurahProgress})`
+                            : surahAllCached
+                              ? t("ক্যাশড ✓", "Cached ✓")
+                              : t("ক্যাশ", "Cache")}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (playingAyahNum === null && ayahs[0]) {
+                            void playAyahByNumber(ayahs[0].ayah_number, false, 0);
+                          }
+                          void handleCacheEntireSurah();
+                        }}
+                        data-testid="toolbar-mp3-btn"
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                      >
+                        <Music className="h-3 w-3" />
+                        <span>MP3</span>
+                      </button>
                     </div>
                   )}
-                </div>
-
-                {/* Inline Reader Controls Card (scrolls naturally out of view when reading down) */}
-                <div
-                  ref={controlsCardRef}
-                  data-testid="reader-controls-card"
-                  className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 p-3 shadow-sm space-y-3"
-                >
-                  {renderReaderControls()}
                 </div>
               </>
             );
           })()}
-
-          {/* Surah Header Card */}
-          {surah && (
-            <div className="rounded-3xl border border-[var(--border-soft)] bg-gradient-to-br from-[var(--bg-surface)] to-[var(--bg-subtle)] p-6 sm:p-8 text-center space-y-3 shadow-sm">
-              <div
-                className="font-arabic text-4xl sm:text-5xl text-emerald-800 dark:text-[#E0CEBA]"
-                lang="ar"
-                dir="rtl"
-              >
-                {surah.name_arabic}
-              </div>
-              <h1 className="font-bengali text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
-                {lang === "en"
-                  ? `Surah ${surah.name_simple} (${surah.name_english})`
-                  : `সূরা ${surah.name_bengali} — ${surah.name_simple}`}
-              </h1>
-              <p className="text-sm text-[var(--text-secondary)]">
-                {surah.name_english} •{" "}
-                {surah.revelation_place === "makkah"
-                  ? t("মাক্কী (Makkah)", "Makkan (Makkah)")
-                  : t("মাদানী (Madinah)", "Madinan (Madinah)")}{" "}
-                • {localizeDigits(surah.ayah_count, lang)} {t("আয়াত", "Verses")}
-              </p>
-              {(surah.summary_bn || surah.summary_en) && (
-                <p className="mx-auto max-w-2xl font-bengali text-sm text-[var(--text-secondary)] leading-relaxed pt-1">
-                  {lang === "en"
-                    ? surah.summary_en || instantTranslateBnToEn(surah.summary_bn || "")
-                    : surah.summary_bn || surah.summary_en}
-                </p>
-              )}
-
-              {ayahs.length > 0 && (
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={togglePlaySurah}
-                    data-testid="header-play-surah-btn"
-                    className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                      playingAyahNum !== null && !isAudioPaused
-                        ? "btn-logo shadow-sm"
-                        : "btn-logo-outline"
-                    }`}
-                  >
-                    {playingAyahNum !== null && !isAudioPaused ? (
-                      <>
-                        <Pause className="h-3.5 w-3.5 fill-current" />
-                        <span>
-                          {t("তিলাওয়াত পজ করুন", "Pause Recitation")} (
-                          {localizeDigits(playingAyahNum, lang)})
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-3.5 w-3.5 fill-current" />
-                        <span>
-                          {playingAyahNum !== null
-                            ? t("পুনরায় চালু করুন", "Resume Recitation")
-                            : t("সূরা তিলাওয়াত শুনুন", "Listen to Surah")}
-                        </span>
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setStandaloneExplorerTab("root")}
-                    data-testid="surah-open-root-explorer"
-                    className="btn-logo-outline inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-all cursor-pointer"
-                  >
-                    <GitBranch className="h-3.5 w-3.5" />
-                    <span className="font-bengali">
-                      {t("রুট ও মূল শব্দ খুঁজুন", "Root & Word Search")}
-                    </span>
-                  </button>
-                </div>
-              )}
-
-              {surah.bismillah_pre === 1 && surah.surah_number !== 1 && surah.surah_number !== 9 && (
-                <div className="pt-4 border-t border-[var(--border-soft)]/70">
-                  <p
-                    className="font-arabic text-2xl sm:text-3xl text-[var(--text-primary)]"
-                    lang="ar"
-                    dir="rtl"
-                  >
-                    بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
 
           {/* Loading / Error / Empty States */}
           {loading ? (
@@ -2240,6 +3022,11 @@ export function SurahPage() {
                     }
                     isBookmarked={bookmarks.has(ayah.verse_key)}
                     isCopied={copiedKey === ayah.verse_key}
+                    isAudioCached={cachedAudioKeys.has(ayah.verse_key)}
+                    personalNote={personalNotes[ayah.verse_key] ?? ""}
+                    globalCollapseSignal={globalCollapseSignal}
+                    globalCollapsed={globalCollapsed}
+                    showArabicText={showArabicText}
                     showWordByWord={readingPrefs.showWordByWord}
                     showTransliteration={readingPrefs.showTransliteration}
                     showTransliterationBn={readingPrefs.showTransliterationBn}
@@ -2284,6 +3071,10 @@ export function SurahPage() {
                     onTogglePlayAyah={togglePlayAyah}
                     onToggleBookmark={toggleBookmark}
                     onCopyAyah={copyAyah}
+                    onToggleCacheAyahAudio={toggleCacheAyahAudio}
+                    onOpenShareAyah={(target) => setShareModalAyah(target.ayah_number)}
+                    onOpenEmbedAyah={setEmbedModalAyah}
+                    onOpenNoteAyah={setNoteModalAyah}
                     onOpenWordExplorer={openWordExplorer}
                     onPlayWordAudio={playWordAudio}
                     onToggleIbnKathirLang={toggleIbnKathirLang}
@@ -2361,7 +3152,7 @@ export function SurahPage() {
       {playingAyahNum !== null && (
         <div
           data-testid="ayah-mini-player"
-          className="fixed bottom-[68px] lg:bottom-4 left-3 right-3 sm:left-auto sm:right-6 sm:w-[430px] z-40 rounded-2xl border border-emerald-700/25 bg-[var(--bg-surface)]/95 p-3 shadow-2xl backdrop-blur-md dark:border-[#E0CEBA]/30"
+          className="fixed bottom-[68px] lg:bottom-4 left-3 right-16 sm:left-auto sm:right-20 sm:w-[410px] z-40 rounded-2xl border border-emerald-700/25 bg-[var(--bg-surface)]/95 p-3 shadow-2xl backdrop-blur-md dark:border-[#E0CEBA]/30"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0 flex-1">
@@ -2473,6 +3264,79 @@ export function SurahPage() {
           )}
         </div>
       )}
+
+      {/* Toast Feedback Banner (Top-Center so it never overlaps ^/v controls) */}
+      {readerToast && (
+        <div
+          role="status"
+          data-testid="surah-reader-toast"
+          className="font-bengali fixed top-28 lg:top-20 left-1/2 z-50 -translate-x-1/2 rounded-full border border-emerald-700/30 bg-[var(--bg-surface)]/95 px-4 py-1.5 text-xs font-semibold text-emerald-900 shadow-lg backdrop-blur-md dark:border-[#E0CEBA]/35 dark:text-[#E0CEBA]"
+        >
+          {readerToast}
+        </div>
+      )}
+
+      {/* Floating Stacked Up / Down Quick Scroll Capsule */}
+      {showQuickScroll && (
+        <div
+          data-testid="surah-scroll-controls"
+          className="fixed bottom-[72px] lg:bottom-6 right-3 lg:right-5 z-30 flex flex-col overflow-hidden rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 shadow-lg backdrop-blur-md"
+        >
+          <button
+            type="button"
+            onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+            aria-label={t("উপরে যান", "Scroll to top")}
+            title={t("উপরে যান (শীর্ষ)", "Scroll to top")}
+            className="flex h-9 w-9 items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+          >
+            <ChevronUp className="h-4 w-4" />
+          </button>
+          <div className="h-px bg-[var(--border-soft)]" />
+          <button
+            type="button"
+            onClick={() =>
+              window.scrollTo({
+                top: document.documentElement.scrollHeight,
+                behavior: "smooth",
+              })
+            }
+            aria-label={t("নিচে যান", "Scroll to bottom")}
+            title={t("নিচে যান (শেষ)", "Scroll to bottom")}
+            className="flex h-9 w-9 items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+          >
+            <ChevronDown className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Share, Embed & Personal Note Modals */}
+      <SurahShareModal
+        open={shareModalAyah !== null}
+        onClose={() => setShareModalAyah(null)}
+        surah={surah}
+        ayahs={ayahs}
+        initialAyah={shareModalAyah ?? 1}
+        lang={lang}
+        t={t}
+        getTranslationsForAyah={getTranslationsForAyah}
+        onCopied={showToast}
+      />
+
+      <AyahEmbedModal
+        ayah={embedModalAyah}
+        surah={surah}
+        onClose={() => setEmbedModalAyah(null)}
+        t={t}
+        onCopied={showToast}
+      />
+
+      <AyahNoteModal
+        ayah={noteModalAyah}
+        initialNote={noteModalAyah ? personalNotes[noteModalAyah.verse_key] ?? "" : ""}
+        onSave={handleSaveAyahNote}
+        onClose={() => setNoteModalAyah(null)}
+        t={t}
+      />
 
       {/* Word & Root Occurrences Explorer Modal */}
       <WordConcordanceModal
