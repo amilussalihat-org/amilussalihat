@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
+import { clearClientApiCache } from "../lib/api";
 
 const GlobalSearchModal = lazy(() =>
   import("./GlobalSearchModal").then((m) => ({ default: m.GlobalSearchModal }))
@@ -74,6 +75,8 @@ export function Header() {
   async function handleMobileSync() {
     if (syncing) return;
     setSyncing(true);
+    clearClientApiCache();
+    window.dispatchEvent(new CustomEvent("amilus:sync"));
     try {
       await refreshAuth();
       setSyncToast(t("সব তথ্য হালনাগাদ হয়েছে ✓", "All data synced ✓"));

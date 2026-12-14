@@ -186,7 +186,11 @@ function SurahAyahCardInner({
   onCancelEditTafsir,
 }: SurahAyahCardProps) {
   const [arabicOnlyWbw, setArabicOnlyWbw] = useState(false);
-  const [collapsedMap, setCollapsedMap] = useState<Partial<Record<CollapsibleKey, boolean>>>({});
+  const [collapsedMap, setCollapsedMap] = useState<Partial<Record<CollapsibleKey, boolean>>>(() =>
+    globalCollapsed
+      ? { wbw: true, translit: true, bn: true, en: true, tafsir: true }
+      : {}
+  );
 
   useEffect(() => {
     if (globalCollapseSignal === 0) return;

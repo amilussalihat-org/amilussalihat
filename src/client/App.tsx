@@ -76,12 +76,20 @@ function ScrollToTopOnNavigate() {
 }
 
 export function AppShellContent() {
+  const { pathname, search } = useLocation();
+  const isEmbedMode =
+    pathname.startsWith("/surah/") && new URLSearchParams(search).get("embed") === "1";
+
   return (
     <AppProvider>
       <ScrollToTopOnNavigate />
-      <div className="flex min-h-screen flex-col pb-16 lg:pb-0 text-[var(--text-primary)]">
-        <Header />
-        <main className="flex-1 min-h-screen">
+      <div
+        className={`flex min-h-screen flex-col text-[var(--text-primary)] ${
+          isEmbedMode ? "" : "pb-16 lg:pb-0"
+        }`}
+      >
+        {!isEmbedMode && <Header />}
+        <main className={isEmbedMode ? "flex-1" : "flex-1 min-h-screen"}>
           <Suspense fallback={<RouteLoadingFallback />}>
             <Routes>
               <Route path="/" element={<HomePage />} />
@@ -100,8 +108,8 @@ export function AppShellContent() {
             </Routes>
           </Suspense>
         </main>
-        <Footer />
-        <ScrollToTopButton />
+        {!isEmbedMode && <Footer />}
+        {!isEmbedMode && <ScrollToTopButton />}
       </div>
     </AppProvider>
   );

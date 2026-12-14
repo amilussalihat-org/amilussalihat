@@ -78,7 +78,9 @@ import { SurahAyahCard } from "../components/SurahAyahCard";
 import {
   AyahEmbedModal,
   AyahNoteModal,
+  SurahMp3Modal,
   SurahShareModal,
+  copyTextWithFallback,
 } from "../components/SurahReaderModals";
 import {
   WordConcordanceModal,
@@ -153,7 +155,9 @@ export function SurahPage() {
   const [shareModalAyah, setShareModalAyah] = useState<number | null>(null);
   const [embedModalAyah, setEmbedModalAyah] = useState<Ayah | null>(null);
   const [noteModalAyah, setNoteModalAyah] = useState<Ayah | null>(null);
-  const heroJumpInputRef = useRef<HTMLInputElement | null>(null);
+  const [mp3ModalOpen, setMp3ModalOpen] = useState(false);
+  const sidebarFilterInputRef = useRef<HTMLInputElement | null>(null);
+  const activeAudioObjectUrlRef = useRef<string | null>(null);
   const [tafsirBundle, setTafsirBundle] = useState<StaticSurahTafsirBundle | null>(null);
   const [tafsirLoading, setTafsirLoading] = useState(false);
   const [expandedTafsirs, setExpandedTafsirs] = useState<Set<string>>(new Set());
@@ -235,6 +239,10 @@ export function SurahPage() {
       audioRef.current.onplaying = null;
       audioRef.current.pause();
       audioRef.current = null;
+    }
+    if (activeAudioObjectUrlRef.current) {
+      URL.revokeObjectURL(activeAudioObjectUrlRef.current);
+      activeAudioObjectUrlRef.current = null;
     }
     if (nextAudioPreloadRef.current) {
       nextAudioPreloadRef.current.src = "";
@@ -558,6 +566,14 @@ export function SurahPage() {
     void fetchSurah();
   }, [fetchSurah]);
 
+  useEffect(() => {
+    const onSync = () => {
+      void fetchSurah(true);
+    };
+    window.addEventListener("amilus:sync", onSync);
+    return () => window.removeEventListener("amilus:sync", onSync);
+  }, [fetchSurah]);
+
   // Immediately start at top of the Surah unless jumping to a specific ?ayah=N
   useLayoutEffect(() => {
     if (targetAyahParam <= 0) {
@@ -837,6 +853,10 @@ export function SurahPage() {
         audioRef.current.onplaying = null;
         audioRef.current.pause();
       }
+      if (activeAudioObjectUrlRef.current) {
+        URL.revokeObjectURL(activeAudioObjectUrlRef.current);
+        activeAudioObjectUrlRef.current = null;
+      }
 
       activeWordPosRef.current = null;
       setActiveWordPos(null);
@@ -857,7 +877,24 @@ export function SurahPage() {
       // Keep the Main Arabic text & Word-by-Word cards cleanly below the sticky Surah bar
       scrollAyahToVisibleTop(ayahNumber, !scrollToView);
 
-      const audio = new Audio(url);
+      let audioSrc = url;
+      if (typeof caches !== "undefined") {
+        try {
+          const cached = await caches.match(url);
+          if (cached && cached.ok) {
+            const blob = await cached.blob();
+            if (playbackTokenRef.current !== token) return;
+            const objUrl = URL.createObjectURL(blob);
+            activeAudioObjectUrlRef.current = objUrl;
+            audioSrc = objUrl;
+          }
+        } catch {
+          // Fall back cleanly to network URL
+        }
+      }
+      if (playbackTokenRef.current !== token) return;
+
+      const audio = new Audio(audioSrc);
       audio.preload = "auto";
       audioRef.current = audio;
 
@@ -1034,25 +1071,27 @@ export function SurahPage() {
   const cacheSingleAyahAudio = useCallback(
     async (ayah: Ayah): Promise<boolean> => {
       const urls = buildAyahAudioUrls(ayah.surah_number, ayah.ayah_number, reciterRef.current);
-      const url = urls[0];
-      if (!url) return false;
-      try {
-        if (typeof caches !== "undefined") {
-          const cache = await caches.open("amilus-quran-audio-v1");
-          const existing = await cache.match(url);
-          if (!existing) {
+      if (urls.length === 0) return false;
+      for (const url of urls) {
+        try {
+          if (typeof caches !== "undefined") {
+            const cache = await caches.open("amilus-quran-audio-v1");
+            const existing = await cache.match(url);
+            if (existing && existing.ok) return true;
             const resp = await fetch(url, { mode: "cors" });
             if (resp.ok) {
               await cache.put(url, resp.clone());
+              return true;
             }
+          } else {
+            const resp = await fetch(url, { mode: "cors" });
+            if (resp.ok) return true;
           }
-        } else {
-          await fetch(url);
+        } catch {
+          // Try secondary mirror URL
         }
-        return true;
-      } catch {
-        return false;
       }
+      return false;
     },
     []
   );
@@ -1060,12 +1099,14 @@ export function SurahPage() {
   const toggleCacheAyahAudio = useCallback(
     async (ayah: Ayah) => {
       const isCached = cachedAudioKeys.has(ayah.verse_key);
-      const url = buildAyahAudioUrls(ayah.surah_number, ayah.ayah_number, reciterRef.current)[0];
+      const urls = buildAyahAudioUrls(ayah.surah_number, ayah.ayah_number, reciterRef.current);
       if (isCached) {
-        if (typeof caches !== "undefined" && url) {
+        if (typeof caches !== "undefined") {
           try {
             const cache = await caches.open("amilus-quran-audio-v1");
-            await cache.delete(url);
+            for (const u of urls) {
+              await cache.delete(u);
+            }
           } catch {
             // Ignore
           }
@@ -1082,16 +1123,23 @@ export function SurahPage() {
         return;
       }
       const ok = await cacheSingleAyahAudio(ayah);
+      if (!ok) {
+        showToast(
+          t(
+            "অডিও ক্যাশ ব্যর্থ হয়েছে (ইন্টারনেট সংযোগ পরীক্ষা করুন)",
+            "Failed to cache audio (check internet connection)"
+          )
+        );
+        return;
+      }
       const next = new Set(cachedAudioKeys);
       next.add(ayah.verse_key);
       persistCachedKeys(next);
       showToast(
-        ok
-          ? t(
-              `আয়াত ${localizeDigits(ayah.ayah_number, "bn")} অফলাইনের জন্য ক্যাশড ✓`,
-              `Ayah ${ayah.ayah_number} cached offline ✓`
-            )
-          : t("অডিও ক্যাশ সম্পন্ন হয়েছে ✓", "Audio queued offline ✓")
+        t(
+          `আয়াত ${localizeDigits(ayah.ayah_number, "bn")} অফলাইনের জন্য ক্যাশড ✓`,
+          `Ayah ${ayah.ayah_number} cached offline ✓`
+        )
       );
     },
     [cachedAudioKeys, cacheSingleAyahAudio, persistCachedKeys, showToast, t]
@@ -1101,18 +1149,31 @@ export function SurahPage() {
     if (ayahsRef.current.length === 0 || cachingSurahProgress !== null) return;
     const list = ayahsRef.current;
     const next = new Set(cachedAudioKeys);
+    let cachedCount = 0;
     for (let i = 0; i < list.length; i++) {
       setCachingSurahProgress(`${localizeDigits(i + 1, lang)}/${localizeDigits(list.length, lang)}`);
       const item = list[i];
-      await cacheSingleAyahAudio(item);
-      next.add(item.verse_key);
+      const ok = await cacheSingleAyahAudio(item);
+      if (ok) {
+        next.add(item.verse_key);
+        cachedCount++;
+      }
     }
     persistCachedKeys(next);
     setCachingSurahProgress(null);
+    if (cachedCount === 0) {
+      showToast(
+        t(
+          "অডিও ক্যাশ করা যায়নি (নেটওয়ার্ক পরীক্ষা করুন)",
+          "Unable to cache Surah audio (check connection)"
+        )
+      );
+      return;
+    }
     showToast(
       t(
-        `সূরার ${localizeDigits(list.length, "bn")}টি আয়াতের অডিও ক্যাশ সম্পন্ন ✓`,
-        `Cached offline audio for all ${list.length} Ayahs ✓`
+        `সূরার ${localizeDigits(cachedCount, "bn")}/${localizeDigits(list.length, "bn")}টি আয়াতের অডিও ক্যাশ সম্পন্ন ✓`,
+        `Cached offline audio for ${cachedCount}/${list.length} Ayahs ✓`
       )
     );
   }, [cachedAudioKeys, cachingSurahProgress, cacheSingleAyahAudio, lang, persistCachedKeys, showToast, t]);
@@ -1379,13 +1440,13 @@ export function SurahPage() {
         .filter(Boolean)
         .join("\n");
 
-      try {
-        await navigator.clipboard.writeText(lines);
+      const ok = await copyTextWithFallback(lines);
+      if (ok) {
         setCopiedKey(ayah.verse_key);
         showToast(t("আয়াত সম্পূর্ণ কপি হয়েছে ✓", "Ayah copied to clipboard ✓"));
         setTimeout(() => setCopiedKey(null), 1800);
-      } catch {
-        // Ignore clipboard failure
+      } else {
+        showToast(t("কপি করা যায়নি", "Copy failed"));
       }
     },
     [getTranslationsForAyah, lang, showToast, surah?.name_bengali, surah?.name_simple, t]
@@ -1564,29 +1625,38 @@ export function SurahPage() {
   };
 
   const toggleAmilusBnLayer = () => {
-    if (!readingPrefs.showBengaliTranslation || !hasAmilusBn) {
-      const next = readingPrefs.selectedBnTranslations.includes("amilus_bn")
-        ? readingPrefs.selectedBnTranslations
-        : ["amilus_bn", ...readingPrefs.selectedBnTranslations];
+    if (!readingPrefs.showBengaliTranslation) {
+      updateReadingPrefs({ showBengaliTranslation: true, selectedBnTranslations: ["amilus_bn"] });
+      return;
+    }
+    if (!hasAmilusBn) {
+      const next = ["amilus_bn", ...readingPrefs.selectedBnTranslations];
       updateReadingPrefs({ showBengaliTranslation: true, selectedBnTranslations: next });
+      return;
+    }
+    const remaining = readingPrefs.selectedBnTranslations.filter((s) => s !== "amilus_bn");
+    if (remaining.length === 0) {
+      updateReadingPrefs({ showBengaliTranslation: false });
     } else {
-      const remaining = readingPrefs.selectedBnTranslations.filter((s) => s !== "amilus_bn");
-      if (remaining.length === 0) {
-        updateReadingPrefs({ showBengaliTranslation: false });
-      } else {
-        updateReadingPrefs({ selectedBnTranslations: remaining });
-      }
+      updateReadingPrefs({ selectedBnTranslations: remaining });
     }
   };
 
   const toggleOtherBnLayer = () => {
     const others = readingPrefs.selectedBnTranslations.filter((s) => s !== "amilus_bn");
-    if (!readingPrefs.showBengaliTranslation || others.length === 0) {
-      const next = hasAmilusBn
-        ? ["amilus_bn", "taisirul"]
-        : ["taisirul", "mujibur"];
+    if (!readingPrefs.showBengaliTranslation) {
+      updateReadingPrefs({
+        showBengaliTranslation: true,
+        selectedBnTranslations: ["taisirul", "mujibur"],
+      });
+      return;
+    }
+    if (others.length === 0) {
+      const next = hasAmilusBn ? ["amilus_bn", "taisirul"] : ["taisirul", "mujibur"];
       updateReadingPrefs({ showBengaliTranslation: true, selectedBnTranslations: next });
-    } else if (hasAmilusBn) {
+      return;
+    }
+    if (hasAmilusBn) {
       updateReadingPrefs({ selectedBnTranslations: ["amilus_bn"] });
     } else {
       updateReadingPrefs({ showBengaliTranslation: false });
@@ -1754,6 +1824,7 @@ export function SurahPage() {
           <div className="sticky top-20 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] overflow-hidden">
             <div className="border-b border-[var(--border-soft)] p-3">
               <input
+                ref={sidebarFilterInputRef}
                 type="text"
                 value={sidebarQuery}
                 onChange={(e) => setSidebarQuery(e.target.value)}
@@ -2295,7 +2366,6 @@ export function SurahPage() {
                       >
                         <Search className="ml-2.5 h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
                         <input
-                          ref={heroJumpInputRef}
                           type="text"
                           value={heroJumpInput}
                           onChange={(e) => setHeroJumpInput(e.target.value)}
@@ -2554,7 +2624,7 @@ export function SurahPage() {
                         type="button"
                         onClick={() => {
                           if (window.innerWidth < 1024) setSidebarOpen(true);
-                          else heroJumpInputRef.current?.focus();
+                          else sidebarFilterInputRef.current?.focus();
                         }}
                         title={t("সূরা তালিকা দেখুন", "Browse 114 Surahs")}
                         className="flex h-8 min-w-[32px] px-2 shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--border-soft)] bg-[var(--bg-subtle)] font-bengali text-xs font-bold text-emerald-900 dark:text-[#E0CEBA] cursor-pointer"
@@ -2812,18 +2882,35 @@ export function SurahPage() {
 
                       <button
                         type="button"
-                        onClick={() => {
-                          if (playingAyahNum === null && ayahs[0]) {
-                            void playAyahByNumber(ayahs[0].ayah_number, false, 0);
-                          }
-                          void handleCacheEntireSurah();
-                        }}
+                        onClick={() => setMp3ModalOpen(true)}
                         data-testid="toolbar-mp3-btn"
                         className="inline-flex items-center gap-1 rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                       >
                         <Music className="h-3 w-3" />
                         <span>MP3</span>
                       </button>
+
+                      {controlsScrolledOut && (
+                        <button
+                          type="button"
+                          onClick={() => setSettingsOpen((v) => !v)}
+                          data-testid="toolbar-scrolled-settings-btn"
+                          className={`font-bengali inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                            settingsOpen
+                              ? "btn-logo"
+                              : "border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                          }`}
+                        >
+                          <SlidersHorizontal className="h-3 w-3" />
+                          <span>{t("সেটিংস", "Settings")}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {controlsScrolledOut && floatingControlsOpen && settingsOpen && (
+                    <div className="max-h-[55vh] overflow-y-auto pt-1">
+                      {renderSettingsPanel()}
                     </div>
                   )}
                 </div>
@@ -3335,6 +3422,26 @@ export function SurahPage() {
         initialNote={noteModalAyah ? personalNotes[noteModalAyah.verse_key] ?? "" : ""}
         onSave={handleSaveAyahNote}
         onClose={() => setNoteModalAyah(null)}
+        t={t}
+      />
+
+      <SurahMp3Modal
+        open={mp3ModalOpen}
+        onClose={() => setMp3ModalOpen(false)}
+        surah={surah}
+        surahNum={surahNum}
+        ayahsCount={surah?.ayah_count ?? ayahs.length}
+        activeAyahNum={playingAyahNum ?? 1}
+        reciterId={reciterId}
+        onChangeReciter={handleReciterChange}
+        onStartSequentialPlay={() => {
+          if (playingAyahNum === null && ayahs[0]) {
+            void playAyahByNumber(ayahs[0].ayah_number, false, 0);
+          } else if (playingAyahNum !== null && isAudioPaused) {
+            togglePlayAyah(playingAyahNum);
+          }
+        }}
+        lang={lang}
         t={t}
       />
 

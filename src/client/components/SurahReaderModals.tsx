@@ -3,15 +3,53 @@ import {
   Check,
   Code2,
   Copy,
+  Download,
   ExternalLink,
   Minus,
+  Music,
+  Play,
   Plus,
   Share2,
   StickyNote,
   X,
 } from "lucide-react";
 import type { Ayah, AyahTranslation, Surah } from "../../shared/types";
+import { QURAN_RECITERS } from "../../shared/reciters";
 import { localizeDigits } from "../lib/auto-translate";
+import { buildAyahAudioUrls } from "../lib/quran-audio";
+
+export async function copyTextWithFallback(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback
+  }
+  if (typeof document === "undefined") return false;
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+const QDC_SURAH_MP3_SLUG: Record<string, string> = {
+  Alafasy_128kbps: "mishari_al_afasy/murattal",
+  Husary_128kbps: "khalil_al_husary/murattal",
+  Abdul_Basit_Murattal_192kbps: "abdul_baset/murattal",
+};
 
 interface SurahShareModalProps {
   open: boolean;
@@ -129,24 +167,20 @@ export function SurahShareModal({
   if (!open) return null;
 
   const copyShareText = async () => {
-    try {
-      await navigator.clipboard.writeText(compiledText);
+    const ok = await copyTextWithFallback(compiledText);
+    if (ok) {
       setCopiedText(true);
       onCopied?.(t("আয়াত শেয়ার টেক্সট কপি হয়েছে ✓", "Share text copied ✓"));
       window.setTimeout(() => setCopiedText(false), 1800);
-    } catch {
-      // Ignore clipboard failure
     }
   };
 
   const copyShareUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(shareUrl);
+    const ok = await copyTextWithFallback(shareUrl);
+    if (ok) {
       setCopiedLink(true);
       onCopied?.(t("আয়াতের লিংক কপি হয়েছে ✓", "Ayah link copied ✓"));
       window.setTimeout(() => setCopiedLink(false), 1800);
-    } catch {
-      // Ignore clipboard failure
     }
   };
 
@@ -399,13 +433,11 @@ export function AyahEmbedModal({
   const iframeSnippet = `<iframe src="${embedSrc}" width="100%" height="360" style="border:1px solid #d7c7b0;border-radius:16px;" loading="lazy" title="আমিলুস সালিহাত — ${surah?.name_bengali ?? ""} ${ayah.verse_key}"></iframe>`;
 
   const copyEmbedCode = async () => {
-    try {
-      await navigator.clipboard.writeText(iframeSnippet);
+    const ok = await copyTextWithFallback(iframeSnippet);
+    if (ok) {
       setCopiedCode(true);
       onCopied?.(t("এম্বেড কোড কপি হয়েছে ✓", "Embed code copied ✓"));
       window.setTimeout(() => setCopiedCode(false), 1800);
-    } catch {
-      // Ignore
     }
   };
 
@@ -604,6 +636,161 @@ export function AyahNoteModal({
             className="btn-logo rounded-xl px-4 py-1.5 text-xs cursor-pointer disabled:opacity-50"
           >
             {saving ? t("সংরক্ষণ হচ্ছে...", "Saving...") : t("সংরক্ষণ করুন", "Save Note")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface SurahMp3ModalProps {
+  open: boolean;
+  onClose: () => void;
+  surah: Surah | null;
+  surahNum: number;
+  ayahsCount: number;
+  activeAyahNum: number;
+  reciterId: string;
+  onChangeReciter: (id: string) => void;
+  onStartSequentialPlay: () => void;
+  lang: "bn" | "en";
+  t: (bn: string, en: string) => string;
+}
+
+export function SurahMp3Modal({
+  open,
+  onClose,
+  surah,
+  surahNum,
+  ayahsCount,
+  activeAyahNum,
+  reciterId,
+  onChangeReciter,
+  onStartSequentialPlay,
+  lang,
+  t,
+}: SurahMp3ModalProps) {
+  if (!open) return null;
+
+  const qdcPath = QDC_SURAH_MP3_SLUG[reciterId] ?? QDC_SURAH_MP3_SLUG.Alafasy_128kbps;
+  const fullSurahMp3Url = `https://download.quranicaudio.com/qdc/${qdcPath}/${surahNum}.mp3`;
+  const ayahMp3Url = buildAyahAudioUrls(
+    surahNum,
+    Math.min(Math.max(1, activeAyahNum || 1), Math.max(1, ayahsCount)),
+    reciterId
+  )[0];
+  const sPad = String(surahNum).padStart(3, "0");
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-4 backdrop-blur-xs"
+      onClick={onClose}
+      data-testid="surah-mp3-modal"
+    >
+      <div
+        className="w-full max-w-md rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-5 shadow-2xl space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-[var(--border-soft)] pb-3">
+          <div className="flex items-center gap-2">
+            <Music className="h-4 w-4 text-emerald-700 dark:text-[#E0CEBA]" />
+            <h3 className="font-bengali text-base font-bold text-[var(--text-primary)]">
+              {t(
+                `সূরা MP3 তিলাওয়াত ও ডাউনলোড (${surah?.name_bengali ?? ""})`,
+                `Surah MP3 Audio & Download (${surah?.name_simple ?? ""})`
+              )}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t("বন্ধ করুন", "Close")}
+            className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-2 text-xs">
+          <label className="font-bengali block font-semibold text-[var(--text-secondary)]">
+            {t("কারী নির্বাচন করুন:", "Select Reciter:")}
+          </label>
+          <select
+            value={reciterId}
+            onChange={(e) => onChangeReciter(e.target.value)}
+            className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-medium text-[var(--text-primary)]"
+          >
+            {QURAN_RECITERS.map((r) => (
+              <option key={r.id} value={r.id}>
+                {lang === "en" ? r.nameEn : r.nameBn}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 p-3 space-y-2">
+          <div className="font-bengali text-xs font-semibold text-emerald-800 dark:text-[#E0CEBA]">
+            {t(
+              `পূর্ণ সূরা MP3 (${localizeDigits(ayahsCount, lang)} আয়াত)`,
+              `Full Surah MP3 (${ayahsCount} Ayahs)`
+            )}
+          </div>
+          <audio
+            controls
+            preload="metadata"
+            src={fullSurahMp3Url}
+            className="w-full h-10"
+          />
+          <div className="flex flex-wrap gap-2 pt-1">
+            <a
+              href={fullSurahMp3Url}
+              download={`surah-${sPad}.mp3`}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="download-full-surah-mp3"
+              className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{t("পূর্ণ সূরা MP3 ডাউনলোড", "Download Full Surah MP3")}</span>
+            </a>
+            {ayahMp3Url && (
+              <a
+                href={ayahMp3Url}
+                download={`surah-${sPad}-ayah-${activeAyahNum}.mp3`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>
+                  {t(
+                    `আয়াত ${localizeDigits(activeAyahNum, "bn")} MP3`,
+                    `Ayah ${activeAyahNum} MP3`
+                  )}
+                </span>
+              </a>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between border-t border-[var(--border-soft)] pt-3">
+          <button
+            type="button"
+            onClick={() => {
+              onStartSequentialPlay();
+              onClose();
+            }}
+            className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs cursor-pointer"
+          >
+            <Play className="h-3.5 w-3.5 fill-current" />
+            <span>{t("শব্দে শব্দে হাইলাইটসহ শুনুন", "Play With Word Highlight")}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            {t("বন্ধ করুন", "Close")}
           </button>
         </div>
       </div>
