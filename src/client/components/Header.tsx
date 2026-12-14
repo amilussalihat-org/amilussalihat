@@ -653,7 +653,7 @@ export function Header() {
             aria-label={t("নোটিফিকেশন ও আপডেট", "Notifications & Updates")}
             title={t("নোটিফিকেশন ও আপডেট", "Notifications & Updates")}
             data-testid="bottom-bar-notifications-btn"
-            className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer ${
+            className={`relative flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer ${
               notificationsOpen
                 ? "btn-logo shadow-sm"
                 : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
@@ -670,29 +670,6 @@ export function Header() {
             )}
           </button>
 
-          <Link
-            to={user ? "/profile" : authLoginTarget}
-            onClick={() => {
-              setMobileOpen(false);
-              setMobileSettingsOpen(false);
-            }}
-            aria-label={
-              user ? t("প্রোফাইল ও পার্সোনাল সেটিংস", "My Profile & Settings") : t("লগইন করুন", "Sign In")
-            }
-            title={
-              user ? t("প্রোফাইল ও পার্সোনাল সেটিংস", "My Profile & Settings") : t("লগইন করুন", "Sign In")
-            }
-            data-testid="mobile-bottom-auth"
-            data-auth-state={user ? "profile" : "login"}
-            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-all active:scale-95 ${
-              location.pathname === "/profile" && !mobileOpen && !mobileSettingsOpen
-                ? "btn-logo shadow-sm"
-                : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
-            }`}
-          >
-            {user ? <UserCircle2 className="h-5 w-5" /> : <LogIn className="h-5 w-5" />}
-          </Link>
-
           <button
             type="button"
             onTouchStart={prefetchMobileSheets}
@@ -703,7 +680,7 @@ export function Header() {
             aria-label={t("সেটিংস", "Settings")}
             title={t("পঠন ও ডিসপ্লে সেটিংস", "Display & Reader Settings")}
             data-testid="mobile-bottom-settings"
-            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer ${
+            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer ${
               mobileSettingsOpen
                 ? "btn-logo shadow-sm"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
@@ -722,7 +699,7 @@ export function Header() {
             title={t("হোম", "Home")}
             aria-current={location.pathname === "/" ? "page" : undefined}
             data-testid="mobile-bottom-home"
-            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-all active:scale-95 ${
+            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 ${
               location.pathname === "/" && !mobileOpen && !mobileSettingsOpen
                 ? "btn-logo shadow-md"
                 : "btn-logo-outline"
@@ -741,7 +718,7 @@ export function Header() {
             title={t("দান করুন ও তহবিল", "Donate & Funds")}
             aria-current={location.pathname === "/donate" ? "page" : undefined}
             data-testid="mobile-bottom-donate"
-            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-all active:scale-95 ${
+            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 ${
               location.pathname === "/donate" && !mobileOpen && !mobileSettingsOpen
                 ? "btn-logo shadow-sm"
                 : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
@@ -760,7 +737,7 @@ export function Header() {
             aria-label={t("মেনু", "Menu")}
             title={t("মেনু (☰)", "Menu (☰)")}
             data-testid="mobile-bottom-menu"
-            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer ${
+            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer ${
               mobileOpen
                 ? "btn-logo shadow-sm"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
