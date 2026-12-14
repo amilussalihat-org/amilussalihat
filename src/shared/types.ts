@@ -295,3 +295,30 @@ export interface ReadingPreferences {
   tafsirFontScale: number;
   readingMode: "verse-by-verse" | "mushaf-clean";
 }
+
+export type NotificationKind = "post" | "ayah";
+export type NotificationAction = "new" | "edit" | "activity";
+
+export interface SiteNotificationItem {
+  id: string;
+  kind: NotificationKind;
+  action: NotificationAction;
+  title_bn: string;
+  title_en: string;
+  subtitle_bn: string;
+  subtitle_en: string;
+  excerpt_bn: string;
+  excerpt_en: string;
+  url: string;
+  timestamp: string;
+}
+
+export interface NotificationsFeedResponse {
+  items: SiteNotificationItem[];
+  counts: {
+    all: number;
+    posts: number;
+    ayahs: number;
+  };
+  syncedAt: string;
+}

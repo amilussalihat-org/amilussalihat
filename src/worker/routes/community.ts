@@ -1,6 +1,14 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { MemberBookmark, UserPersonalSettings } from "../../shared/types";
+import type {
+  MemberBookmark,
+  NotificationsFeedResponse,
+  SiteNotificationItem,
+  UserPersonalSettings,
+} from "../../shared/types";
+import { buildAutoExcerpt } from "../../shared/post-html";
+import { normalizeArticleRecord } from "../../shared/site-settings";
+import { stripHtmlFootnotes, toBengaliDigits } from "../../shared/transliteration";
 import {
   mergeUserPersonalSettings,
   parsePersonalSettingsJson,
@@ -17,6 +25,11 @@ import {
 import { hashPassword, timingSafeStringEqual, verifyPassword } from "../lib/crypto";
 import { withEdgeCache } from "../lib/cache";
 import { getCommunityDb, type HybridDb } from "../lib/hybrid-db";
+import {
+  isMissingTableError,
+  loadActiveTranslationSources,
+  STATIC_SURAH_CUTOFF,
+} from "../lib/quran-hydrator";
 import { loadSocialLinks } from "../lib/site-store";
 
 export const communityRoutes = new Hono<AppEnv>();
@@ -549,3 +562,395 @@ communityRoutes.get("/site-settings/social-links", (c) =>
     return c.json({ socialLinks });
   })
 );
+
+function normalizeNotificationTimestamp(raw: unknown): string {
+  if (raw instanceof Date) {
+    return Number.isNaN(raw.getTime()) ? new Date(0).toISOString() : raw.toISOString();
+  }
+  const str = typeof raw === "string" ? raw.trim() : "";
+  if (!str) return new Date(0).toISOString();
+  const isoCandidate = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(str)
+    ? `${str.replace(" ", "T")}Z`
+    : str;
+  const parsed = Date.parse(isoCandidate);
+  return Number.isNaN(parsed) ? new Date(0).toISOString() : new Date(parsed).toISOString();
+}
+
+function truncateExcerpt(text: string, maxLen = 180): string {
+  const clean = stripHtmlFootnotes(text).replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+const PILLAR_LABELS: Record<string, { bn: string; en: string }> = {
+  education: { bn: "কুরআন শিক্ষা", en: "Quran Education" },
+  service: { bn: "সামাজিক ও মানবকল্যাণ", en: "Social Welfare" },
+  dawah: { bn: "দাওয়াহ ও প্রচার", en: "Dawah & Outreach" },
+};
+
+// GET /api/notifications - Combined live updates feed (articles, welfare activities, Ayah translations/tafsir)
+communityRoutes.get("/notifications", async (c) => {
+  const isFresh = c.req.query("fresh") === "1";
+
+  const compute = async () => {
+    const communityDb = getCommunityDb(c);
+    const d1 = c.env.DB;
+
+    const [articlesRows, activityRows, surahRows, customTransRows, recentTransRows, editedAyahRows, sources] =
+      await Promise.all([
+        communityDb
+          .all<{
+            id: number;
+            slug: string;
+            title: string;
+            title_bn: string;
+            excerpt: string;
+            content: string;
+            category: string;
+            author_name: string;
+            published_at: string | null;
+            created_at: string;
+            updated_at: string;
+          }>(
+            `SELECT id, slug, title, title_bn, excerpt, content, category, author_name,
+                    published_at, created_at, updated_at
+             FROM articles
+             WHERE is_published = 1
+             ORDER BY COALESCE(updated_at, published_at, created_at) DESC
+             LIMIT 25`
+          )
+          .catch(() => []),
+        communityDb
+          .all<{
+            id: number;
+            slug: string;
+            title_bn: string;
+            title_en: string;
+            pillar: string;
+            summary_bn: string;
+            location_bn: string;
+            created_at: string;
+            updated_at: string;
+          }>(
+            `SELECT id, slug, title_bn, title_en, pillar, summary_bn, location_bn,
+                    created_at, updated_at
+             FROM social_activities
+             ORDER BY COALESCE(updated_at, created_at) DESC
+             LIMIT 12`
+          )
+          .catch(() => []),
+        d1
+          .prepare("SELECT surah_number, name_bengali, name_simple FROM surahs")
+          .all<{ surah_number: number; name_bengali: string; name_simple: string }>()
+          .then((r) => r.results)
+          .catch(() => []),
+        d1
+          .prepare(
+            `SELECT surah_number, ayah_number, verse_key, source_slug, language,
+                    translation_text, updated_at
+             FROM quran_custom_translations
+             WHERE TRIM(translation_text) <> ''
+             ORDER BY updated_at DESC
+             LIMIT 80`
+          )
+          .all<{
+            surah_number: number;
+            ayah_number: number;
+            verse_key: string;
+            source_slug: string;
+            language: string;
+            translation_text: string;
+            updated_at: string;
+          }>()
+          .then((r) => r.results)
+          .catch(async (err) => {
+            if (!isMissingTableError(err)) return [];
+            return d1
+              .prepare(
+                `SELECT surah_number, ayah_number, verse_key, source_slug, language,
+                        translation_text, updated_at
+                 FROM ayah_translations
+                 WHERE source_slug IN ('amilus_bn', 'amilus_en')
+                   AND TRIM(translation_text) <> ''
+                 ORDER BY updated_at DESC
+                 LIMIT 80`
+              )
+              .all<{
+                surah_number: number;
+                ayah_number: number;
+                verse_key: string;
+                source_slug: string;
+                language: string;
+                translation_text: string;
+                updated_at: string;
+              }>()
+              .then((r) => r.results)
+              .catch(() => []);
+          }),
+        d1
+          .prepare(
+            `SELECT surah_number, ayah_number, verse_key, source_slug, language,
+                    translation_text, updated_at
+             FROM ayah_translations
+             WHERE updated_at >= ?
+               AND TRIM(translation_text) <> ''
+             ORDER BY updated_at DESC
+             LIMIT 80`
+          )
+          .bind(STATIC_SURAH_CUTOFF)
+          .all<{
+            surah_number: number;
+            ayah_number: number;
+            verse_key: string;
+            source_slug: string;
+            language: string;
+            translation_text: string;
+            updated_at: string;
+          }>()
+          .then((r) => r.results)
+          .catch(() => []),
+        d1
+          .prepare(
+            `SELECT surah_number, ayah_number, verse_key, translation_bn, translation_en,
+                    tafsir_note_bn, tafsir_note_en, updated_at
+             FROM ayahs
+             WHERE TRIM(COALESCE(tafsir_note_bn, '')) <> ''
+                OR TRIM(COALESCE(tafsir_note_en, '')) <> ''
+                OR updated_at >= ?
+             ORDER BY updated_at DESC
+             LIMIT 50`
+          )
+          .bind(STATIC_SURAH_CUTOFF)
+          .all<{
+            surah_number: number;
+            ayah_number: number;
+            verse_key: string;
+            translation_bn: string;
+            translation_en: string;
+            tafsir_note_bn: string;
+            tafsir_note_en: string;
+            updated_at: string;
+          }>()
+          .then((r) => r.results)
+          .catch(() => []),
+        loadActiveTranslationSources(d1).catch(() => []),
+      ]);
+
+    const surahMap = new Map(surahRows.map((s) => [s.surah_number, s]));
+    const sourceMap = new Map(sources.map((s) => [s.slug, s]));
+    const postItems: SiteNotificationItem[] = [];
+
+    for (const rawArticle of articlesRows) {
+      const a = normalizeArticleRecord(rawArticle as unknown as import("../../shared/types").Article);
+      const publishedIso = normalizeNotificationTimestamp(a.published_at || a.created_at);
+      const updatedIso = normalizeNotificationTimestamp(a.updated_at || a.published_at || a.created_at);
+      const isEdit = Date.parse(updatedIso) - Date.parse(publishedIso) > 5 * 60 * 1000;
+      const autoExcerpt = a.excerpt?.trim() || buildAutoExcerpt(a.content);
+
+      postItems.push({
+        id: `article:${a.slug}`,
+        kind: "post",
+        action: isEdit ? "edit" : "new",
+        title_bn: a.title_bn?.trim() || a.title,
+        title_en: a.title?.trim() || a.title_bn,
+        subtitle_bn: `${a.category || "প্রবন্ধ"} • ${a.author_name || "আমিলুস সালিহাত"}`,
+        subtitle_en: `${a.category || "Article"} • ${a.author_name || "Amilus Salihat"}`,
+        excerpt_bn: truncateExcerpt(autoExcerpt),
+        excerpt_en: truncateExcerpt(autoExcerpt),
+        url: `/articles/${encodeURIComponent(a.slug)}`,
+        timestamp: updatedIso,
+      });
+    }
+
+    for (const act of activityRows) {
+      const pillarLabel = PILLAR_LABELS[act.pillar] ?? { bn: "সামাজিক কার্যক্রম", en: "Welfare Activity" };
+      const timestamp = normalizeNotificationTimestamp(act.updated_at || act.created_at);
+      postItems.push({
+        id: `activity:${act.slug || act.id}`,
+        kind: "post",
+        action: "activity",
+        title_bn: act.title_bn,
+        title_en: act.title_en || act.title_bn,
+        subtitle_bn: `${pillarLabel.bn} • ${act.location_bn || "আমিলুস সালিহাত"}`,
+        subtitle_en: `${pillarLabel.en} • Amilus Salihat`,
+        excerpt_bn: truncateExcerpt(act.summary_bn),
+        excerpt_en: truncateExcerpt(act.summary_bn),
+        url: `/activities?pillar=${encodeURIComponent(act.pillar)}`,
+        timestamp,
+      });
+    }
+
+    // Group Ayah translation & tafsir updates per verse_key
+    interface GroupedAyahUpdate {
+      surahNumber: number;
+      ayahNumber: number;
+      verseKey: string;
+      layersBn: string[];
+      layersEn: string[];
+      hasCustom: boolean;
+      hasEdit: boolean;
+      previewBn: string;
+      previewEn: string;
+      timestampMs: number;
+      timestampIso: string;
+    }
+
+    const ayahGroups = new Map<string, GroupedAyahUpdate>();
+    const ensureGroup = (surahNumber: number, ayahNumber: number, verseKey: string): GroupedAyahUpdate => {
+      let group = ayahGroups.get(verseKey);
+      if (!group) {
+        group = {
+          surahNumber,
+          ayahNumber,
+          verseKey,
+          layersBn: [],
+          layersEn: [],
+          hasCustom: false,
+          hasEdit: false,
+          previewBn: "",
+          previewEn: "",
+          timestampMs: 0,
+          timestampIso: new Date(0).toISOString(),
+        };
+        ayahGroups.set(verseKey, group);
+      }
+      return group;
+    };
+
+    const addLayer = (group: GroupedAyahUpdate, labelBn: string, labelEn: string) => {
+      if (!group.layersBn.includes(labelBn)) group.layersBn.push(labelBn);
+      if (!group.layersEn.includes(labelEn)) group.layersEn.push(labelEn);
+    };
+
+    const updateTimestamp = (group: GroupedAyahUpdate, rawTs: string) => {
+      const iso = normalizeNotificationTimestamp(rawTs);
+      const ms = Date.parse(iso);
+      if (ms >= group.timestampMs) {
+        group.timestampMs = ms;
+        group.timestampIso = iso;
+      }
+    };
+
+    const formatSourceLayer = (slug: string, lang: string): { bn: string; en: string } => {
+      if (slug === "amilus_bn") {
+        return { bn: "আমিলুস সালিহাত (বাং)", en: "Amilus Salihat (Bn)" };
+      }
+      if (slug === "amilus_en") {
+        return { bn: "আমিলুস সালিহাত (En)", en: "Amilus Salihat (En)" };
+      }
+      const src = sourceMap.get(slug);
+      if (src) {
+        const suffix = lang === "en" ? "(En)" : "(বাং)";
+        const suffixEn = lang === "en" ? "(En)" : "(Bn)";
+        return {
+          bn: `${src.name_bn} ${suffix}`,
+          en: `${src.name_en} ${suffixEn}`,
+        };
+      }
+      return { bn: slug, en: slug };
+    };
+
+    for (const row of customTransRows) {
+      const group = ensureGroup(row.surah_number, row.ayah_number, row.verse_key);
+      group.hasCustom = true;
+      const label = formatSourceLayer(row.source_slug, row.language);
+      addLayer(group, label.bn, label.en);
+      if (row.language === "bn" && !group.previewBn) {
+        group.previewBn = truncateExcerpt(row.translation_text);
+      } else if (row.language === "en" && !group.previewEn) {
+        group.previewEn = truncateExcerpt(row.translation_text);
+      }
+      updateTimestamp(group, row.updated_at);
+    }
+
+    for (const row of recentTransRows) {
+      const group = ensureGroup(row.surah_number, row.ayah_number, row.verse_key);
+      if (row.source_slug === "amilus_bn" || row.source_slug === "amilus_en") {
+        group.hasCustom = true;
+      } else {
+        group.hasEdit = true;
+      }
+      const label = formatSourceLayer(row.source_slug, row.language);
+      addLayer(group, label.bn, label.en);
+      if (row.language === "bn" && !group.previewBn) {
+        group.previewBn = truncateExcerpt(row.translation_text);
+      } else if (row.language === "en" && !group.previewEn) {
+        group.previewEn = truncateExcerpt(row.translation_text);
+      }
+      updateTimestamp(group, row.updated_at);
+    }
+
+    for (const row of editedAyahRows) {
+      const group = ensureGroup(row.surah_number, row.ayah_number, row.verse_key);
+      const hasTafsir = Boolean(row.tafsir_note_bn?.trim() || row.tafsir_note_en?.trim());
+      if (row.updated_at >= STATIC_SURAH_CUTOFF) {
+        group.hasEdit = true;
+      } else if (hasTafsir && !group.hasCustom) {
+        group.hasCustom = true;
+      }
+      if (hasTafsir) {
+        addLayer(group, "আমিলুস সালিহাত তাফসীর", "Amilus Salihat Tafsir");
+      } else if (row.updated_at >= STATIC_SURAH_CUTOFF) {
+        addLayer(group, "আয়াত পাঠ ও অনুবাদ", "Ayah Text & Translation");
+      }
+      if (!group.previewBn) {
+        group.previewBn = truncateExcerpt(row.tafsir_note_bn || row.translation_bn || row.translation_en);
+      }
+      if (!group.previewEn) {
+        group.previewEn = truncateExcerpt(row.tafsir_note_en || row.translation_en || row.translation_bn);
+      }
+      updateTimestamp(group, row.updated_at);
+    }
+
+    const ayahItems: SiteNotificationItem[] = Array.from(ayahGroups.values())
+      .filter((g) => g.layersBn.length > 0 && (g.previewBn || g.previewEn))
+      .sort((a, b) => b.timestampMs - a.timestampMs)
+      .slice(0, 30)
+      .map((g) => {
+        const surah = surahMap.get(g.surahNumber);
+        const surahBn = surah?.name_bengali || `সূরা ${toBengaliDigits(g.surahNumber)}`;
+        const surahEn = surah?.name_simple || `Surah ${g.surahNumber}`;
+        const verseBn = `${toBengaliDigits(g.surahNumber)}:${toBengaliDigits(g.ayahNumber)}`;
+        const verseEn = `${g.surahNumber}:${g.ayahNumber}`;
+        return {
+          id: `ayah:${g.verseKey}`,
+          kind: "ayah",
+          action: g.hasEdit ? "edit" : "new",
+          title_bn: `সূরা ${surahBn} (${verseBn})`,
+          title_en: `Surah ${surahEn} (${verseEn})`,
+          subtitle_bn: g.layersBn.slice(0, 4).join(" • "),
+          subtitle_en: g.layersEn.slice(0, 4).join(" • "),
+          excerpt_bn: g.previewBn || g.previewEn,
+          excerpt_en: g.previewEn || g.previewBn,
+          url: `/surah/${g.surahNumber}?ayah=${g.ayahNumber}#ayah-${g.ayahNumber}`,
+          timestamp: g.timestampIso,
+        };
+      });
+
+    const merged = [...postItems, ...ayahItems]
+      .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+      .slice(0, 50);
+
+    const payload: NotificationsFeedResponse = {
+      items: merged,
+      counts: {
+        all: merged.length,
+        posts: merged.filter((item) => item.kind === "post").length,
+        ayahs: merged.filter((item) => item.kind === "ayah").length,
+      },
+      syncedAt: new Date().toISOString(),
+    };
+
+    const res = c.json(payload);
+    if (isFresh) {
+      res.headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    }
+    return res;
+  };
+
+  if (isFresh) {
+    return compute();
+  }
+  return withEdgeCache(c, 120, compute);
+});

@@ -74,19 +74,20 @@ async function purgeQuranCache(c: Context<AppEnv>, surahNumber?: number): Promis
     "/api/surahs?place=madinah",
     "/api/surahs/overlay-manifest",
     "/api/translations",
+    "/api/notifications",
     "/api/health",
   ];
   if (surahNumber) {
     paths.push(`/api/surahs/${surahNumber}`);
     paths.push(`/api/surahs/${surahNumber}/overlay`);
   }
-  await purgeEdgeCache(c, paths, ["/api/search", "/api/surahs", "/api/ayahs/by-keys"]);
+  await purgeEdgeCache(c, paths, ["/api/search", "/api/surahs", "/api/ayahs/by-keys", "/api/notifications"]);
 }
 
 async function purgeArticlesCache(c: Context<AppEnv>, slug?: string): Promise<void> {
-  const paths = ["/api/articles", "/api/articles?limit=3", "/api/home", "/api/health"];
+  const paths = ["/api/articles", "/api/articles?limit=3", "/api/home", "/api/notifications", "/api/health"];
   if (slug) paths.push(`/api/articles/${encodeURIComponent(slug)}`);
-  await purgeEdgeCache(c, paths, ["/api/articles", "/api/home", "/api/search"]);
+  await purgeEdgeCache(c, paths, ["/api/articles", "/api/home", "/api/search", "/api/notifications"]);
 }
 
 async function purgeWelfareCache(c: Context<AppEnv>, fundSlug?: string): Promise<void> {
@@ -96,10 +97,11 @@ async function purgeWelfareCache(c: Context<AppEnv>, fundSlug?: string): Promise
     "/api/activities",
     "/api/activities?featured=1",
     "/api/home",
+    "/api/notifications",
     "/api/health",
   ];
   if (fundSlug) paths.push(`/api/funds/${encodeURIComponent(fundSlug)}`);
-  await purgeEdgeCache(c, paths, ["/api/funds", "/api/activities", "/api/home"]);
+  await purgeEdgeCache(c, paths, ["/api/funds", "/api/activities", "/api/home", "/api/notifications"]);
 }
 
 const updateSurahSchema = z.object({

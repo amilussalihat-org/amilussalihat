@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import {
+  Bell,
   BookOpen,
   Compass,
   FileText,
@@ -21,8 +22,43 @@ import {
   Users,
   X,
 } from "lucide-react";
+import type { NotificationsFeedResponse } from "../../shared/types";
 import { useApp } from "../context/AppContext";
-import { clearClientApiCache } from "../lib/api";
+import { apiFetch, clearClientApiCache } from "../lib/api";
+import { bengaliDigitsToAscii, toBengaliDigits } from "../../shared/transliteration";
+
+function localizeBadgeDigits(value: string | number, lang: "bn" | "en"): string {
+  const raw = String(value);
+  return lang === "en" ? bengaliDigitsToAscii(raw) : toBengaliDigits(raw);
+}
+
+const READ_NOTIFICATIONS_STORAGE_KEY = "amilus_read_notifications_v1";
+
+function loadReadNotificationIds(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = window.localStorage.getItem(READ_NOTIFICATIONS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((v): v is string => typeof v === "string"))
+      : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function persistReadNotificationIds(ids: Set<string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      READ_NOTIFICATIONS_STORAGE_KEY,
+      JSON.stringify(Array.from(ids).slice(-200))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 const GlobalSearchModal = lazy(() =>
   import("./GlobalSearchModal").then((m) => ({ default: m.GlobalSearchModal }))
@@ -30,6 +66,10 @@ const GlobalSearchModal = lazy(() =>
 
 const MobileHeaderSheets = lazy(() =>
   import("./MobileHeaderSheets").then((m) => ({ default: m.MobileHeaderSheets }))
+);
+
+const NotificationsModal = lazy(() =>
+  import("./NotificationsModal").then((m) => ({ default: m.NotificationsModal }))
 );
 
 function prefetchSearchModal() {
@@ -40,6 +80,10 @@ function prefetchMobileSheets() {
   void import("./MobileHeaderSheets");
 }
 
+function prefetchNotificationsModal() {
+  void import("./NotificationsModal");
+}
+
 export function Header() {
   const { theme, toggleTheme, lang, toggleLang, t, user, refreshAuth, logout } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -47,9 +91,119 @@ export function Header() {
   const [syncing, setSyncing] = useState(false);
   const [syncToast, setSyncToast] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationsData, setNotificationsData] = useState<NotificationsFeedResponse | null>(null);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationsSyncing, setNotificationsSyncing] = useState(false);
+  const [notificationsError, setNotificationsError] = useState<string | null>(null);
+  const [readNotificationIds, setReadNotificationIds] = useState<Set<string>>(() =>
+    loadReadNotificationIds()
+  );
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
   const location = useLocation();
+
+  const fetchNotifications = useCallback(
+    async (options?: { fresh?: boolean }) => {
+      const fresh = options?.fresh ?? false;
+      if (fresh) {
+        setNotificationsSyncing(true);
+        clearClientApiCache();
+      } else {
+        setNotificationsLoading((prev) => prev || !notificationsData);
+      }
+      setNotificationsError(null);
+      try {
+        const res = await apiFetch<NotificationsFeedResponse>(
+          fresh ? "/api/notifications?fresh=1" : "/api/notifications"
+        );
+        setNotificationsData(res);
+      } catch {
+        setNotificationsError(
+          t(
+            "নোটিফিকেশন লোড করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।",
+            "Could not load notifications. Please try again."
+          )
+        );
+      } finally {
+        setNotificationsLoading(false);
+        setNotificationsSyncing(false);
+      }
+    },
+    [notificationsData, t]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const run = () => {
+      if (!cancelled) {
+        void fetchNotifications();
+      }
+    };
+    if ("requestIdleCallback" in window) {
+      const idleId = window.requestIdleCallback(run, { timeout: 1500 });
+      return () => {
+        cancelled = true;
+        window.cancelIdleCallback(idleId);
+      };
+    }
+    const timerId = globalThis.setTimeout(run, 300);
+    return () => {
+      cancelled = true;
+      globalThis.clearTimeout(timerId);
+    };
+  }, []); // initial non-blocking unread check
+
+  useEffect(() => {
+    const onGlobalSync = () => {
+      void fetchNotifications({ fresh: true });
+    };
+    window.addEventListener("amilus:sync", onGlobalSync);
+    return () => window.removeEventListener("amilus:sync", onGlobalSync);
+  }, [fetchNotifications]);
+
+  const unreadNotificationCount = useMemo(() => {
+    const items = notificationsData?.items ?? [];
+    return items.filter((item) => !readNotificationIds.has(item.id)).length;
+  }, [notificationsData, readNotificationIds]);
+
+  const unreadBadgeText = useMemo(() => {
+    if (unreadNotificationCount <= 0) return "";
+    return unreadNotificationCount > 99
+      ? `${localizeBadgeDigits(99, lang)}+`
+      : localizeBadgeDigits(unreadNotificationCount, lang);
+  }, [unreadNotificationCount, lang]);
+
+  function openNotifications() {
+    setMobileOpen(false);
+    setMobileSettingsOpen(false);
+    setUserMenuOpen(false);
+    setNotificationsOpen(true);
+    if (!notificationsData) {
+      void fetchNotifications();
+    }
+  }
+
+  function markNotificationRead(id: string) {
+    setReadNotificationIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      persistReadNotificationIds(next);
+      return next;
+    });
+  }
+
+  function markAllNotificationsRead() {
+    const items = notificationsData?.items ?? [];
+    if (items.length === 0) return;
+    setReadNotificationIds((prev) => {
+      const next = new Set(prev);
+      for (const item of items) next.add(item.id);
+      persistReadNotificationIds(next);
+      return next;
+    });
+  }
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -58,6 +212,7 @@ export function Header() {
         setSearchOpen((v) => !v);
       } else if (e.key === "Escape") {
         setSearchOpen(false);
+        setNotificationsOpen(false);
         setUserMenuOpen(false);
         setMobileOpen(false);
         setMobileSettingsOpen(false);
@@ -228,6 +383,27 @@ export function Header() {
                 <Sun className="h-4 w-4 text-[#E0CEBA]" />
               ) : (
                 <Moon className="h-4 w-4 text-emerald-800" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onMouseEnter={prefetchNotificationsModal}
+              onFocus={prefetchNotificationsModal}
+              onClick={openNotifications}
+              data-testid="desktop-notifications-btn"
+              className="btn-logo-outline relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl cursor-pointer"
+              aria-label={t("নোটিফিকেশন ও আপডেট", "Notifications & Updates")}
+              title={t("নোটিফিকেশন ও আপডেট", "Notifications & Updates")}
+            >
+              <Bell className="h-4 w-4 text-emerald-800 dark:text-[#E0CEBA]" />
+              {unreadNotificationCount > 0 && (
+                <span
+                  data-testid="desktop-notifications-badge"
+                  className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold leading-none text-slate-950 ring-2 ring-[var(--bg-surface)] dark:bg-[#E0CEBA] dark:text-[#26292E]"
+                >
+                  {unreadBadgeText}
+                </span>
               )}
             </button>
 
@@ -470,6 +646,30 @@ export function Header() {
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 border-t border-[var(--border-soft)] bg-[var(--bg-surface)] shadow-[0_-4px_20px_rgba(0,0,0,0.08)] dark:shadow-[0_-6px_24px_rgba(0,0,0,0.45)] px-2 select-none"
       >
         <div className="mx-auto flex h-full w-full max-w-md items-center justify-around">
+          <button
+            type="button"
+            onTouchStart={prefetchNotificationsModal}
+            onClick={openNotifications}
+            aria-label={t("নোটিফিকেশন ও আপডেট", "Notifications & Updates")}
+            title={t("নোটিফিকেশন ও আপডেট", "Notifications & Updates")}
+            data-testid="bottom-bar-notifications-btn"
+            className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer ${
+              notificationsOpen
+                ? "btn-logo shadow-sm"
+                : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
+            }`}
+          >
+            <Bell className="h-5 w-5" />
+            {unreadNotificationCount > 0 && (
+              <span
+                data-testid="mobile-notifications-badge"
+                className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9.5px] font-bold leading-none text-slate-950 ring-2 ring-[var(--bg-surface)] dark:bg-[#E0CEBA] dark:text-[#26292E]"
+              >
+                {unreadBadgeText}
+              </span>
+            )}
+          </button>
+
           <Link
             to={user ? "/profile" : authLoginTarget}
             onClick={() => {
@@ -484,7 +684,7 @@ export function Header() {
             }
             data-testid="mobile-bottom-auth"
             data-auth-state={user ? "profile" : "login"}
-            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 ${
+            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-all active:scale-95 ${
               location.pathname === "/profile" && !mobileOpen && !mobileSettingsOpen
                 ? "btn-logo shadow-sm"
                 : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
@@ -503,7 +703,7 @@ export function Header() {
             aria-label={t("সেটিংস", "Settings")}
             title={t("পঠন ও ডিসপ্লে সেটিংস", "Display & Reader Settings")}
             data-testid="mobile-bottom-settings"
-            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer ${
+            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer ${
               mobileSettingsOpen
                 ? "btn-logo shadow-sm"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
@@ -522,7 +722,7 @@ export function Header() {
             title={t("হোম", "Home")}
             aria-current={location.pathname === "/" ? "page" : undefined}
             data-testid="mobile-bottom-home"
-            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 ${
+            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-all active:scale-95 ${
               location.pathname === "/" && !mobileOpen && !mobileSettingsOpen
                 ? "btn-logo shadow-md"
                 : "btn-logo-outline"
@@ -541,7 +741,7 @@ export function Header() {
             title={t("দান করুন ও তহবিল", "Donate & Funds")}
             aria-current={location.pathname === "/donate" ? "page" : undefined}
             data-testid="mobile-bottom-donate"
-            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 ${
+            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-all active:scale-95 ${
               location.pathname === "/donate" && !mobileOpen && !mobileSettingsOpen
                 ? "btn-logo shadow-sm"
                 : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
@@ -560,7 +760,7 @@ export function Header() {
             aria-label={t("মেনু", "Menu")}
             title={t("মেনু (☰)", "Menu (☰)")}
             data-testid="mobile-bottom-menu"
-            className={`flex h-11 w-11 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer ${
+            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer ${
               mobileOpen
                 ? "btn-logo shadow-sm"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
@@ -593,6 +793,23 @@ export function Header() {
       {searchOpen && (
         <Suspense fallback={null}>
           <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
+        </Suspense>
+      )}
+
+      {notificationsOpen && (
+        <Suspense fallback={null}>
+          <NotificationsModal
+            open={notificationsOpen}
+            onClose={() => setNotificationsOpen(false)}
+            data={notificationsData}
+            loading={notificationsLoading}
+            syncing={notificationsSyncing}
+            error={notificationsError}
+            readIds={readNotificationIds}
+            onSync={() => void fetchNotifications({ fresh: true })}
+            onMarkRead={markNotificationRead}
+            onMarkAllRead={markAllNotificationsRead}
+          />
         </Suspense>
       )}
     </>

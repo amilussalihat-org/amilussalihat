@@ -2072,4 +2072,93 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       surahNumber: 1,
     });
   });
+
+  it("returns combined posts, activities, and live Ayah updates from GET /api/notifications", async () => {
+    const loginRes = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    expect(loginRes.status).toBe(200);
+    const adminCookie = extractSessionCookie(loginRes);
+
+    const s112 = (await (
+      await exports.default.fetch("http://example.com/api/surahs/112")
+    ).json()) as {
+      ayahs: Array<{
+        id: number;
+        arabic_text: string;
+        transliteration: string;
+        transliteration_bn: string;
+        translation_bn: string;
+        translation_en: string;
+      }>;
+    };
+
+    const ayah1 = s112.ayahs[0];
+    const amilusBnText = "বলুন, তিনি আল্লাহ একক ও অদ্বিতীয় (আমিলুস সালিহাত)।";
+    const updateRes = await exports.default.fetch(
+      `http://example.com/api/admin/ayahs/${ayah1.id}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          arabic_text: ayah1.arabic_text,
+          transliteration: ayah1.transliteration,
+          transliteration_bn: ayah1.transliteration_bn,
+          translation_bn: ayah1.translation_bn,
+          translation_en: ayah1.translation_en,
+          tafsir_note_bn: "তাওহীদের বিশুদ্ধ ঘোষণা",
+          tafsir_note_en: "Pure declaration of Tawheed",
+          translations: [
+            { source_slug: "amilus_bn", translation_text: amilusBnText },
+          ],
+        }),
+      }
+    );
+    expect(updateRes.status).toBe(200);
+
+    const freshRes = await exports.default.fetch(
+      "http://example.com/api/notifications?fresh=1"
+    );
+    expect(freshRes.status).toBe(200);
+    expect(freshRes.headers.get("Cache-Control") ?? "").toContain("no-store");
+
+    const feed = (await freshRes.json()) as {
+      items: Array<{
+        id: string;
+        kind: "post" | "ayah";
+        action: string;
+        title_bn: string;
+        subtitle_bn: string;
+        excerpt_bn: string;
+        url: string;
+        timestamp: string;
+      }>;
+      counts: { all: number; posts: number; ayahs: number };
+      syncedAt: string;
+    };
+
+    expect(feed.counts.all).toBe(feed.items.length);
+    expect(feed.counts.posts).toBeGreaterThan(0);
+    expect(feed.counts.ayahs).toBeGreaterThan(0);
+
+    const ayahNotif = feed.items.find((item) => item.id === "ayah:112:1");
+    expect(ayahNotif).toBeTruthy();
+    expect(ayahNotif?.url).toBe("/surah/112?ayah=1#ayah-1");
+    expect(ayahNotif?.subtitle_bn).toContain("আমিলুস সালিহাত");
+    expect(ayahNotif?.excerpt_bn.length).toBeGreaterThan(0);
+
+    const postNotif = feed.items.find((item) => item.kind === "post");
+    expect(postNotif).toBeTruthy();
+    expect(
+      postNotif?.url.startsWith("/articles/") || postNotif?.url.startsWith("/activities")
+    ).toBe(true);
+
+    // Ensure no legacy third-party brand leaks
+    expect(JSON.stringify(feed)).not.toContain("কুরআন অন্বেষা");
+  });
 });
