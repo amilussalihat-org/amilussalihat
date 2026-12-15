@@ -2203,4 +2203,17 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(txData.translations[1]).toContain("</h3>");
     expect(txData.translations[1]).toContain("25");
   });
+
+  it("never returns cached text/html SPA fallbacks for missing static JS/CSS/data paths", async () => {
+    for (const badPath of [
+      "/assets/nonexistent-chunk.js",
+      "/assets/nonexistent-style.css",
+      "/data/surahs/9999.json",
+    ]) {
+      const res = await exports.default.fetch(`http://example.com${badPath}`);
+      expect(res.status).toBe(404);
+      expect(res.headers.get("content-type")).not.toContain("text/html");
+      expect(res.headers.get("cache-control")).toContain("no-store");
+    }
+  });
 });

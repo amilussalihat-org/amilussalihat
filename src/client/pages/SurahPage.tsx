@@ -152,6 +152,9 @@ export function SurahPage() {
   });
   const [cachingSurahProgress, setCachingSurahProgress] = useState<string | null>(null);
   const [toolbarJumpInput, setToolbarJumpInput] = useState("");
+  const [activeAyahSelect, setActiveAyahSelect] = useState<number>(() =>
+    targetAyahParam > 0 ? targetAyahParam : 1
+  );
   const [readerToast, setReaderToast] = useState<string | null>(null);
   const [globalCollapseSignal, setGlobalCollapseSignal] = useState(0);
   const [globalCollapsed, setGlobalCollapsed] = useState(false);
@@ -194,6 +197,7 @@ export function SurahPage() {
   const readingModeRef = useRef<"verse-by-verse" | "mushaf-clean">(readingPrefs.readingMode);
   const controlsCardRef = useRef<HTMLDivElement | null>(null);
   const lastNavScrollKeyRef = useRef<string>("");
+  const settleJumpAyahRef = useRef<{ ayahNum: number; expiresAt: number } | null>(null);
   const smoothScrollLockRef = useRef<{
     untilMs: number;
     ayahNum: number;
@@ -372,15 +376,46 @@ export function SurahPage() {
   useEffect(() => () => stopAyahAudio(), [stopAyahAudio]);
 
   useEffect(() => {
+    setActiveAyahSelect(targetAyahParam > 0 ? targetAyahParam : 1);
+  }, [surahNum, targetAyahParam]);
+
+  useEffect(() => {
     const updateScrollFlags = () => {
       setShowQuickScroll(window.scrollY > 180);
       const anchor = controlsCardRef.current;
-      if (!anchor) return;
-      const threshold = window.innerWidth >= 1024 ? 76 : 114;
-      const out = anchor.getBoundingClientRect().bottom <= threshold;
-      setControlsScrolledOut(out);
-      if (!out) {
-        setFloatingControlsOpen(false);
+      if (anchor) {
+        const threshold = window.innerWidth >= 1024 ? 76 : 114;
+        const out = anchor.getBoundingClientRect().bottom <= threshold;
+        setControlsScrolledOut(out);
+        if (!out) {
+          setFloatingControlsOpen(false);
+        }
+      }
+
+      if (!loading && !pendingScrollRef.current && Date.now() > smoothScrollLockRef.current.untilMs) {
+        if (window.scrollY <= 80 && targetAyahParam <= 0) {
+          setActiveAyahSelect((prev) => (prev === 1 ? prev : 1));
+          return;
+        }
+        const stickyBarEl = document.querySelector<HTMLElement>('[data-testid="sticky-surah-bar"]');
+        const minStickyBottom = window.innerWidth >= 1024 ? 120 : 150;
+        const stickyBottom = stickyBarEl
+          ? Math.max(minStickyBottom, Math.ceil(stickyBarEl.getBoundingClientRect().bottom) + 12)
+          : window.innerWidth >= 1024
+            ? 144
+            : 172;
+        const focusLine = stickyBottom + 48;
+        const ayahEls = document.querySelectorAll<HTMLElement>('[id^="ayah-"]');
+        for (let i = 0; i < ayahEls.length; i++) {
+          const el = ayahEls[i];
+          if (el.getBoundingClientRect().bottom > focusLine) {
+            const parsedNum = Number.parseInt(el.id.slice(5), 10);
+            if (parsedNum > 0) {
+              setActiveAyahSelect((prev) => (prev === parsedNum ? prev : parsedNum));
+            }
+            break;
+          }
+        }
       }
     };
     window.addEventListener("scroll", updateScrollFlags, { passive: true });
@@ -389,7 +424,7 @@ export function SurahPage() {
       window.removeEventListener("scroll", updateScrollFlags);
       window.cancelAnimationFrame(rafId);
     };
-  }, [surahNum, loading]);
+  }, [surahNum, loading, targetAyahParam]);
 
   // Load Surah index once from Cloudflare Static CDN (0 D1 reads)
   useEffect(() => {
@@ -655,8 +690,35 @@ export function SurahPage() {
         void ensureAyahRendered(ayahNumber);
         return;
       }
-      const safeTopClearance = getSafeTopClearance();
       const rect = el.getBoundingClientRect();
+      let safeTopClearance = getSafeTopClearance();
+      let row2CollapseShift = 0;
+      const stickyBar = document.querySelector<HTMLElement>('[data-testid="sticky-surah-bar"]');
+      if (stickyBar) {
+        const isDesktop = window.innerWidth >= 1024;
+        const pinnedTop = isDesktop ? 64 : 101;
+        const heroThreshold = isDesktop ? 76 : 114;
+        const stickyRect = stickyBar.getBoundingClientRect();
+        const heroBottom = controlsCardRef.current?.getBoundingClientRect().bottom ?? -1;
+        const row1El = stickyBar.firstElementChild as HTMLElement | null;
+        const collapsedHeight = row1El
+          ? Math.ceil(row1El.getBoundingClientRect().height) + 18
+          : 62;
+        const pinnedBarHeight =
+          floatingControlsOpen || settingsOpen ? Math.ceil(stickyRect.height) : collapsedHeight;
+        const pinnedClearance = pinnedTop + pinnedBarHeight + 12;
+        if (stickyRect.top > pinnedTop + 2) {
+          const estimatedDelta = rect.top - pinnedClearance;
+          if (heroBottom - estimatedDelta <= heroThreshold) {
+            safeTopClearance = pinnedClearance;
+            if (!controlsScrolledOut && !floatingControlsOpen && !settingsOpen) {
+              row2CollapseShift = Math.max(0, Math.ceil(stickyRect.height) - collapsedHeight);
+            }
+          }
+        } else {
+          safeTopClearance = Math.max(120, Math.ceil(stickyRect.bottom) + 12);
+        }
+      }
       if (
         onlyIfObscured &&
         rect.top >= safeTopClearance - 4 &&
@@ -664,22 +726,46 @@ export function SurahPage() {
       ) {
         return;
       }
-      const targetTop = Math.max(0, window.scrollY + rect.top - safeTopClearance);
+      const targetTop = Math.max(
+        0,
+        window.scrollY + rect.top - safeTopClearance - row2CollapseShift
+      );
       const prefersReducedMotion =
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const useInstant = prefersReducedMotion || Math.abs(targetTop - window.scrollY) > 2800;
+      settleJumpAyahRef.current = !onlyIfObscured
+        ? { ayahNum: ayahNumber, expiresAt: Date.now() + 1000 }
+        : null;
       smoothScrollLockRef.current = {
-        untilMs: Date.now() + (prefersReducedMotion ? 50 : 560),
+        untilMs: Date.now() + (useInstant ? 180 : 950),
         ayahNum: ayahNumber,
         docRowTop: -1,
       };
       window.scrollTo({
         top: targetTop,
-        behavior: prefersReducedMotion ? "auto" : "smooth",
+        behavior: useInstant ? "instant" : "smooth",
       });
     },
-    [getSafeTopClearance, ensureAyahRendered]
+    [controlsScrolledOut, ensureAyahRendered, floatingControlsOpen, getSafeTopClearance, settingsOpen]
   );
+
+  useEffect(() => {
+    const settle = settleJumpAyahRef.current;
+    if (!settle || Date.now() > settle.expiresAt) return;
+    settleJumpAyahRef.current = null;
+    const rafId = window.requestAnimationFrame(() => {
+      const el = document.getElementById(`ayah-${settle.ayahNum}`);
+      const stickyBar = document.querySelector<HTMLElement>('[data-testid="sticky-surah-bar"]');
+      if (!el || !stickyBar) return;
+      const desiredTop = Math.ceil(stickyBar.getBoundingClientRect().bottom) + 12;
+      const delta = el.getBoundingClientRect().top - desiredTop;
+      if (Math.abs(delta) > 6) {
+        window.scrollBy({ top: delta, behavior: "instant" });
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [controlsScrolledOut]);
 
   useEffect(() => {
     const pending = pendingScrollRef.current;
@@ -687,7 +773,10 @@ export function SurahPage() {
     const el = document.getElementById(`ayah-${pending.ayahNumber}`);
     if (!el) return;
     pendingScrollRef.current = null;
-    scrollAyahToVisibleTop(pending.ayahNumber, pending.onlyIfObscured);
+    const rafId = window.requestAnimationFrame(() => {
+      scrollAyahToVisibleTop(pending.ayahNumber, pending.onlyIfObscured);
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [renderWindow, ayahs.length, readingPrefs.readingMode, scrollAyahToVisibleTop]);
 
   // Expand visible window cleanly as user approaches the bottom of the rendered batch
@@ -1256,6 +1345,7 @@ export function SurahPage() {
       }
       if (res.kind === "ayah") {
         if (res.surahNumber === surahNum) {
+          setActiveAyahSelect(res.ayahNumber);
           scrollAyahToVisibleTop(res.ayahNumber, false);
           showToast(
             t(
@@ -1717,6 +1807,17 @@ export function SurahPage() {
     }
   };
 
+  const currentSurahMeta =
+    surah ?? allSurahs.find((s) => s.surah_number === surahNum);
+  const totalAyahCount = Math.max(currentSurahMeta?.ayah_count ?? 0, ayahs.length);
+  const ayahDropdownNumbers = useMemo(
+    () => Array.from({ length: totalAyahCount }, (_, idx) => idx + 1),
+    [totalAyahCount]
+  );
+  const displaySelectedAyah = Math.min(
+    Math.max(1, playingAyahNum ?? activeAyahSelect),
+    Math.max(1, totalAyahCount)
+  );
   const surahAllCached =
     ayahs.length > 0 && ayahs.every((a) => cachedAudioKeys.has(a.verse_key));
 
@@ -2649,43 +2750,49 @@ export function SurahPage() {
                       </form>
 
                       <select
-                        value={surahNum}
+                        value={displaySelectedAyah}
                         onChange={(e) => {
-                          const targetSurah = Number(e.target.value);
-                          if (targetSurah >= 1 && targetSurah <= 114 && targetSurah !== surahNum) {
-                            navigate(`/surah/${targetSurah}`);
+                          const targetAyah = Number(e.target.value);
+                          if (targetAyah >= 1 && targetAyah <= Math.max(1, totalAyahCount)) {
+                            setActiveAyahSelect(targetAyah);
+                            scrollAyahToVisibleTop(targetAyah, false);
+                            showToast(
+                              t(
+                                `আয়াত ${localizeDigits(targetAyah, "bn")}-এ নেওয়া হচ্ছে...`,
+                                `Jumping to Ayah ${targetAyah}...`
+                              )
+                            );
                           }
                         }}
                         onFocus={() => {
-                          if (surahNum < 114) prefetchSurah(surahNum + 1);
+                          if (totalAyahCount > ayahs.length) {
+                            void ensureFullSurahRef.current?.();
+                          }
                         }}
-                        data-testid="toolbar-surah-select"
-                        aria-label={t("সূরা নির্বাচন করুন", "Select Surah")}
-                        title={t("যেকোনো সূরায় যান", "Jump to any Surah")}
-                        className="font-bengali h-7 sm:h-8 w-[98px] sm:w-auto sm:max-w-[205px] truncate rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer focus:outline-none focus:border-emerald-700/50"
+                        data-testid="toolbar-ayah-select"
+                        aria-label={t("আয়াত নম্বর নির্বাচন করুন", "Select Ayah Number")}
+                        title={t(
+                          `আয়াত নম্বরে যান (১–${localizeDigits(Math.max(1, totalAyahCount), lang)})`,
+                          `Jump to Ayah (1–${Math.max(1, totalAyahCount)})`
+                        )}
+                        className="font-bengali h-7 sm:h-8 w-[76px] sm:w-auto sm:min-w-[100px] rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-1.5 sm:px-3 text-[11px] sm:text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer focus:outline-none focus:border-emerald-700/50"
                       >
-                        {allSurahs.length > 0 ? (
-                          allSurahs.map((s) => (
+                        {ayahDropdownNumbers.length > 0 ? (
+                          ayahDropdownNumbers.map((num) => (
                             <option
-                              key={s.surah_number}
-                              value={s.surah_number}
+                              key={num}
+                              value={num}
                               className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
                             >
-                              {localizeDigits(s.surah_number, lang)}.{" "}
-                              {lang === "en" ? s.name_simple : s.name_bengali}
+                              {t("আয়াত", "Ayah")} {localizeDigits(num, lang)}
                             </option>
                           ))
                         ) : (
                           <option
-                            value={surahNum}
+                            value={1}
                             className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
                           >
-                            {localizeDigits(surahNum, lang)}.{" "}
-                            {surah
-                              ? lang === "en"
-                                ? surah.name_simple
-                                : surah.name_bengali
-                              : t("সূরা", "Surah")}
+                            {t("আয়াত ১", "Ayah 1")}
                           </option>
                         )}
                       </select>

@@ -79,6 +79,63 @@ app.route("/api", communityRoutes);
 app.route("/api", welfareRoutes);
 app.route("/api/admin", adminRoutes);
 
+function isExpectedAssetMime(pathLower: string, contentTypeLower: string): boolean {
+  if (contentTypeLower.includes("text/html")) return false;
+  if (pathLower.endsWith(".js") || pathLower.endsWith(".mjs")) {
+    return contentTypeLower.includes("javascript") || contentTypeLower.includes("ecmascript");
+  }
+  if (pathLower.endsWith(".css")) {
+    return contentTypeLower.includes("text/css");
+  }
+  if (pathLower.endsWith(".json")) {
+    return contentTypeLower.includes("json");
+  }
+  return true;
+}
+
+function uncachedAssetNotFound(status = 404): Response {
+  return new Response("Not Found", {
+    status: status >= 400 ? status : 404,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+      "CDN-Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+// Guard static bundles/fonts/JSON against SPA HTML fallbacks ever getting cached as immutable JS/CSS
+app.on(["GET", "HEAD"], ["/assets/*", "/fonts/*", "/data/*"], async (c) => {
+  const assets = c.env.ASSETS;
+  if (!assets) {
+    return uncachedAssetNotFound(404);
+  }
+  const assetRes = await assets.fetch(c.req.raw);
+  if (assetRes.status === 304) {
+    return assetRes;
+  }
+  const contentType = (assetRes.headers.get("content-type") ?? "").toLowerCase();
+  const pathLower = c.req.path.toLowerCase();
+  if (assetRes.status >= 400 || !isExpectedAssetMime(pathLower, contentType)) {
+    await assetRes.body?.cancel();
+    return uncachedAssetNotFound(assetRes.status);
+  }
+  const headers = new Headers(assetRes.headers);
+  headers.set(
+    "Cache-Control",
+    pathLower.startsWith("/data/")
+      ? "public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400"
+      : "public, max-age=31536000, immutable"
+  );
+  headers.set("X-Content-Type-Options", "nosniff");
+  return new Response(assetRes.body, {
+    status: assetRes.status,
+    statusText: assetRes.statusText,
+    headers,
+  });
+});
+
 app.notFound((c) => {
   if (c.req.path.startsWith("/api/")) {
     return c.json({ error: "API endpoint not found." }, 404);

@@ -24,6 +24,7 @@
 
 @layer base {
   :root {
+    --amilus-css-rev: 2;
     --bg-canvas: #FFF3E3;
     --bg-surface: rgba(255, 250, 243, 0.95);
     --bg-subtle: rgba(244, 229, 206, 0.85);
