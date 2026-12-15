@@ -91,6 +91,12 @@ html[lang="en"] .font-bengali {
   font-family: "Plus Jakarta Sans", "Bornomala", system-ui, sans-serif;
 }
 
+html[lang="en"] .notranslate.font-bengali,
+html[lang="en"] .notranslate .font-bengali,
+html[lang="en"] .font-bengali[lang="bn"] {
+  font-family: "Bornomala", "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
 /* Rich Post / Article Prose Styling & Card Box */
 .article-prose {
   line-height: 1.75;

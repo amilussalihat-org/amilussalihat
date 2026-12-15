@@ -298,7 +298,7 @@ export function Header() {
           >
             <img
               src="/logo-96.webp"
-              alt={t("আমিলুস সালিহাত (Amilus Salihat) লোগো", "Amilus Salihat Logo")}
+              alt="আমিলুস সালিহাত — Amilus Salihat"
               width={44}
               height={44}
               fetchPriority="high"
@@ -306,10 +306,16 @@ export function Header() {
               className="h-9 w-9 lg:h-11 lg:w-11 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-[#E0CEBA]/45 transition-transform duration-200 group-hover:scale-105"
             />
             <div className="leading-tight whitespace-nowrap shrink-0 notranslate" translate="no">
-              <div className="font-bengali text-[15px] xl:text-lg font-bold tracking-tight text-white group-hover:text-[#E0CEBA] transition-colors whitespace-nowrap">
+              <div
+                lang="bn"
+                className="font-bengali text-[15px] xl:text-lg font-bold tracking-tight text-white group-hover:text-[#E0CEBA] transition-colors whitespace-nowrap"
+              >
                 আমিলুস সালিহাত
               </div>
-              <div className="text-[9px] lg:text-[10px] xl:text-[11px] font-semibold uppercase tracking-wider text-[#E0CEBA] whitespace-nowrap">
+              <div
+                lang="en"
+                className="text-[9px] lg:text-[10px] xl:text-[11px] font-semibold uppercase tracking-wider text-[#E0CEBA] whitespace-nowrap"
+              >
                 Amilus Salihat
               </div>
             </div>

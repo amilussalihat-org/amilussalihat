@@ -95,7 +95,7 @@ export function Footer() {
             <div className="flex items-center gap-3">
               <img
                 src="/logo-96.webp"
-                alt={t("আমিলুস সালিহাত (Amilus Salihat) লোগো", "Amilus Salihat Logo")}
+                alt="আমিলুস সালিহাত — Amilus Salihat"
                 width={44}
                 height={44}
                 loading="lazy"
@@ -103,10 +103,10 @@ export function Footer() {
                 className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-[#E0CEBA]/45"
               />
               <div className="notranslate" translate="no">
-                <h3 className="font-bengali text-lg font-bold text-white">
+                <h3 lang="bn" className="font-bengali text-lg font-bold text-white">
                   আমিলুস সালিহাত
                 </h3>
-                <p className="text-xs uppercase tracking-wider text-[#E0CEBA]">
+                <p lang="en" className="text-xs uppercase tracking-wider text-[#E0CEBA]">
                   Amilus Salihat
                 </p>
               </div>
