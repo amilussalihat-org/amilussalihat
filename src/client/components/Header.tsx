@@ -25,6 +25,7 @@ import {
 import type { NotificationsFeedResponse } from "../../shared/types";
 import { useApp } from "../context/AppContext";
 import { apiFetch, clearClientApiCache } from "../lib/api";
+import { preloadAutoTranslator } from "../lib/translate-runtime";
 import { bengaliDigitsToAscii, toBengaliDigits } from "../../shared/transliteration";
 
 function localizeBadgeDigits(value: string | number, lang: "bn" | "en"): string {
@@ -85,7 +86,19 @@ function prefetchNotificationsModal() {
 }
 
 export function Header() {
-  const { theme, toggleTheme, lang, toggleLang, t, user, refreshAuth, logout } = useApp();
+  const {
+    theme,
+    toggleTheme,
+    lang,
+    toggleLang,
+    t,
+    user,
+    refreshAuth,
+    logout,
+  } = useApp();
+  const prefetchTranslator = () => {
+    void preloadAutoTranslator();
+  };
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -354,12 +367,15 @@ export function Header() {
 
             <button
               type="button"
+              onMouseEnter={prefetchTranslator}
+              onFocus={prefetchTranslator}
+              onTouchStart={prefetchTranslator}
               onClick={toggleLang}
               className="btn-logo-outline inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
               aria-label={
                 lang === "bn"
                   ? "Switch website language to English"
-                  : "ওয়েবসাইটের ভাষা বাংলায় পরিবর্তন করুন"
+                  : "Switch website language to Bengali"
               }
               title={
                 lang === "bn"
@@ -584,8 +600,9 @@ export function Header() {
 
           <button
             type="button"
+            onTouchStart={prefetchTranslator}
             onClick={toggleLang}
-            aria-label={lang === "bn" ? "Switch to English" : "বাংলায় পরিবর্তন করুন"}
+            aria-label={lang === "bn" ? "Switch to English" : "Switch to Bengali"}
             title={lang === "bn" ? "Switch to English" : "বাংলায় পরিবর্তন করুন"}
             data-testid="mobile-lang-toggle"
             className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"

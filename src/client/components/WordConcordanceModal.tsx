@@ -22,7 +22,7 @@ import {
 } from "../../shared/quran-overlay";
 import { useApp } from "../context/AppContext";
 import { apiFetch, fetchStaticJson } from "../lib/api";
-import { localizeDigits } from "../lib/auto-translate";
+import { localizeDigits } from "../lib/translate-runtime";
 import { tokenizeArabicTextWithPositions } from "../lib/quran-audio";
 import {
   ARABIC_ROOT_ALPHABET,

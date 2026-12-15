@@ -21,7 +21,11 @@ import {
 } from "lucide-react";
 import type { Ayah, AyahTranslation, TranslationSource } from "../../shared/types";
 import { toArabicIndicDigits } from "../../shared/transliteration";
-import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
+import {
+  instantTranslateBnToEnCached,
+  localizeDigits,
+  useTranslationVersion,
+} from "../lib/translate-runtime";
 import {
   buildWordAudioUrl,
   prefetchWordAudio,
@@ -185,6 +189,7 @@ function SurahAyahCardInner({
   onSaveInlineAmilusTafsir,
   onCancelEditTafsir,
 }: SurahAyahCardProps) {
+  useTranslationVersion();
   const [arabicOnlyWbw, setArabicOnlyWbw] = useState(false);
   const [collapsedMap, setCollapsedMap] = useState<Partial<Record<CollapsibleKey, boolean>>>(() =>
     globalCollapsed
@@ -778,24 +783,24 @@ function SurahAyahCardInner({
                     {(showTransliterationBn || showTransliteration) && (
                       <div className="mt-1 space-y-0.5">
                         {lang === "en" ? (
-                          <>
-                            {showTransliteration && word.transliteration && (
-                              <div
-                                className="font-semibold italic text-amber-700 dark:text-[#E0CEBA]"
-                                style={{ fontSize: `${wbwTranslitPrimaryPx}px` }}
-                              >
-                                {word.transliteration}
-                              </div>
-                            )}
-                            {showTransliterationBn && word.transliteration_bn && (
+                          word.transliteration ? (
+                            <div
+                              className="font-semibold italic text-amber-700 dark:text-[#E0CEBA]"
+                              style={{ fontSize: `${wbwTranslitPrimaryPx}px` }}
+                            >
+                              {word.transliteration}
+                            </div>
+                          ) : (
+                            showTransliterationBn &&
+                            word.transliteration_bn && (
                               <div
                                 className="font-bengali text-[var(--text-secondary)]"
                                 style={{ fontSize: `${wbwTranslitSubPx}px` }}
                               >
                                 {word.transliteration_bn}
                               </div>
-                            )}
-                          </>
+                            )
+                          )
                         ) : (
                           <>
                             {showTransliterationBn && word.transliteration_bn && (
@@ -820,24 +825,23 @@ function SurahAyahCardInner({
                     )}
 
                     {lang === "en" ? (
-                      <>
-                        {showWordMeaningEn && word.meaning_en && (
+                      word.meaning_en ? (
+                        <div
+                          className="mt-1 font-medium text-[var(--text-primary)]"
+                          style={{ fontSize: `${wbwMeaningPrimaryPx}px` }}
+                        >
+                          {word.meaning_en}
+                        </div>
+                      ) : (
+                        word.meaning_bn && (
                           <div
                             className="mt-1 font-medium text-[var(--text-primary)]"
                             style={{ fontSize: `${wbwMeaningPrimaryPx}px` }}
                           >
-                            {word.meaning_en}
+                            {instantTranslateBnToEnCached(word.meaning_bn)}
                           </div>
-                        )}
-                        {showWordMeaningBn && word.meaning_bn && (
-                          <div
-                            className="mt-0.5 font-bengali text-[var(--text-secondary)]"
-                            style={{ fontSize: `${wbwMeaningSubPx}px` }}
-                          >
-                            {word.meaning_bn}
-                          </div>
-                        )}
-                      </>
+                        )
+                      )
                     ) : (
                       <>
                         {showWordMeaningBn && word.meaning_bn && (
@@ -943,24 +947,24 @@ function SurahAyahCardInner({
                 {t("(গুটিয়ে রাখা হয়েছে)", "(Collapsed)")}
               </p>
             ) : lang === "en" ? (
-              <>
-                {showTransliteration && ayah.transliteration && (
-                  <p
-                    className="font-medium italic text-[var(--text-primary)]"
-                    style={{ fontSize: `${translitBnPx}px` }}
-                  >
-                    {ayah.transliteration}
-                  </p>
-                )}
-                {showTransliterationBn && ayah.transliteration_bn && (
+              ayah.transliteration ? (
+                <p
+                  className="font-medium italic text-[var(--text-primary)]"
+                  style={{ fontSize: `${translitBnPx}px` }}
+                >
+                  {ayah.transliteration}
+                </p>
+              ) : (
+                showTransliterationBn &&
+                ayah.transliteration_bn && (
                   <p
                     className="font-bengali text-[var(--text-secondary)]"
                     style={{ fontSize: `${translitEnPx}px` }}
                   >
                     {ayah.transliteration_bn}
                   </p>
-                )}
-              </>
+                )
+              )
             ) : (
               <>
                 {showTransliterationBn && ayah.transliteration_bn && (
@@ -1107,7 +1111,7 @@ function SurahAyahCardInner({
                     {lang === "en" ? (
                       <p>
                         {ayah.tafsir_note_en ||
-                          instantTranslateBnToEn(ayah.tafsir_note_bn || "")}
+                          instantTranslateBnToEnCached(ayah.tafsir_note_bn || "")}
                       </p>
                     ) : (
                       <>

@@ -21,9 +21,14 @@ import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { FacebookIcon, TelegramIcon, WhatsAppIcon } from "../components/SocialIcons";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
-import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
+import {
+  instantTranslateBnToEnCached as instantTranslateBnToEn,
+  localizeDigits,
+  useTranslationVersion,
+} from "../lib/translate-runtime";
 
 export function ArticleDetailPage() {
+  useTranslationVersion();
   const { slug } = useParams();
   const { user, lang, t } = useApp();
   const [article, setArticle] = useState<Article | null>(null);
@@ -262,7 +267,7 @@ export function ArticleDetailPage() {
               to={`/articles?tag=${encodeURIComponent(tg)}`}
               className="rounded-full border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-emerald-600/50 hover:text-emerald-700 dark:hover:text-[#E0CEBA]"
             >
-              #{tg}
+              #{lang === "en" ? instantTranslateBnToEn(tg) : tg}
             </Link>
           ))}
           {article.is_published === 0 && (

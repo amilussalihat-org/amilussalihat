@@ -9,7 +9,10 @@ import {
 } from "../../shared/arabic-normalize";
 import { WordConcordanceModal } from "../components/WordConcordanceModal";
 import { useApp } from "../context/AppContext";
-import { localizeDigits, translateSurahNameBnToEn } from "../lib/auto-translate";
+import {
+  localizeDigits,
+  translateSurahNameBnToEnCached as translateSurahNameBnToEn,
+} from "../lib/translate-runtime";
 import { apiFetch, fetchStaticJson, prefetchSurah } from "../lib/api";
 
 type SurahWithCount = Surah & { loaded_ayahs?: number };

@@ -46,7 +46,10 @@ import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { RichTextEditor } from "../components/RichTextEditor";
 import { useApp } from "../context/AppContext";
 import { apiFetch, clearClientApiCache } from "../lib/api";
-import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
+import {
+  instantTranslateBnToEnCached as instantTranslateBnToEn,
+  localizeDigits,
+} from "../lib/translate-runtime";
 import {
   formatBdt,
   formatNumber,

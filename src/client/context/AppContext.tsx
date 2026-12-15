@@ -21,7 +21,11 @@ import {
 } from "../../shared/personal-settings";
 import { DEFAULT_RECITER_ID, QURAN_RECITERS } from "../../shared/reciters";
 import { apiFetch } from "../lib/api";
-import { isAutoTranslatorLoaded, preloadAutoTranslator } from "../lib/translate-runtime";
+import {
+  isAutoTranslatorLoaded,
+  preloadAutoTranslator,
+  subscribeAutoTranslator,
+} from "../lib/translate-runtime";
 
 const THEME_STORAGE_KEY = "amilus_theme_v3";
 const LANG_STORAGE_KEY = "amilus_lang";
@@ -365,12 +369,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (next === "en" && !isAutoTranslatorLoaded()) {
         void preloadAutoTranslator().then(() => setTranslatorTick((n) => n + 1));
       }
-      const nextBundle: StoredSettingsBundle = { ...currentBundleRef.current, lang: next };
+      let nextPrefs = currentBundleRef.current.readingPrefs;
+      let prefsPatch: Partial<ReadingPreferences> | undefined;
+      if (
+        next === "en" &&
+        (!nextPrefs.showEnglishTranslation || !nextPrefs.showWordMeaningEn)
+      ) {
+        prefsPatch = {
+          showEnglishTranslation: true,
+          showWordMeaningEn: true,
+        };
+        nextPrefs = normalizeReadingPrefs({ ...nextPrefs, ...prefsPatch }, false);
+      }
+      const nextBundle: StoredSettingsBundle = {
+        ...currentBundleRef.current,
+        lang: next,
+        readingPrefs: nextPrefs,
+      };
       currentBundleRef.current = nextBundle;
+      if (prefsPatch) {
+        setReadingPrefs(nextPrefs);
+      }
       setLangState(next);
       applyBundleToDom({ theme: nextBundle.theme, lang: next });
       writeActiveStorage(nextBundle);
-      scheduleUserSync({ lang: next });
+      scheduleUserSync(prefsPatch ? { lang: next, readingPrefs: prefsPatch } : { lang: next });
     },
     [scheduleUserSync]
   );
@@ -468,6 +491,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAuthLoading(false);
     }
   }, [flushPendingSync, setUser]);
+
+  useEffect(() => {
+    return subscribeAutoTranslator(() => {
+      setTranslatorTick((n) => n + 1);
+    });
+  }, []);
 
   useEffect(() => {
     if (lang === "en" && !isAutoTranslatorLoaded()) {

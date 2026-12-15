@@ -15,6 +15,7 @@ import {
 import type { NotificationsFeedResponse, SiteNotificationItem } from "../../shared/types";
 import { bengaliDigitsToAscii, toBengaliDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
+import { instantTranslateBnToEnCached, useTranslationVersion } from "../lib/translate-runtime";
 
 function localizeDigits(value: string | number, lang: "bn" | "en"): string {
   const raw = String(value);
@@ -126,6 +127,7 @@ export function NotificationsModal({
   onMarkRead: (id: string) => void;
   onMarkAllRead: () => void;
 }) {
+  useTranslationVersion();
   const { lang, t } = useApp();
   const [filter, setFilter] = useState<NotificationFilter>("all");
 
@@ -340,9 +342,12 @@ export function NotificationsModal({
             filteredItems.map((item) => {
               const isRead = readIds.has(item.id);
               const badge = renderActionLabel(item);
-              const excerpt = lang === "en" ? item.excerpt_en || item.excerpt_bn : item.excerpt_bn || item.excerpt_en;
-              const title = lang === "en" ? item.title_en || item.title_bn : item.title_bn || item.title_en;
-              const subtitle = lang === "en" ? item.subtitle_en || item.subtitle_bn : item.subtitle_bn || item.subtitle_en;
+              const rawExcerpt = lang === "en" ? item.excerpt_en || item.excerpt_bn : item.excerpt_bn || item.excerpt_en;
+              const rawTitle = lang === "en" ? item.title_en || item.title_bn : item.title_bn || item.title_en;
+              const rawSubtitle = lang === "en" ? item.subtitle_en || item.subtitle_bn : item.subtitle_bn || item.subtitle_en;
+              const excerpt = lang === "en" ? instantTranslateBnToEnCached(rawExcerpt) : rawExcerpt;
+              const title = lang === "en" ? instantTranslateBnToEnCached(rawTitle) : rawTitle;
+              const subtitle = lang === "en" ? instantTranslateBnToEnCached(rawSubtitle) : rawSubtitle;
 
               return (
                 <Link

@@ -1,7 +1,11 @@
 import React from "react";
 import { looksLikeHtml, sanitizePostHtml } from "../../shared/post-html";
 import { useApp } from "../context/AppContext";
-import { instantTranslateBnToEn, instantTranslateHtmlToEn } from "../lib/auto-translate";
+import {
+  instantTranslateBnToEnCached as instantTranslateBnToEn,
+  instantTranslateHtmlToEnCached as instantTranslateHtmlToEn,
+  useTranslationVersion,
+} from "../lib/translate-runtime";
 
 function renderInlineFormatting(text: string): React.ReactNode[] {
   const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
@@ -35,6 +39,7 @@ function renderInlineFormatting(text: string): React.ReactNode[] {
 }
 
 export function MarkdownRenderer({ content }: { content: string }) {
+  useTranslationVersion();
   const { lang } = useApp();
 
   if (looksLikeHtml(content)) {

@@ -14,6 +14,7 @@ import {
 import {
   instantTranslateBnToEn,
   instantTranslateHtmlToEn,
+  isExactBnToEnMatch,
   localizeDigits,
   toAsciiDigits,
   translateSurahNameBnToEn,
@@ -2160,5 +2161,46 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
 
     // Ensure no legacy third-party brand leaks
     expect(JSON.stringify(feed)).not.toContain("কুরআন অন্বেষা");
+  });
+
+  it("detects uncached dynamic Bengali text vs exact matches and serves POST /api/translate", async () => {
+    expect(isExactBnToEnMatch("আমিলুস সালিহাত সম্পাদকীয়", "text")).toBe(true);
+    expect(
+      isExactBnToEnMatch(
+        "পবিত্র কোরআনে সুনির্দিষ্টভাবে ২৫ জন নবী ও রাসূলের নাম উল্লেখ করা হয়েছে।",
+        "text"
+      )
+    ).toBe(false);
+    expect(
+      isExactBnToEnMatch(
+        '<div class="article-card-box"><h3>গুরুত্বপূর্ণ পয়েন্ট</h3><p>কুরআন ও সমাজ</p></div>',
+        "html"
+      )
+    ).toBe(false);
+
+    const invalidRes = await exports.default.fetch("http://example.com/api/translate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: [] }),
+    });
+    expect(invalidRes.status).toBe(400);
+
+    const txRes = await exports.default.fetch("http://example.com/api/translate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: [
+          { text: "123", format: "text" },
+          { text: "<h3>২৫ জন নবী</h3>", format: "html" },
+        ],
+      }),
+    });
+    expect(txRes.status).toBe(200);
+    const txData = (await txRes.json()) as { translations: string[] };
+    expect(txData.translations).toHaveLength(2);
+    expect(txData.translations[0]).toBe("123");
+    expect(txData.translations[1]).toContain("<h3>");
+    expect(txData.translations[1]).toContain("</h3>");
+    expect(txData.translations[1]).toContain("25");
   });
 });

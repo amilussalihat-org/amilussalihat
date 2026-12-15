@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import type { Ayah, AyahTranslation, Surah } from "../../shared/types";
 import { QURAN_RECITERS } from "../../shared/reciters";
-import { localizeDigits } from "../lib/auto-translate";
+import { localizeDigits } from "../lib/translate-runtime";
 import { buildAyahAudioUrls } from "../lib/quran-audio";
 
 export async function copyTextWithFallback(text: string): Promise<boolean> {

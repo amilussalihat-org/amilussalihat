@@ -30,7 +30,7 @@ import type {
 import { DEFAULT_READING_PREFS, clampFontScale } from "../../shared/personal-settings";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
-import { localizeDigits } from "../lib/auto-translate";
+import { localizeDigits } from "../lib/translate-runtime";
 import { QURAN_RECITERS } from "../lib/quran-audio";
 
 const TAFSIR_OPTIONS: readonly { key: TafsirSourceKey; bn: string; en: string }[] = [

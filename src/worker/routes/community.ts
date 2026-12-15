@@ -31,6 +31,7 @@ import {
   STATIC_SURAH_CUTOFF,
 } from "../lib/quran-hydrator";
 import { loadSocialLinks } from "../lib/site-store";
+import { translateBatchBnToEn } from "../lib/translator";
 
 export const communityRoutes = new Hono<AppEnv>();
 
@@ -953,4 +954,33 @@ communityRoutes.get("/notifications", async (c) => {
     return compute();
   }
   return withEdgeCache(c, 120, compute);
+});
+
+const translateBatchSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        text: z.string().max(150000),
+        format: z.enum(["text", "html"]).optional().default("text"),
+      })
+    )
+    .min(1)
+    .max(60),
+});
+
+// POST /api/translate - Cached Bengali -> English translation for live articles, categories & Tafsir
+communityRoutes.post("/translate", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = translateBatchSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid translation request." }, 400);
+  }
+
+  const totalChars = parsed.data.items.reduce((sum, item) => sum + item.text.length, 0);
+  if (totalChars > 200000) {
+    return c.json({ error: "Translation batch payload too large." }, 400);
+  }
+
+  const translations = await translateBatchBnToEn(parsed.data.items);
+  return c.json({ translations });
 });

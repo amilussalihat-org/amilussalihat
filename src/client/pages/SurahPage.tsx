@@ -59,7 +59,11 @@ import {
   type StaticSurahBundle,
   type SurahOverlayResponse,
 } from "../lib/api";
-import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
+import {
+  instantTranslateBnToEnCached as instantTranslateBnToEn,
+  localizeDigits,
+  useTranslationVersion,
+} from "../lib/translate-runtime";
 import { parseQuranJumpQuery } from "../lib/quran-jump";
 import {
   DEFAULT_RECITER_ID,
@@ -112,6 +116,7 @@ function getInitialRenderWindow(
 }
 
 export function SurahPage() {
+  useTranslationVersion();
   const { number } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -2387,7 +2392,10 @@ export function SurahPage() {
 
                       <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
                         <span className="font-bengali">{t("ফরম্যাট:", "Format:")}</span>
-                        {["২/২৫৫", "২ঃ২৫৫", "২:255", "2-255"].map((sample) => (
+                        {(lang === "en"
+                          ? ["2/255", "2:255", "1:1", "2-255"]
+                          : ["২/২৫৫", "২ঃ২৫৫", "২:255", "2-255"]
+                        ).map((sample) => (
                           <button
                             key={sample}
                             type="button"

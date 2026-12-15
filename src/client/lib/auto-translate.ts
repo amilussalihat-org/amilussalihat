@@ -1928,3 +1928,46 @@ export function instantTranslateHtmlToEn(html: string): string {
     return `>${leading}${translated}${trailing}<`;
   });
 }
+
+function hasExactPlainLookup(line: string): boolean {
+  const trimmed = line.replace(/[\u200B-\u200F\uFEFF]/g, "").trim();
+  if (!trimmed || !HAS_BENGALI_RE.test(trimmed)) return true;
+  if (EXTRA_EXACT_MAP.has(cleanTranslationKey(trimmed))) return true;
+  if (EXACT_BN_TO_EN.has(normalizeLookupKey(trimmed))) return true;
+
+  const mdMatch = trimmed.match(/^(#{1,6}\s+|[*\->]\s+|\d+\.\s+)(.+)$/);
+  if (mdMatch) {
+    const body = mdMatch[2];
+    if (!HAS_BENGALI_RE.test(body)) return true;
+    if (EXTRA_EXACT_MAP.has(cleanTranslationKey(body))) return true;
+    if (EXACT_BN_TO_EN.has(normalizeLookupKey(body))) return true;
+  }
+  return false;
+}
+
+/**
+ * Checks whether input matches the synchronous verified 0ms dictionary verbatim
+ * (so partial word-glossary fallback doesn't mangle newly authored Bengali content).
+ */
+export function isExactBnToEnMatch(input: string, format: "text" | "html" = "text"): boolean {
+  if (!input || !HAS_BENGALI_RE.test(input)) return true;
+
+  if (format === "html") {
+    const tokens = input.split(/(<[^>]+>)/g);
+    for (const tok of tokens) {
+      if (!tok || (tok.startsWith("<") && tok.endsWith(">"))) continue;
+      if (!HAS_BENGALI_RE.test(tok)) continue;
+      if (!hasExactPlainLookup(tok)) return false;
+    }
+    return true;
+  }
+
+  if (EXTRA_EXACT_MAP.has(cleanTranslationKey(input))) return true;
+  if (EXACT_BN_TO_EN.has(normalizeLookupKey(input))) return true;
+
+  const lines = input.replace(/\r\n/g, "\n").split("\n");
+  for (const line of lines) {
+    if (!hasExactPlainLookup(line)) return false;
+  }
+  return true;
+}

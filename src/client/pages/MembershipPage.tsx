@@ -21,7 +21,10 @@ import type {
 } from "../../shared/types";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
-import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
+import {
+  instantTranslateBnToEnCached as instantTranslateBnToEn,
+  localizeDigits,
+} from "../lib/translate-runtime";
 
 const TIERS: Array<{
   id: MembershipTier;

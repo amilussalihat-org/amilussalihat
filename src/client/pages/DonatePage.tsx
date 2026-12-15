@@ -24,7 +24,11 @@ import type {
 import { FundCard } from "../components/FundCard";
 import { useApp } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
-import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
+import {
+  instantTranslateBnToEnCached as instantTranslateBnToEn,
+  localizeDigits,
+  useTranslationVersion,
+} from "../lib/translate-runtime";
 import {
   formatBdt,
   getPaymentMethodLabel,
@@ -63,6 +67,7 @@ const PAYMENT_INSTRUCTIONS: Record<PaymentMethod, { bn: string; en: string }> = 
 };
 
 export function DonatePage() {
+  useTranslationVersion();
   const { slug } = useParams<{ slug?: string }>();
   const [searchParams] = useSearchParams();
   const { lang, t } = useApp();

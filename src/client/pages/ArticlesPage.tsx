@@ -3,10 +3,15 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Calendar, Clock, FileText, Hash, Search, User } from "lucide-react";
 import type { Article } from "../../shared/types";
 import { useApp } from "../context/AppContext";
-import { instantTranslateBnToEn, localizeDigits } from "../lib/auto-translate";
+import {
+  instantTranslateBnToEnCached as instantTranslateBnToEn,
+  localizeDigits,
+  useTranslationVersion,
+} from "../lib/translate-runtime";
 import { apiFetch } from "../lib/api";
 
 export function ArticlesPage() {
+  useTranslationVersion();
   const { lang, t } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
   const [articles, setArticles] = useState<Article[]>([]);
@@ -147,7 +152,7 @@ export function ArticlesPage() {
                     : "border border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-emerald-600/40"
                 }`}
               >
-                #{tg}
+                #{lang === "en" ? instantTranslateBnToEn(tg) : tg}
               </button>
             ))}
           </div>
@@ -220,7 +225,7 @@ export function ArticlesPage() {
                         key={tg}
                         className="rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]"
                       >
-                        #{tg}
+                        #{lang === "en" ? instantTranslateBnToEn(tg) : tg}
                       </span>
                     ))}
                   </div>
