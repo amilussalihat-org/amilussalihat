@@ -43,11 +43,36 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
+const BARE_DOMAIN_RE =
+  /^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?::\d+)?(?:[/?#][^\s]*)?$/;
+
 function isSafeHref(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return false;
   if (trimmed.startsWith("/") || trimmed.startsWith("#")) return true;
   return /^(https?:|mailto:)/i.test(trimmed);
+}
+
+/**
+ * Normalizes and validates user-entered URLs for the Rich Text Editor link builder.
+ * Allows relative routes (`/surah/2`), anchors (`#...`), `http(s)://`, `mailto:`, and bare domains.
+ * Rejects dangerous protocols such as `javascript:` or `data:`.
+ */
+export function normalizePostLinkHref(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  if (trimmed.startsWith("/") || trimmed.startsWith("#")) return trimmed;
+  if (/^(javascript|data|vbscript):/i.test(trimmed)) return null;
+  if (/^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(trimmed)) {
+    return `mailto:${trimmed}`;
+  }
+  if (BARE_DOMAIN_RE.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return null;
 }
 
 /**
@@ -99,6 +124,15 @@ function convertInlineMarkdown(raw: string): string {
   // Preserve already valid inline HTML tags like <strong> or <em> if mixed
   const escaped = looksLikeHtml(raw) ? raw : escapeHtml(raw);
   return escaped
+    .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (_m, label: string, url: string) => {
+      const normalized = normalizePostLinkHref(url);
+      if (!normalized) return label;
+      const safeHref = escapeHtml(normalized);
+      const isExternal = /^https?:\/\//i.test(normalized);
+      return isExternal
+        ? `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>`
+        : `<a href="${safeHref}">${label}</a>`;
+    })
     .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
     .replace(/`([^`\n]+)`/g, "<code>$1</code>");
@@ -216,8 +250,9 @@ export function sanitizePostHtml(html: string): string {
         return "<a>";
       }
       const safeHref = escapeHtml(hrefVal);
+      const wantsNewTab = /\btarget\s*=\s*(?:"_blank"|'_blank'|_blank\b)/i.test(rawAttrs || "");
       const isExternal = /^https?:\/\//i.test(hrefVal);
-      return isExternal
+      return isExternal || wantsNewTab
         ? `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">`
         : `<a href="${safeHref}">`;
     }

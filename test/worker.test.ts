@@ -5,6 +5,7 @@ import {
   autoFormatCleanHtml,
   buildAutoExcerpt,
   markdownToHtml,
+  normalizePostLinkHref,
   sanitizePostHtml,
 } from "../src/shared/post-html";
 import {
@@ -2271,5 +2272,36 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     await removeCachedAyahAudio(1, 1, "Alafasy_128kbps");
     await removeCachedAyahAudio(1, 2, "Alafasy_128kbps");
     expect(await findCachedAyahPlayback(1, 1, "Alafasy_128kbps", false)).toBeNull();
+  });
+
+  it("normalizes, converts, and safely sanitizes internal and external links in article HTML", () => {
+    expect(normalizePostLinkHref("https://amilussalihat.org/surah/1")).toBe(
+      "https://amilussalihat.org/surah/1"
+    );
+    expect(normalizePostLinkHref("example.com/tafsir")).toBe("https://example.com/tafsir");
+    expect(normalizePostLinkHref("/surah/2?ayah=255")).toBe("/surah/2?ayah=255");
+    expect(normalizePostLinkHref("info@amilussalihat.org")).toBe(
+      "mailto:info@amilussalihat.org"
+    );
+    expect(normalizePostLinkHref("javascript:alert(1)")).toBeNull();
+    expect(normalizePostLinkHref("data:text/html,<script>1</script>")).toBeNull();
+
+    const sanitized = sanitizePostHtml(
+      '<p><a href="/surah/1">সূরা ফাতিহা</a> ও <a href="/donate" target="_blank">দান করুন</a> ও <a href="https://quraan.bd">বাহিরের লিঙ্ক</a> ও <a href="javascript:alert(1)">ক্ষতিকর</a></p>'
+    );
+    expect(sanitized).toContain('<a href="/surah/1">সূরা ফাতিহা</a>');
+    expect(sanitized).toContain(
+      '<a href="/donate" target="_blank" rel="noopener noreferrer">দান করুন</a>'
+    );
+    expect(sanitized).toContain(
+      '<a href="https://quraan.bd" target="_blank" rel="noopener noreferrer">বাহিরের লিঙ্ক</a>'
+    );
+    expect(sanitized).not.toContain("javascript:");
+
+    const mdHtml = markdownToHtml("পড়ুন [আয়াতুল কুরসি](/surah/2?ayah=255) এবং [সাইট](https://example.com)");
+    expect(mdHtml).toContain('<a href="/surah/2?ayah=255">আয়াতুল কুরসি</a>');
+    expect(mdHtml).toContain(
+      '<a href="https://example.com" target="_blank" rel="noopener noreferrer">সাইট</a>'
+    );
   });
 });

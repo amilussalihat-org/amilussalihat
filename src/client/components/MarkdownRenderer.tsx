@@ -1,5 +1,6 @@
 import React from "react";
-import { looksLikeHtml, sanitizePostHtml } from "../../shared/post-html";
+import { Link, useNavigate } from "react-router-dom";
+import { looksLikeHtml, normalizePostLinkHref, sanitizePostHtml } from "../../shared/post-html";
 import { useApp } from "../context/AppContext";
 import {
   instantTranslateBnToEnCached as instantTranslateBnToEn,
@@ -8,8 +9,34 @@ import {
 } from "../lib/translate-runtime";
 
 function renderInlineFormatting(text: string): React.ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
+  const parts = text.split(/(\[[^\]\n]+\]\([^)\s]+\)|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
   return parts.map((part, idx) => {
+    const linkMatch = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/.exec(part);
+    if (linkMatch) {
+      const [, label, rawUrl] = linkMatch;
+      const normalized = normalizePostLinkHref(rawUrl);
+      if (normalized) {
+        if (normalized.startsWith("/")) {
+          return (
+            <Link key={idx} to={normalized} className="font-medium text-emerald-700 dark:text-[#E0CEBA] underline underline-offset-2">
+              {label}
+            </Link>
+          );
+        }
+        return (
+          <a
+            key={idx}
+            href={normalized}
+            target={/^https?:\/\//i.test(normalized) ? "_blank" : undefined}
+            rel={/^https?:\/\//i.test(normalized) ? "noopener noreferrer" : undefined}
+            className="font-medium text-emerald-700 dark:text-[#E0CEBA] underline underline-offset-2"
+          >
+            {label}
+          </a>
+        );
+      }
+      return <React.Fragment key={idx}>{label}</React.Fragment>;
+    }
     if (part.startsWith("**") && part.endsWith("**")) {
       return (
         <strong key={idx} className="font-semibold text-[var(--text-primary)]">
@@ -41,6 +68,7 @@ function renderInlineFormatting(text: string): React.ReactNode[] {
 export function MarkdownRenderer({ content }: { content: string }) {
   useTranslationVersion();
   const { lang } = useApp();
+  const navigate = useNavigate();
 
   if (looksLikeHtml(content)) {
     const cleanHtml = sanitizePostHtml(content);
@@ -48,6 +76,23 @@ export function MarkdownRenderer({ content }: { content: string }) {
     return (
       <div
         className="article-prose font-bengali text-base text-[var(--text-secondary)]"
+        onClick={(e) => {
+          const anchor = e.target instanceof Element ? e.target.closest("a") : null;
+          if (!anchor) return;
+          const href = anchor.getAttribute("href") ?? "";
+          const target = anchor.getAttribute("target");
+          if (
+            href.startsWith("/") &&
+            target !== "_blank" &&
+            !e.metaKey &&
+            !e.ctrlKey &&
+            !e.shiftKey &&
+            !e.altKey
+          ) {
+            e.preventDefault();
+            navigate(href);
+          }
+        }}
         dangerouslySetInnerHTML={{ __html: renderedHtml }}
       />
     );

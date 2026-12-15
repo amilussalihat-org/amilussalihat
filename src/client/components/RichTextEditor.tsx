@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bold,
+  Check,
   Code2,
   CornerDownLeft,
+  ExternalLink,
   Eye,
   Italic,
   LayoutGrid,
+  Link2,
   List,
   ListOrdered,
   Plus,
@@ -14,12 +17,15 @@ import {
   Sparkles,
   Trash2,
   Undo2,
+  Unlink,
+  X,
 } from "lucide-react";
 import {
   autoFormatCleanHtml,
   ensureEditorHtml,
   looksLikeHtml,
   markdownToHtml,
+  normalizePostLinkHref,
   sanitizePostHtml,
 } from "../../shared/post-html";
 import { useApp } from "../context/AppContext";
@@ -115,6 +121,7 @@ interface ActiveFormats {
   ul: boolean;
   ol: boolean;
   blockquote: boolean;
+  link: boolean;
 }
 
 const EMPTY_FORMATS: ActiveFormats = {
@@ -126,7 +133,16 @@ const EMPTY_FORMATS: ActiveFormats = {
   ul: false,
   ol: false,
   blockquote: false,
+  link: false,
 };
+
+function escapeHtmlText(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
 export function RichTextEditor({
   value,
@@ -139,7 +155,13 @@ export function RichTextEditor({
     placeholder ?? t("এখানে আপনার পোস্ট বা প্রবন্ধ লিখুন...", "Write your post or article here...");
   const editorRef = useRef<HTMLDivElement | null>(null);
   const editorBodyRef = useRef<HTMLDivElement | null>(null);
+  const htmlTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const activeBlockElRef = useRef<HTMLElement | null>(null);
+  const activeAnchorElRef = useRef<HTMLAnchorElement | null>(null);
+  const savedRangeRef = useRef<Range | null>(null);
+  const savedHtmlSelectionRef = useRef<{ start: number; end: number; text: string } | null>(null);
+  const linkUrlInputRef = useRef<HTMLInputElement | null>(null);
+  const linkEditingExistingRef = useRef<boolean>(false);
   const lastEmittedRef = useRef<string>("");
   const lastKnownCaretOffsetRef = useRef<number | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
@@ -147,6 +169,12 @@ export function RichTextEditor({
   const [htmlMode, setHtmlMode] = useState(false);
   const [formats, setFormats] = useState<ActiveFormats>(EMPTY_FORMATS);
   const [activeBlock, setActiveBlock] = useState<ActiveBlockOverlay | null>(null);
+  const [activeAnchorHref, setActiveAnchorHref] = useState<string | null>(null);
+  const [linkPanelOpen, setLinkPanelOpen] = useState(false);
+  const [linkTextInput, setLinkTextInput] = useState("");
+  const [linkUrlInput, setLinkUrlInput] = useState("");
+  const [linkNewTab, setLinkNewTab] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [isEmpty, setIsEmpty] = useState(() => !value.trim());
 
@@ -190,8 +218,12 @@ export function RichTextEditor({
       editorRef.current.innerHTML = normalized;
     }
     activeBlockElRef.current = null;
+    activeAnchorElRef.current = null;
+    savedRangeRef.current = null;
     lastKnownCaretOffsetRef.current = null;
     setActiveBlock(null);
+    setActiveAnchorHref(null);
+    setLinkPanelOpen(false);
     setIsEmpty(!normalized.replace(/<[^>]+>/g, "").trim());
     historyRef.current = { items: [{ html: normalized, caretOffset: null }], index: 0 };
     syncHistoryMeta();
@@ -220,6 +252,15 @@ export function RichTextEditor({
     const quote = baseEl.closest("blockquote");
     if (quote instanceof HTMLElement && editorEl.contains(quote)) return quote;
     return null;
+  }, []);
+
+  const resolveActiveAnchor = useCallback((node: Node | null): HTMLAnchorElement | null => {
+    const editorEl = editorRef.current;
+    if (!editorEl || !node) return null;
+    const baseEl = node instanceof Element ? node : node.parentElement;
+    if (!baseEl || !editorEl.contains(baseEl)) return null;
+    const anchor = baseEl.closest("a");
+    return anchor instanceof HTMLAnchorElement && editorEl.contains(anchor) ? anchor : null;
   }, []);
 
   const syncActiveBlockPosition = useCallback((targetEl: HTMLElement | null) => {
@@ -289,6 +330,9 @@ export function RichTextEditor({
       const blockTag = String(document.queryCommandValue("formatBlock") || "")
         .replace(/[<>]/g, "")
         .toLowerCase();
+      const anchor = resolveActiveAnchor(sel.anchorNode);
+      activeAnchorElRef.current = anchor;
+      setActiveAnchorHref(anchor?.getAttribute("href") ?? null);
       setFormats({
         bold: document.queryCommandState("bold"),
         italic: document.queryCommandState("italic"),
@@ -298,6 +342,7 @@ export function RichTextEditor({
         ul: document.queryCommandState("insertUnorderedList"),
         ol: document.queryCommandState("insertOrderedList"),
         blockquote: blockTag === "blockquote",
+        link: Boolean(anchor),
       });
       const liveOffset = editorRef.current ? getCaretCharacterOffset(editorRef.current) : null;
       if (liveOffset !== null) {
@@ -307,7 +352,7 @@ export function RichTextEditor({
     } catch {
       // Ignore browser selection query quirks
     }
-  }, [htmlMode, syncActiveBlockFromSelection]);
+  }, [htmlMode, resolveActiveAnchor, syncActiveBlockFromSelection]);
 
   useEffect(() => {
     const onSelectionChange = () => refreshActiveFormats();
@@ -396,6 +441,240 @@ export function RichTextEditor({
     const isCurrentlyActive = formats[tag];
     runCommand("formatBlock", isCurrentlyActive ? "<p>" : `<${tag}>`);
   };
+
+  const openLinkPanel = useCallback(
+    (forceEditAnchor?: HTMLAnchorElement | null) => {
+      if (linkPanelOpen && !forceEditAnchor) {
+        setLinkPanelOpen(false);
+        return;
+      }
+
+      if (htmlMode) {
+        const ta = htmlTextareaRef.current;
+        const start = ta?.selectionStart ?? value.length;
+        const end = ta?.selectionEnd ?? value.length;
+        const selected = value.slice(start, end);
+        savedHtmlSelectionRef.current = { start, end, text: selected };
+        linkEditingExistingRef.current = false;
+        setLinkTextInput(selected);
+        setLinkUrlInput("");
+        setLinkNewTab(false);
+        setLinkError(null);
+        setLinkPanelOpen(true);
+        window.requestAnimationFrame(() => linkUrlInputRef.current?.focus());
+        return;
+      }
+
+      const editorEl = editorRef.current;
+      const sel = typeof window !== "undefined" ? window.getSelection() : null;
+      const existingAnchor =
+        forceEditAnchor ??
+        (sel && sel.rangeCount > 0 && editorEl?.contains(sel.anchorNode)
+          ? resolveActiveAnchor(sel.anchorNode)
+          : activeAnchorElRef.current);
+
+      if (existingAnchor && editorEl?.contains(existingAnchor)) {
+        activeAnchorElRef.current = existingAnchor;
+        linkEditingExistingRef.current = true;
+        const currentHref = existingAnchor.getAttribute("href") ?? "";
+        setLinkTextInput(existingAnchor.textContent ?? "");
+        setLinkUrlInput(currentHref);
+        setLinkNewTab(
+          existingAnchor.getAttribute("target") === "_blank" || /^https?:\/\//i.test(currentHref)
+        );
+        savedRangeRef.current = null;
+      } else {
+        linkEditingExistingRef.current = false;
+        if (sel && sel.rangeCount > 0 && editorEl?.contains(sel.anchorNode)) {
+          savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+          setLinkTextInput(sel.toString());
+        } else {
+          savedRangeRef.current = null;
+          setLinkTextInput("");
+        }
+        setLinkUrlInput("");
+        setLinkNewTab(false);
+      }
+
+      setLinkError(null);
+      setLinkPanelOpen(true);
+      window.requestAnimationFrame(() => {
+        linkUrlInputRef.current?.focus();
+        linkUrlInputRef.current?.select();
+      });
+    },
+    [htmlMode, linkPanelOpen, resolveActiveAnchor, value]
+  );
+
+  const handleApplyLink = useCallback(() => {
+    const normalized = normalizePostLinkHref(linkUrlInput);
+    if (!normalized) {
+      setLinkError(
+        t(
+          "অনুগ্রহ করে সঠিক লিঙ্ক দিন (যেমন https://example.com অথবা /surah/2)",
+          "Please enter a valid URL (e.g. https://example.com or /surah/2)"
+        )
+      );
+      linkUrlInputRef.current?.focus();
+      return;
+    }
+
+    const displayText = linkTextInput.trim() || normalized;
+    const isExternal = /^https?:\/\//i.test(normalized);
+    const shouldOpenNewTab = isExternal || linkNewTab;
+
+    if (htmlMode) {
+      const sel = savedHtmlSelectionRef.current ?? {
+        start: value.length,
+        end: value.length,
+        text: "",
+      };
+      const targetAttr = shouldOpenNewTab ? ' target="_blank" rel="noopener noreferrer"' : "";
+      const anchorMarkup = `<a href="${escapeHtmlText(normalized)}"${targetAttr}>${escapeHtmlText(displayText)}</a>`;
+      const nextVal = `${value.slice(0, sel.start)}${anchorMarkup}${value.slice(sel.end)}`;
+      lastEmittedRef.current = nextVal;
+      onChange(nextVal);
+      pushSnapshot(nextVal);
+      setLinkPanelOpen(false);
+      setLinkError(null);
+      showTempNote(t("লিঙ্ক যুক্ত হয়েছে", "Link inserted"));
+      window.requestAnimationFrame(() => {
+        const ta = htmlTextareaRef.current;
+        if (ta) {
+          ta.focus();
+          const caret = sel.start + anchorMarkup.length;
+          ta.setSelectionRange(caret, caret);
+        }
+      });
+      return;
+    }
+
+    const editorEl = editorRef.current;
+    if (!editorEl) return;
+
+    const existing = activeAnchorElRef.current;
+    if (linkEditingExistingRef.current && existing && editorEl.contains(existing)) {
+      existing.setAttribute("href", normalized);
+      if (shouldOpenNewTab) {
+        existing.setAttribute("target", "_blank");
+        existing.setAttribute("rel", "noopener noreferrer");
+      } else {
+        existing.removeAttribute("target");
+        existing.removeAttribute("rel");
+      }
+      existing.textContent = displayText;
+
+      editorEl.focus({ preventScroll: true });
+      const sel = window.getSelection();
+      if (sel) {
+        const range = document.createRange();
+        range.setStartAfter(existing);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+
+      emitFromDom(true);
+      refreshActiveFormats();
+      setLinkPanelOpen(false);
+      setLinkError(null);
+      showTempNote(t("লিঙ্ক আপডেট হয়েছে", "Link updated"));
+      return;
+    }
+
+    const anchorEl = document.createElement("a");
+    anchorEl.setAttribute("href", normalized);
+    if (shouldOpenNewTab) {
+      anchorEl.setAttribute("target", "_blank");
+      anchorEl.setAttribute("rel", "noopener noreferrer");
+    }
+    anchorEl.textContent = displayText;
+
+    editorEl.focus({ preventScroll: true });
+    const sel = window.getSelection();
+    let range = savedRangeRef.current;
+    if (!range || !editorEl.contains(range.startContainer)) {
+      range = document.createRange();
+      range.selectNodeContents(editorEl);
+      range.collapse(false);
+    }
+
+    if (!range.collapsed) {
+      range.deleteContents();
+    }
+
+    // Avoid nesting <a> inside an existing <a>
+    const enclosing = resolveActiveAnchor(range.startContainer);
+    if (enclosing) {
+      enclosing.insertAdjacentElement("afterend", anchorEl);
+    } else {
+      range.insertNode(anchorEl);
+    }
+
+    // Add trailing space so typing continues cleanly outside the anchor tag
+    const spaceNode = document.createTextNode(" ");
+    anchorEl.after(spaceNode);
+    if (sel) {
+      const nextRange = document.createRange();
+      nextRange.setStartAfter(spaceNode);
+      nextRange.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(nextRange);
+    }
+
+    savedRangeRef.current = null;
+    emitFromDom(true);
+    refreshActiveFormats();
+    setLinkPanelOpen(false);
+    setLinkError(null);
+    showTempNote(t("লিঙ্ক যুক্ত হয়েছে", "Link inserted"));
+  }, [
+    emitFromDom,
+    htmlMode,
+    linkNewTab,
+    linkTextInput,
+    linkUrlInput,
+    onChange,
+    pushSnapshot,
+    refreshActiveFormats,
+    resolveActiveAnchor,
+    t,
+    value,
+  ]);
+
+  const handleUnlink = useCallback(() => {
+    if (htmlMode || !editorRef.current) return;
+    const editorEl = editorRef.current;
+    const sel = window.getSelection();
+    const target =
+      (sel?.anchorNode ? resolveActiveAnchor(sel.anchorNode) : null) ??
+      activeAnchorElRef.current;
+
+    if (!target || !editorEl.contains(target)) {
+      setLinkPanelOpen(false);
+      return;
+    }
+
+    const plainText = target.textContent ?? "";
+    const textNode = document.createTextNode(plainText);
+    target.replaceWith(textNode);
+
+    editorEl.focus({ preventScroll: true });
+    if (sel) {
+      const range = document.createRange();
+      range.setStart(textNode, textNode.textContent?.length ?? 0);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+
+    activeAnchorElRef.current = null;
+    setActiveAnchorHref(null);
+    setLinkPanelOpen(false);
+    emitFromDom(true);
+    refreshActiveFormats();
+    showTempNote(t("লিঙ্ক সরানো হয়েছে", "Link removed"));
+  }, [emitFromDom, htmlMode, refreshActiveFormats, resolveActiveAnchor, t]);
 
   const insertSpecialBlock = useCallback(
     (kind: "card" | "blockquote", afterEl?: HTMLElement | null) => {
@@ -717,7 +996,11 @@ export function RichTextEditor({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      e.stopPropagation();
+      openLinkPanel();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
       if (e.shiftKey) handleRedo();
       else handleUndo();
@@ -834,6 +1117,41 @@ export function RichTextEditor({
 
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => openLinkPanel()}
+          title={t("লিঙ্ক তৈরি / এডিট করুন (Ctrl+K)", "Insert or Edit Link (Ctrl+K)")}
+          aria-label={t("লিঙ্ক তৈরি করুন", "Insert Link")}
+          data-testid="rte-link-btn"
+          className={`font-bengali inline-flex h-8 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold shadow-xs transition-colors cursor-pointer ${
+            formats.link || linkPanelOpen
+              ? "btn-logo"
+              : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-emerald-700/40 dark:hover:border-white/40"
+          }`}
+        >
+          <Link2
+            className={`h-3.5 w-3.5 ${
+              formats.link || linkPanelOpen ? "" : "text-emerald-700 dark:text-[#E0CEBA]"
+            }`}
+          />
+          <span>{t("লিঙ্ক", "Link")}</span>
+        </button>
+
+        {!htmlMode && formats.link && (
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleUnlink}
+            title={t("লিঙ্ক সরান (Unlink)", "Remove Link")}
+            aria-label={t("লিঙ্ক সরান", "Remove Link")}
+            data-testid="rte-unlink-btn"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:bg-rose-950/50 dark:text-rose-200 cursor-pointer transition-colors"
+          >
+            <Unlink className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        <button
+          type="button"
           onClick={insertCardBox}
           title={t("কার্ড বক্স যুক্ত করুন", "Insert Card Box")}
           className="font-bengali inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:border-emerald-700/40 dark:hover:border-white/40 cursor-pointer transition-colors"
@@ -899,10 +1217,139 @@ export function RichTextEditor({
         </button>
       </div>
 
+      {/* Non-Overlapping Docked Link Builder Bar */}
+      {linkPanelOpen && (
+        <div
+          data-testid="rte-link-panel"
+          className="border-b border-[var(--border-soft)] bg-[var(--bg-surface)] px-3.5 py-3 space-y-2.5"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              setLinkPanelOpen(false);
+            } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
+              e.preventDefault();
+              handleApplyLink();
+            }
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-bengali text-xs font-bold text-emerald-800 dark:text-[#E0CEBA]">
+              <Link2 className="h-3.5 w-3.5" />
+              <span>
+                {linkEditingExistingRef.current
+                  ? t("লিঙ্ক এডিট করুন", "Edit Link")
+                  : t("নতুন লিঙ্ক যুক্ত করুন", "Insert Hyperlink")}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLinkPanelOpen(false)}
+              aria-label={t("বন্ধ করুন", "Close link panel")}
+              className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div>
+              <label className="font-bengali mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                {t("প্রদর্শিত লেখা (Link Text)", "Display Text")}
+              </label>
+              <input
+                type="text"
+                value={linkTextInput}
+                onChange={(e) => setLinkTextInput(e.target.value)}
+                placeholder={t("যেমন: সূরা আল-ফাতিহা পড়ুন", "e.g. Read Surah Al-Fatihah")}
+                data-testid="rte-link-text-input"
+                className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-emerald-700 dark:focus:border-[#E0CEBA] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="font-bengali mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                {t("লিঙ্ক / URL *", "Link URL *")}
+              </label>
+              <input
+                ref={linkUrlInputRef}
+                type="text"
+                value={linkUrlInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setLinkUrlInput(val);
+                  if (linkError) setLinkError(null);
+                  if (/^https?:\/\//i.test(val.trim())) {
+                    setLinkNewTab(true);
+                  } else if (val.trim().startsWith("/") || val.trim().startsWith("#")) {
+                    setLinkNewTab(false);
+                  }
+                }}
+                placeholder={t("https://... অথবা /surah/2?ayah=255", "https://... or /surah/2?ayah=255")}
+                data-testid="rte-link-url-input"
+                className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-emerald-700 dark:focus:border-[#E0CEBA] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {linkError && (
+            <p className="font-bengali text-[11px] font-medium text-rose-600 dark:text-amber-300">
+              {linkError}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <label className="font-bengali inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={linkNewTab}
+                onChange={(e) => setLinkNewTab(e.target.checked)}
+                data-testid="rte-link-newtab-checkbox"
+                className="rounded border-[var(--border-soft)] accent-emerald-700"
+              />
+              <span>{t("নতুন ট্যাবে খুলুন (Open in new tab)", "Open in new tab")}</span>
+            </label>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!htmlMode && linkEditingExistingRef.current && (
+                <button
+                  type="button"
+                  onClick={handleUnlink}
+                  data-testid="rte-link-remove-btn"
+                  className="font-bengali inline-flex items-center gap-1 rounded-xl bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-500/20 dark:bg-rose-950/50 dark:text-rose-200 cursor-pointer"
+                >
+                  <Unlink className="h-3.5 w-3.5" />
+                  <span>{t("লিঙ্ক সরান", "Remove Link")}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setLinkPanelOpen(false)}
+                className="font-bengali rounded-xl border border-[var(--border-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              >
+                {t("বাতিল", "Cancel")}
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyLink}
+                data-testid="rte-link-apply-btn"
+                className="btn-logo font-bengali inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>
+                  {linkEditingExistingRef.current
+                    ? t("আপডেট করুন", "Update Link")
+                    : t("লিঙ্ক যুক্ত করুন", "Insert Link")}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Editor Body */}
       <div className="relative bg-[var(--bg-canvas)]">
         {htmlMode ? (
           <textarea
+            ref={htmlTextareaRef}
             rows={15}
             value={value}
             onChange={(e) => {
@@ -955,7 +1402,12 @@ export function RichTextEditor({
             onKeyDown={handleKeyDown}
             onKeyUp={refreshActiveFormats}
             onMouseUp={refreshActiveFormats}
-            onClick={() => refreshActiveFormats()}
+            onClick={(e) => {
+              if (e.target instanceof Element && e.target.closest("a")) {
+                e.preventDefault();
+              }
+              refreshActiveFormats();
+            }}
             onScroll={() => syncActiveBlockPosition(activeBlockElRef.current)}
             onMouseMove={(e) => {
               const sel = window.getSelection();
@@ -1107,6 +1559,43 @@ export function RichTextEditor({
               <LayoutGrid className="h-3 w-3" />
               <span>+ {t("কার্ড", "Card")}</span>
             </button>
+            {!htmlMode && activeAnchorHref && (
+              <>
+                <span className="h-4 w-px bg-[var(--border-soft)]" />
+                <div
+                  data-testid="anchor-inline-actions"
+                  className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-emerald-700/10 px-2 py-0.5 text-[11px] dark:bg-white/10"
+                >
+                  <Link2 className="h-3 w-3 shrink-0 text-emerald-700 dark:text-[#E0CEBA]" />
+                  <span className="max-w-[160px] truncate text-emerald-900 dark:text-[#E0CEBA] font-medium">
+                    {activeAnchorHref}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openLinkPanel(activeAnchorElRef.current)}
+                    className="font-bengali rounded px-1.5 py-0.5 font-semibold text-emerald-800 hover:bg-emerald-700/15 dark:text-[#E0CEBA] dark:hover:bg-white/15 cursor-pointer"
+                  >
+                    {t("এডিট", "Edit")}
+                  </button>
+                  <a
+                    href={activeAnchorHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={t("নতুন ট্যাবে খুলুন", "Open in new tab")}
+                    className="rounded p-0.5 text-emerald-700 hover:bg-emerald-700/15 dark:text-[#E0CEBA] cursor-pointer"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleUnlink}
+                    className="font-bengali rounded px-1.5 py-0.5 font-semibold text-rose-700 hover:bg-rose-500/15 dark:text-rose-200 cursor-pointer"
+                  >
+                    {t("সরান", "Unlink")}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         )}
 

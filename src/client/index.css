@@ -176,6 +176,7 @@ html[lang="en"] .font-bengali[lang="bn"] {
 
 .article-prose a {
   color: var(--accent-primary);
+  font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
