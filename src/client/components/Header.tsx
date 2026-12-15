@@ -272,7 +272,7 @@ export function Header() {
   }, [user]);
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `inline-flex items-center gap-1 xl:gap-1.5 px-1.5 xl:px-2.5 py-1.5 xl:py-2 rounded-lg text-[13px] xl:text-sm font-medium whitespace-nowrap shrink-0 border transition-colors ${
+    `inline-flex items-center gap-1 xl:gap-1.5 px-1.5 xl:px-2 py-1.5 rounded-lg text-[13px] font-medium whitespace-nowrap shrink-0 border transition-colors ${
       isActive
         ? "bg-emerald-700/10 text-emerald-800 border-transparent dark:bg-white/10 dark:text-[#E0CEBA] dark:border-white/25"
         : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/5"
@@ -302,16 +302,12 @@ export function Header() {
               decoding="async"
               className="h-9 w-9 lg:h-11 lg:w-11 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-white/30 transition-transform duration-200 group-hover:scale-105"
             />
-            <div className="leading-tight whitespace-nowrap shrink-0">
-              <div
-                className={`${
-                  lang === "bn" ? "font-bengali text-[15px] xl:text-lg" : "text-[15px] xl:text-[17px]"
-                } font-bold tracking-tight text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors whitespace-nowrap`}
-              >
-                {t("আমিলুস সালিহাত", "Amilus Salihat")}
+            <div className="leading-tight whitespace-nowrap shrink-0 notranslate" translate="no">
+              <div className="font-bengali text-[15px] xl:text-lg font-bold tracking-tight text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors whitespace-nowrap">
+                আমিলুস সালিহাত
               </div>
               <div className="text-[9px] lg:text-[10px] xl:text-[11px] font-semibold uppercase tracking-wider text-amber-700 dark:text-[#E0CEBA] whitespace-nowrap">
-                {t("Amilus Salihat", "Quran & Welfare")}
+                Amilus Salihat
               </div>
             </div>
           </Link>
@@ -355,12 +351,12 @@ export function Header() {
               onMouseEnter={prefetchSearchModal}
               onFocus={prefetchSearchModal}
               onClick={() => setSearchOpen(true)}
-              className="btn-logo-outline inline-flex h-9 w-9 xl:w-auto xl:px-2.5 items-center justify-center gap-1.5 rounded-xl text-sm whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-logo-outline inline-flex h-9 w-9 2xl:w-auto 2xl:px-2.5 items-center justify-center gap-1.5 rounded-xl text-sm whitespace-nowrap shrink-0 cursor-pointer"
               aria-label={t("কুরআন ও প্রবন্ধ খুঁজুন", "Search Quran and articles")}
               title={t("অনুসন্ধান (Ctrl+K)", "Search (Ctrl+K)")}
             >
               <Search className="h-4 w-4 shrink-0" />
-              <span className={`hidden xl:inline ${lang === "bn" ? "font-bengali" : ""}`}>
+              <span className={`hidden 2xl:inline ${lang === "bn" ? "font-bengali" : ""}`}>
                 {t("খুঁজুন...", "Search...")}
               </span>
             </button>

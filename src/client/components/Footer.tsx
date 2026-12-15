@@ -102,12 +102,12 @@ export function Footer() {
                 decoding="async"
                 className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-white/30"
               />
-              <div>
+              <div className="notranslate" translate="no">
                 <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)]">
-                  {t("আমিলুস সালিহাত", "Amilus Salihat")}
+                  আমিলুস সালিহাত
                 </h3>
                 <p className="text-xs uppercase tracking-wider text-amber-700 dark:text-[#E0CEBA]">
-                  {t("Amilus Salihat", "Faith & Righteous Action")}
+                  Amilus Salihat
                 </p>
               </div>
             </div>
