@@ -85,7 +85,7 @@ export function AppShellContent() {
       <ScrollToTopOnNavigate />
       <div
         className={`flex min-h-screen flex-col text-[var(--text-primary)] ${
-          isEmbedMode ? "" : "pb-16 lg:pb-0"
+          isEmbedMode ? "" : "pb-[60px] lg:pb-0"
         }`}
       >
         {!isEmbedMode && <Header />}

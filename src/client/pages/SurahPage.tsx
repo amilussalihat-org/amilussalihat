@@ -696,7 +696,7 @@ export function SurahPage() {
       const stickyBar = document.querySelector<HTMLElement>('[data-testid="sticky-surah-bar"]');
       if (stickyBar) {
         const isDesktop = window.innerWidth >= 1024;
-        const pinnedTop = isDesktop ? 64 : 101;
+        const pinnedTop = isDesktop ? 64 : 98;
         const heroThreshold = isDesktop ? 76 : 114;
         const stickyRect = stickyBar.getBoundingClientRect();
         const heroBottom = controlsCardRef.current?.getBoundingClientRect().bottom ?? -1;
@@ -2683,7 +2683,7 @@ export function SurahPage() {
                 {/* 2. Sticky Dual-Row Surah Toolbar */}
                 <div
                   data-testid="sticky-surah-bar"
-                  className="sticky top-[101px] lg:top-16 z-30 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 px-2.5 py-2 sm:px-3 sm:py-2.5 shadow-sm backdrop-blur-md space-y-2"
+                  className="sticky top-[98px] lg:top-16 z-30 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)]/95 px-2.5 py-2 sm:px-3 sm:py-2.5 shadow-sm backdrop-blur-md space-y-2"
                 >
                   {/* Toolbar Row 1 (Always Visible, Single-Line Compact on Scroll & Mobile) */}
                   <div className="flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">

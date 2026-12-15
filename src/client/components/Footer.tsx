@@ -87,11 +87,11 @@ export function Footer() {
   }
 
   return (
-    <footer className="below-fold-section mt-16 border-t border-[var(--border-soft)] bg-[var(--bg-surface)]">
-      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
+    <footer className="below-fold-section mt-16 border-t-2 border-emerald-700/15 dark:border-[#E0CEBA]/20 bg-[var(--bg-surface)]">
+      <div className="mx-auto max-w-7xl px-4 pt-10 pb-20 sm:px-6 sm:pb-16 lg:px-8 lg:py-12 lg:pb-8">
+        <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-12">
           {/* Brand */}
-          <div className="md:col-span-4 space-y-3">
+          <div className="sm:col-span-2 lg:col-span-4 space-y-3">
             <div className="flex items-center gap-3">
               <img
                 src="/logo-96.webp"
@@ -189,11 +189,11 @@ export function Footer() {
           </div>
 
           {/* Welfare & Society Links */}
-          <div className="md:col-span-2 space-y-3">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
-              {t("সমাজকল্যাণ (Welfare)", "Social Welfare")}
+          <div className="lg:col-span-2 space-y-3">
+            <h4 className="font-bengali text-xs font-bold uppercase tracking-wider text-emerald-900 dark:text-[#E0CEBA]">
+              {t("সমাজকল্যাণ ও কার্যক্রম", "Social Welfare")}
             </h4>
-            <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
+            <ul className="space-y-2 text-sm text-[var(--text-secondary)] font-bengali">
               <li>
                 <Link to="/activities" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   {t("সামাজিক কার্যক্রম", "Social Activities")}
@@ -223,11 +223,11 @@ export function Footer() {
           </div>
 
           {/* Quran & Links */}
-          <div className="md:col-span-2 space-y-3">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+          <div className="lg:col-span-2 space-y-3">
+            <h4 className="font-bengali text-xs font-bold uppercase tracking-wider text-emerald-900 dark:text-[#E0CEBA]">
               {t("কুরআন ও প্ল্যাটফর্ম", "Quran & Platform")}
             </h4>
-            <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
+            <ul className="space-y-2 text-sm text-[var(--text-secondary)] font-bengali">
               <li>
                 <Link to="/quran" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   {t("সকল ১১৪ সূরা", "All 114 Surahs")}
@@ -257,11 +257,11 @@ export function Footer() {
           </div>
 
           {/* Newsletter Form */}
-          <div className="md:col-span-4 space-y-3">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
-              {t("নিউজলেটার সাবস্ক্রিপশন (Newsletter)", "Newsletter Subscription")}
+          <div className="sm:col-span-2 lg:col-span-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/65 p-4 space-y-3">
+            <h4 className="font-bengali text-xs font-bold uppercase tracking-wider text-emerald-900 dark:text-[#E0CEBA]">
+              {t("নিউজলেটার সাবস্ক্রিপশন", "Newsletter Subscription")}
             </h4>
-            <p className="font-bengali text-xs text-[var(--text-secondary)]">
+            <p className="font-bengali text-xs leading-relaxed text-[var(--text-secondary)]">
               {t(
                 "সাপ্তাহিক কুরআনিক রিফ্লেকশন ও নতুন প্রবন্ধের আপডেট সরাসরি ইনবক্সে পেতে ইমেইল দিন।",
                 "Enter your email to receive weekly Quranic reflections and updates directly in your inbox."
@@ -281,16 +281,16 @@ export function Footer() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="your@email.com"
+                  placeholder={t("আপনার ইমেইল দিন...", "your@email.com")}
                   aria-label={t("নিউজলেটার ইমেইল", "Newsletter email address")}
                   toolparamdescription="Subscriber email address."
-                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] py-2 pl-9 pr-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:border-emerald-600 dark:focus:border-white/50 focus:outline-none"
+                  className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] py-2 pl-9 pr-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:border-emerald-600 dark:focus:border-white/50 focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
                 disabled={submitting}
-                className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm disabled:opacity-60 cursor-pointer"
+                className="btn-logo inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-sm disabled:opacity-60 cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>{submitting ? "..." : t("যুক্ত হোন", "Subscribe")}</span>
@@ -306,21 +306,31 @@ export function Footer() {
           </div>
         </div>
 
-        <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-[var(--border-soft)] pt-6 text-xs text-[var(--text-secondary)] sm:flex-row">
-          <p className="text-center sm:text-left">
-            © {new Date().getFullYear()} {t("আমিলুস সালিহাত (Amilus Salihat)", "Amilus Salihat")}. All rights reserved.{" "}
-            <span className="mx-1.5 opacity-45">|</span>{" "}
-            Designed by{" "}
-            <a
-              href="https://www.upwork.com/freelancers/~01e6f18d96f1c7294f"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-semibold text-emerald-700 hover:underline dark:text-[#E0CEBA]"
-            >
-              Alam M
-            </a>
+        <div className="mt-10 flex flex-col items-center justify-between gap-2.5 border-t border-[var(--border-soft)] pt-6 text-xs text-[var(--text-secondary)] lg:flex-row lg:pr-16">
+          <p className="text-center lg:text-left leading-relaxed">
+            <span>
+              © {new Date().getFullYear()} {t("আমিলুস সালিহাত (Amilus Salihat)", "Amilus Salihat")}. All rights reserved.
+            </span>
+            <span className="hidden sm:inline mx-2 opacity-40">•</span>
+            <span className="block sm:inline mt-1 sm:mt-0">
+              Designed by{" "}
+              <a
+                href="https://www.upwork.com/freelancers/~01e6f18d96f1c7294f"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-emerald-700 hover:underline dark:text-[#E0CEBA]"
+              >
+                Alam M
+              </a>
+            </span>
           </p>
-          <p>إِنَّ ٱلَّذِينَ ءَامَنُوا۟ وَعَمِلُوا۟ ٱلصَّـٰلِحَـٰتِ — Faith &amp; Righteous Action</p>
+          <p className="text-center lg:text-right leading-relaxed">
+            <span className="font-arabic text-sm text-emerald-800 dark:text-[#E0CEBA]" dir="rtl" lang="ar">
+              إِنَّ ٱلَّذِينَ ءَامَنُوا۟ وَعَمِلُوا۟ ٱلصَّـٰلِحَـٰتِ
+            </span>
+            <span className="mx-1.5 opacity-45">—</span>
+            <span>Faith &amp; Righteous Action</span>
+          </p>
         </div>
       </div>
     </footer>
