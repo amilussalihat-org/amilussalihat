@@ -32,7 +32,7 @@ import {
   tokenizeArabicTextWithPositions,
 } from "../lib/quran-audio";
 
-type CollapsibleKey = "wbw" | "translit" | "bn" | "en" | "tafsir";
+type CollapsibleKey = "arabic" | "wbw" | "translit" | "bn" | "en" | "tafsir";
 
 export interface SurahAyahCardProps {
   ayah: Ayah;
@@ -190,16 +190,16 @@ function SurahAyahCardInner({
   onCancelEditTafsir,
 }: SurahAyahCardProps) {
   useTranslationVersion();
-  const [arabicOnlyWbw, setArabicOnlyWbw] = useState(false);
   const [collapsedMap, setCollapsedMap] = useState<Partial<Record<CollapsibleKey, boolean>>>(() =>
     globalCollapsed
-      ? { wbw: true, translit: true, bn: true, en: true, tafsir: true }
+      ? { arabic: true, wbw: true, translit: true, bn: true, en: true, tafsir: true }
       : {}
   );
 
   useEffect(() => {
     if (globalCollapseSignal === 0) return;
     setCollapsedMap({
+      arabic: globalCollapsed,
       wbw: globalCollapsed,
       translit: globalCollapsed,
       bn: globalCollapsed,
@@ -298,6 +298,7 @@ function SurahAyahCardInner({
     </button>
   );
 
+  const arabicCollapsed = Boolean(collapsedMap.arabic);
   const bnCollapsed = Boolean(collapsedMap.bn);
   const enCollapsed = Boolean(collapsedMap.en);
   const translitCollapsed = Boolean(collapsedMap.translit);
@@ -494,13 +495,6 @@ function SurahAyahCardInner({
       : ayah.verse_key;
 
   const hasWords = Boolean(ayah.words && ayah.words.length > 0);
-  const showWbwGrid = showWordByWord && hasWords && (!showArabicText || !arabicOnlyWbw);
-  const wbwSectionTitle =
-    showArabicText && showWbwGrid
-      ? t("আরবি পাঠ ও শব্দে শব্দে অনুবাদ", "Arabic Text & Word-by-Word")
-      : showArabicText
-        ? t("আরবি পাঠ (পূর্ণ আয়াত)", "Arabic Text (Full Ayah)")
-        : t("শব্দে শব্দে অনুবাদ", "Word-by-Word");
 
   return (
     <article
@@ -673,277 +667,75 @@ function SurahAyahCardInner({
         </div>
       </div>
 
-      {/* Continuous Full Arabic Ayah & Word-by-Word Interactive Breakdown Card */}
-      {(showArabicText || (showWordByWord && hasWords)) && (
-        <div className="mb-3.5 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/55 p-3.5 sm:p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      {/* 1. Full Continuous Arabic Ayah */}
+      {showArabicText && (
+        <div className="mb-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/55 p-3.5 sm:p-4">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900 dark:text-[#E0CEBA]">
               <BookOpen className="h-3.5 w-3.5 shrink-0" />
-              <span className="font-bengali">{wbwSectionTitle}</span>
+              <span className="font-bengali">{t("আরবি পাঠ (পূর্ণ আয়াত)", "Arabic Text (Full Ayah)")}</span>
             </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {showArabicText && showWordByWord && hasWords && (
-                <button
-                  type="button"
-                  onClick={() => setArabicOnlyWbw((v) => !v)}
-                  className={`font-bengali rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                    arabicOnlyWbw
-                      ? "btn-logo"
-                      : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-emerald-700/40 hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {arabicOnlyWbw
-                    ? `+ ${t("শব্দে শব্দে দেখান", "Show Word-by-Word")}`
-                    : `— ${t("শুধু পূর্ণ আয়াত", "Full Ayah Only")}`}
-                </button>
-              )}
-              {renderCollapsePill("wbw", wbwCollapsed)}
-            </div>
+            {renderCollapsePill("arabic", arabicCollapsed)}
           </div>
 
-          {wbwCollapsed ? (
+          {arabicCollapsed ? (
             <p className="font-bengali text-xs italic text-[var(--text-secondary)]">
               {t("(গুটিয়ে রাখা হয়েছে)", "(Collapsed)")}
             </p>
           ) : (
-            <>
-              {showArabicText && (
-                <p
-                  data-testid={`full-arabic-ayah-${ayah.ayah_number}`}
-                  className={`font-arabic text-right leading-[2.25] text-[var(--text-primary)] py-1 ${
-                    showWbwGrid ? "mb-3.5 pb-3 border-b border-[var(--border-soft)]/70" : ""
-                  }`}
-                  style={{ fontSize: `${arabicFontPx}px` }}
-                  lang="ar"
-                  dir="rtl"
-                >
-                  {arabicTokens.map((tok, idx) => {
-                    const pos = tok.wordPos;
-                    const isTokenActive = isPlayingThis && pos !== null && activeWordPos === pos;
-                    return pos !== null ? (
-                      <span
-                        key={idx}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => onOpenWordExplorer(ayah, pos, tok.text)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            onOpenWordExplorer(ayah, pos, tok.text);
-                          }
-                        }}
-                        title={t(
-                          "শব্দ ও রুট বিশ্লেষণ দেখতে ক্লিক করুন",
-                          "Click to view word & root occurrences"
-                        )}
-                        className={`cursor-pointer transition-colors ${
-                          isTokenActive
-                            ? "rounded-md bg-blue-600/12 px-1 text-blue-700 dark:bg-sky-400/20 dark:text-sky-300"
-                            : "hover:text-emerald-700 dark:hover:text-[#E0CEBA]"
-                        }`}
-                      >
-                        {tok.text}{" "}
-                      </span>
-                    ) : (
-                      <span key={idx}>{tok.text} </span>
-                    );
-                  })}
-                  <span className="inline-block text-amber-700 dark:text-[#E0CEBA] text-[0.75em]">
-                    ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
-                  </span>
-                </p>
-              )}
-
-              {showWbwGrid && (
-                <div
-                  data-testid={`wbw-grid-${ayah.ayah_number}`}
-                  className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:justify-start"
-                  dir="rtl"
-                >
-              {ayah.words!.map((word) => {
-                const isActiveWord = isPlayingThis && activeWordPos === word.word_position;
-                const wordKey = `${ayah.surah_number}:${ayah.ayah_number}:${word.word_position}`;
-                const canonicalWordAudio = buildWordAudioUrl(
-                  ayah.surah_number,
-                  ayah.ayah_number,
-                  word.word_position
-                );
-                const isSpeakingThisWord = playingWordPos === word.word_position;
-                return (
-                  <div
-                    key={`${ayah.verse_key}-w-${word.word_position}`}
+            <p
+              data-testid={`full-arabic-ayah-${ayah.ayah_number}`}
+              className="font-arabic text-right leading-[2.25] text-[var(--text-primary)] py-1"
+              style={{ fontSize: `${arabicFontPx}px` }}
+              lang="ar"
+              dir="rtl"
+            >
+              {arabicTokens.map((tok, idx) => {
+                const pos = tok.wordPos;
+                const isTokenActive = isPlayingThis && pos !== null && activeWordPos === pos;
+                return pos !== null ? (
+                  <span
+                    key={idx}
                     role="button"
                     tabIndex={0}
-                    onPointerEnter={() => prefetchWordAudio(canonicalWordAudio)}
-                    onPointerDown={() => prefetchWordAudio(canonicalWordAudio)}
-                    onClick={() => onOpenWordExplorer(ayah, word.word_position, word.arabic_word)}
+                    onClick={() => onOpenWordExplorer(ayah, pos, tok.text)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
-                        onOpenWordExplorer(ayah, word.word_position, word.arabic_word);
+                        onOpenWordExplorer(ayah, pos, tok.text);
                       }
                     }}
-                    data-testid={`wbw-word-${ayah.ayah_number}-${word.word_position}`}
-                    data-active-word={isActiveWord ? "true" : undefined}
                     title={t(
-                      "এই শব্দ ও এর রুট কুরআনের কোন কোন আয়াতে আছে দেখুন",
-                      "Click to find all Quran Ayahs containing this word & its root"
+                      "শব্দ ও রুট বিশ্লেষণ দেখতে ক্লিক করুন",
+                      "Click to view word & root occurrences"
                     )}
-                    className={`group relative flex w-full sm:w-auto sm:min-w-[116px] sm:max-w-[180px] flex-col items-center justify-center rounded-2xl border px-3 pt-7 pb-3 text-center transition-all duration-200 cursor-pointer ${
-                      isActiveWord
-                        ? "quran-word-active"
-                        : "border-[var(--border-soft)] bg-[var(--bg-surface)] hover:border-emerald-600/50 dark:hover:border-white/45 hover:shadow-sm"
+                    className={`cursor-pointer transition-colors ${
+                      isTokenActive
+                        ? "rounded-md bg-blue-600/12 px-1 text-blue-700 dark:bg-sky-400/20 dark:text-sky-300"
+                        : "hover:text-emerald-700 dark:hover:text-[#E0CEBA]"
                     }`}
-                    dir="ltr"
                   >
-                    {(canonicalWordAudio || word.audio_url) && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onPlayWordAudio(canonicalWordAudio, word.audio_url, wordKey);
-                        }}
-                        title={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
-                        aria-label={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
-                        data-testid={`wbw-speaker-${ayah.ayah_number}-${word.word_position}`}
-                        className={`absolute top-1.5 right-1.5 rounded-full p-1 transition-colors cursor-pointer ${
-                          isSpeakingThisWord
-                            ? "bg-blue-600/15 text-blue-700 dark:bg-sky-400/20 dark:text-sky-300 animate-pulse"
-                            : "text-emerald-700/75 hover:bg-emerald-700/12 hover:text-emerald-800 dark:text-[#E0CEBA]/75 dark:hover:bg-white/15 dark:hover:text-[#E0CEBA]"
-                        }`}
-                      >
-                        <Volume2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-
-                    <span
-                      className={`quran-word-arabic font-arabic leading-[1.7] pb-0.5 ${
-                        isActiveWord
-                          ? "text-blue-700 dark:text-sky-300"
-                          : "text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA]"
-                      }`}
-                      style={{ fontSize: `${wbwArabicPx}px` }}
-                      lang="ar"
-                      dir="rtl"
-                    >
-                      {word.arabic_word}
-                    </span>
-
-                    {(showTransliterationBn || showTransliteration) && (
-                      <div className="mt-1 space-y-0.5">
-                        {lang === "en" ? (
-                          word.transliteration ? (
-                            <div
-                              className="font-semibold italic text-amber-700 dark:text-[#E0CEBA]"
-                              style={{ fontSize: `${wbwTranslitPrimaryPx}px` }}
-                            >
-                              {word.transliteration}
-                            </div>
-                          ) : (
-                            showTransliterationBn &&
-                            word.transliteration_bn && (
-                              <div
-                                className="font-bengali text-[var(--text-secondary)]"
-                                style={{ fontSize: `${wbwTranslitSubPx}px` }}
-                              >
-                                {word.transliteration_bn}
-                              </div>
-                            )
-                          )
-                        ) : (
-                          <>
-                            {showTransliterationBn && word.transliteration_bn && (
-                              <div
-                                className="font-bengali font-semibold text-amber-700 dark:text-[#E0CEBA]"
-                                style={{ fontSize: `${wbwTranslitPrimaryPx}px` }}
-                              >
-                                {word.transliteration_bn}
-                              </div>
-                            )}
-                            {showTransliteration && word.transliteration && (
-                              <div
-                                className="italic text-[var(--text-secondary)]"
-                                style={{ fontSize: `${wbwTranslitSubPx}px` }}
-                              >
-                                {word.transliteration}
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    )}
-
-                    {lang === "en" ? (
-                      word.meaning_en ? (
-                        <div
-                          className="mt-1 font-medium text-[var(--text-primary)]"
-                          style={{ fontSize: `${wbwMeaningPrimaryPx}px` }}
-                        >
-                          {word.meaning_en}
-                        </div>
-                      ) : (
-                        word.meaning_bn && (
-                          <div
-                            className="mt-1 font-medium text-[var(--text-primary)]"
-                            style={{ fontSize: `${wbwMeaningPrimaryPx}px` }}
-                          >
-                            {instantTranslateBnToEnCached(word.meaning_bn)}
-                          </div>
-                        )
-                      )
-                    ) : (
-                      <>
-                        {showWordMeaningBn && word.meaning_bn && (
-                          <div
-                            className="mt-1 font-bengali font-medium text-[var(--text-primary)]"
-                            style={{ fontSize: `${wbwMeaningPrimaryPx}px` }}
-                          >
-                            {word.meaning_bn}
-                          </div>
-                        )}
-                        {showWordMeaningEn && word.meaning_en && (
-                          <div
-                            className="mt-0.5 text-[var(--text-secondary)]"
-                            style={{ fontSize: `${wbwMeaningSubPx}px` }}
-                          >
-                            {word.meaning_en}
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
+                    {tok.text}{" "}
+                  </span>
+                ) : (
+                  <span key={idx}>{tok.text} </span>
                 );
               })}
-
-              {/* End-of-Ayah Ornamental Medallion */}
-              <div
-                className="flex flex-col items-center justify-center px-3 py-2 text-center select-none"
-                dir="ltr"
-              >
-                <button
-                  type="button"
-                  onClick={() => onTogglePlayAyah(ayah.ayah_number)}
-                  title={t("আয়াত শুনুন", "Play Ayah")}
-                  className="flex h-10 w-10 items-center justify-center rounded-full border border-emerald-700/30 bg-emerald-700/10 font-arabic text-sm font-bold text-emerald-900 hover:bg-emerald-700/20 dark:border-[#E0CEBA]/35 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
-                >
-                  ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
-                </button>
-                <span className="mt-1 font-bengali text-[11px] font-medium text-[var(--text-secondary)]">
-                  {t("আয়াত", "Ayah")} {localizeDigits(ayah.ayah_number, lang)}
-                </span>
-              </div>
-            </div>
-              )}
-            </>
+              <span className="inline-block text-amber-700 dark:text-[#E0CEBA] text-[0.75em]">
+                ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
+              </span>
+            </p>
           )}
         </div>
       )}
 
-      {/* Full Ayah Transliteration, Translations, Personal Note & Tafsirs */}
+      {/* 2. Transliteration, 3. Ayah Translations, 4. Word-by-Word, 5. Personal Note & Tafsirs */}
       <div className="space-y-3">
         {(showTransliterationBn || showTransliteration) && (
-          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/55 px-4 py-3 space-y-1.5">
+          <div
+            data-testid={`transliteration-block-${ayah.ayah_number}`}
+            className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/55 px-4 py-3 space-y-1.5"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-amber-800 dark:text-[#E0CEBA]">
               <button
                 type="button"
@@ -1003,16 +795,219 @@ function SurahAyahCardInner({
           </div>
         )}
 
-        {lang === "en" ? (
-          <>
-            {enBlock}
-            {bnBlock}
-          </>
-        ) : (
-          <>
-            {bnBlock}
-            {enBlock}
-          </>
+        {/* 3. Interactive Word-by-Word Breakdown (After Full Arabic & Transliteration) */}
+        {showWordByWord && hasWords && (
+          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/55 p-3.5 sm:p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900 dark:text-[#E0CEBA]">
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                <span className="font-bengali">{t("শব্দে শব্দে অনুবাদ", "Word-by-Word")}</span>
+              </div>
+              {renderCollapsePill("wbw", wbwCollapsed)}
+            </div>
+
+            {wbwCollapsed ? (
+              <p className="font-bengali text-xs italic text-[var(--text-secondary)]">
+                {t("(গুটিয়ে রাখা হয়েছে)", "(Collapsed)")}
+              </p>
+            ) : (
+              <div
+                data-testid={`wbw-grid-${ayah.ayah_number}`}
+                className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:justify-start"
+                dir="rtl"
+              >
+                {ayah.words!.map((word) => {
+                  const isActiveWord = isPlayingThis && activeWordPos === word.word_position;
+                  const wordKey = `${ayah.surah_number}:${ayah.ayah_number}:${word.word_position}`;
+                  const canonicalWordAudio = buildWordAudioUrl(
+                    ayah.surah_number,
+                    ayah.ayah_number,
+                    word.word_position
+                  );
+                  const isSpeakingThisWord = playingWordPos === word.word_position;
+                  return (
+                    <div
+                      key={`${ayah.verse_key}-w-${word.word_position}`}
+                      role="button"
+                      tabIndex={0}
+                      onPointerEnter={() => prefetchWordAudio(canonicalWordAudio)}
+                      onPointerDown={() => prefetchWordAudio(canonicalWordAudio)}
+                      onClick={() => onOpenWordExplorer(ayah, word.word_position, word.arabic_word)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onOpenWordExplorer(ayah, word.word_position, word.arabic_word);
+                        }
+                      }}
+                      data-testid={`wbw-word-${ayah.ayah_number}-${word.word_position}`}
+                      data-active-word={isActiveWord ? "true" : undefined}
+                      title={t(
+                        "এই শব্দ ও এর রুট কুরআনের কোন কোন আয়াতে আছে দেখুন",
+                        "Click to find all Quran Ayahs containing this word & its root"
+                      )}
+                      className={`group relative flex w-full sm:w-auto sm:min-w-[116px] sm:max-w-[180px] flex-col items-center justify-center rounded-2xl border px-3 pt-7 pb-3 text-center transition-all duration-200 cursor-pointer ${
+                        isActiveWord
+                          ? "quran-word-active"
+                          : "border-[var(--border-soft)] bg-[var(--bg-surface)] hover:border-emerald-600/50 dark:hover:border-white/45 hover:shadow-sm"
+                      }`}
+                      dir="ltr"
+                    >
+                      {(canonicalWordAudio || word.audio_url) && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onPlayWordAudio(canonicalWordAudio, word.audio_url, wordKey);
+                          }}
+                          title={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
+                          aria-label={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
+                          data-testid={`wbw-speaker-${ayah.ayah_number}-${word.word_position}`}
+                          className={`absolute top-1.5 right-1.5 rounded-full p-1 transition-colors cursor-pointer ${
+                            isSpeakingThisWord
+                              ? "bg-blue-600/15 text-blue-700 dark:bg-sky-400/20 dark:text-sky-300 animate-pulse"
+                              : "text-emerald-700/75 hover:bg-emerald-700/12 hover:text-emerald-800 dark:text-[#E0CEBA]/75 dark:hover:bg-white/15 dark:hover:text-[#E0CEBA]"
+                          }`}
+                        >
+                          <Volume2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+
+                      <span
+                        className={`quran-word-arabic font-arabic leading-[1.7] pb-0.5 ${
+                          isActiveWord
+                            ? "text-blue-700 dark:text-sky-300"
+                            : "text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA]"
+                        }`}
+                        style={{ fontSize: `${wbwArabicPx}px` }}
+                        lang="ar"
+                        dir="rtl"
+                      >
+                        {word.arabic_word}
+                      </span>
+
+                      {(showTransliterationBn || showTransliteration) && (
+                        <div className="mt-1 space-y-0.5">
+                          {lang === "en" ? (
+                            word.transliteration ? (
+                              <div
+                                className="font-semibold italic text-amber-700 dark:text-[#E0CEBA]"
+                                style={{ fontSize: `${wbwTranslitPrimaryPx}px` }}
+                              >
+                                {word.transliteration}
+                              </div>
+                            ) : (
+                              showTransliterationBn &&
+                              word.transliteration_bn && (
+                                <div
+                                  className="font-bengali text-[var(--text-secondary)]"
+                                  style={{ fontSize: `${wbwTranslitSubPx}px` }}
+                                >
+                                  {word.transliteration_bn}
+                                </div>
+                              )
+                            )
+                          ) : (
+                            <>
+                              {showTransliterationBn && word.transliteration_bn && (
+                                <div
+                                  className="font-bengali font-semibold text-amber-700 dark:text-[#E0CEBA]"
+                                  style={{ fontSize: `${wbwTranslitPrimaryPx}px` }}
+                                >
+                                  {word.transliteration_bn}
+                                </div>
+                              )}
+                              {showTransliteration && word.transliteration && (
+                                <div
+                                  className="italic text-[var(--text-secondary)]"
+                                  style={{ fontSize: `${wbwTranslitSubPx}px` }}
+                                >
+                                  {word.transliteration}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                      {lang === "en" ? (
+                        word.meaning_en ? (
+                          <div
+                            className="mt-1 font-medium text-[var(--text-primary)]"
+                            style={{ fontSize: `${wbwMeaningPrimaryPx}px` }}
+                          >
+                            {word.meaning_en}
+                          </div>
+                        ) : (
+                          word.meaning_bn && (
+                            <div
+                              className="mt-1 font-medium text-[var(--text-primary)]"
+                              style={{ fontSize: `${wbwMeaningPrimaryPx}px` }}
+                            >
+                              {instantTranslateBnToEnCached(word.meaning_bn)}
+                            </div>
+                          )
+                        )
+                      ) : (
+                        <>
+                          {showWordMeaningBn && word.meaning_bn && (
+                            <div
+                              className="mt-1 font-bengali font-medium text-[var(--text-primary)]"
+                              style={{ fontSize: `${wbwMeaningPrimaryPx}px` }}
+                            >
+                              {word.meaning_bn}
+                            </div>
+                          )}
+                          {showWordMeaningEn && word.meaning_en && (
+                            <div
+                              className="mt-0.5 text-[var(--text-secondary)]"
+                              style={{ fontSize: `${wbwMeaningSubPx}px` }}
+                            >
+                              {word.meaning_en}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* End-of-Ayah Ornamental Medallion */}
+                <div
+                  className="flex flex-col items-center justify-center px-3 py-2 text-center select-none"
+                  dir="ltr"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onTogglePlayAyah(ayah.ayah_number)}
+                    title={t("আয়াত শুনুন", "Play Ayah")}
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-emerald-700/30 bg-emerald-700/10 font-arabic text-sm font-bold text-emerald-900 hover:bg-emerald-700/20 dark:border-[#E0CEBA]/35 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
+                  >
+                    ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
+                  </button>
+                  <span className="mt-1 font-bengali text-[11px] font-medium text-[var(--text-secondary)]">
+                    {t("আয়াত", "Ayah")} {localizeDigits(ayah.ayah_number, lang)}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 4. Full Ayah Translations */}
+        {(showBengaliTranslation || showEnglishTranslation) && (
+          <div data-testid={`translations-block-${ayah.ayah_number}`} className="space-y-2.5">
+            {lang === "en" ? (
+              <>
+                {enBlock}
+                {bnBlock}
+              </>
+            ) : (
+              <>
+                {bnBlock}
+                {enBlock}
+              </>
+            )}
+          </div>
         )}
 
         {personalNote && (
