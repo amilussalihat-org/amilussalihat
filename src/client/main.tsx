@@ -41,3 +41,62 @@ if (canHydrate) {
     </StrictMode>
   );
 }
+
+// Register offline service worker cleanly and mirror initial boot scripts/styles into CacheStorage
+if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+  const warmBootAssetsForOffline = async () => {
+    if (typeof caches === "undefined" || navigator.onLine === false) return;
+    try {
+      const origin = window.location.origin;
+      const urls = new Set<string>(["/"]);
+      document
+        .querySelectorAll<HTMLElement>(
+          'script[src], link[rel="stylesheet"][href], link[rel="modulepreload"][href]'
+        )
+        .forEach((el) => {
+          const raw = el.getAttribute("src") || el.getAttribute("href");
+          if (!raw) return;
+          try {
+            const u = new URL(raw, origin);
+            if (u.origin === origin && (u.pathname.startsWith("/assets/") || u.pathname.startsWith("/fonts/"))) {
+              urls.add(u.pathname);
+            }
+          } catch {
+            // Ignore malformed URLs
+          }
+        });
+      const appCache = await caches.open("amilus-app-v1");
+      await Promise.allSettled(
+        Array.from(urls)
+          .filter((p) => p !== "/")
+          .map(async (p) => {
+            if (await appCache.match(p)) return;
+            const res = await fetch(p, { cache: "force-cache", credentials: "same-origin" });
+            const ct = (res.headers.get("content-type") || "").toLowerCase();
+            if (res.ok && !ct.includes("text/html")) {
+              await appCache.put(p, res);
+            }
+          })
+      );
+      const shellCache = await caches.open("amilus-shell-v1");
+      if (!(await shellCache.match("/"))) {
+        const res = await fetch("/", { cache: "force-cache", credentials: "same-origin" });
+        if (res.ok) await shellCache.put("/", res);
+      }
+    } catch {
+      // Best-effort offline cache warming
+    }
+  };
+
+  const registerSw = () => {
+    void navigator.serviceWorker
+      .register("/sw.js", { scope: "/" })
+      .then(() => warmBootAssetsForOffline())
+      .catch(() => {});
+  };
+  if (document.readyState === "complete") {
+    window.setTimeout(registerSw, 0);
+  } else {
+    window.addEventListener("load", registerSw, { once: true });
+  }
+}

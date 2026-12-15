@@ -102,12 +102,20 @@ export async function fetchStaticJson<T>(staticPath: string): Promise<T> {
     return pending as Promise<T>;
   }
 
-  const reqPromise = fetch(staticPath, {
-    credentials: "same-origin",
-  })
-    .then(async (res) => {
+  const reqPromise = (async () => {
+    try {
+      const res = await fetch(staticPath, {
+        credentials: "same-origin",
+      });
       if (!res.ok) {
         throw new Error(`Static asset HTTP ${res.status} for ${staticPath}`);
+      }
+      if (typeof caches !== "undefined") {
+        const clone = res.clone();
+        void caches
+          .open("amilus-quran-data-v1")
+          .then((cache) => cache.put(staticPath, clone))
+          .catch(() => {});
       }
       const json = (await res.json()) as T;
       if (staticAssetCache.size >= MAX_STATIC_CACHE_ENTRIES) {
@@ -116,10 +124,26 @@ export async function fetchStaticJson<T>(staticPath: string): Promise<T> {
       }
       staticAssetCache.set(staticPath, json);
       return json;
-    })
-    .finally(() => {
+    } catch (err) {
+      if (typeof caches !== "undefined") {
+        try {
+          const dataCache = await caches.open("amilus-quran-data-v1");
+          const cached =
+            (await dataCache.match(staticPath)) || (await caches.match(staticPath));
+          if (cached && cached.ok) {
+            const json = (await cached.json()) as T;
+            staticAssetCache.set(staticPath, json);
+            return json;
+          }
+        } catch {
+          // Ignore cache read error
+        }
+      }
+      throw err;
+    } finally {
       staticAssetInFlight.delete(staticPath);
-    });
+    }
+  })();
 
   staticAssetInFlight.set(staticPath, reqPromise);
   return reqPromise;
@@ -185,20 +209,30 @@ export async function apiFetch<T>(
     }
   }
 
-  const res = await fetch(input, {
-    ...init,
-    headers,
-    credentials: "same-origin",
-    cache: init.cache ?? "no-store",
-  });
+  let res: Response | null = null;
+  let fetchError: unknown = null;
+  try {
+    res = await fetch(input, {
+      ...init,
+      headers,
+      credentials: "same-origin",
+      cache: init.cache ?? "no-store",
+    });
+  } catch (err) {
+    fetchError = err;
+  }
 
-  if (!res.ok && res.status === 503 && method === "GET" && !onAdminRoute) {
+  if ((!res || res.status === 503) && method === "GET" && !onAdminRoute) {
     const { resolveStaticFallbackFor503 } = await import("./api-fallback");
     const fallbackData = await resolveStaticFallbackFor503(input);
     if (fallbackData !== undefined) {
       if (ttlMs > 0) writeClientCache(input, fallbackData, ttlMs);
       return fallbackData as T;
     }
+  }
+
+  if (!res) {
+    throw fetchError instanceof Error ? fetchError : new Error("Network request failed");
   }
 
   const data = await res.json().catch(() => ({}));

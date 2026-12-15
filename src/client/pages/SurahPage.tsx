@@ -70,11 +70,17 @@ import {
   QURAN_RECITERS,
   buildAyahAudioUrls,
   buildWordAudioUrl,
+  cacheAyahAudio,
+  cacheAudioUrl,
+  cacheSurahOfflineBundle,
   computePlaybackElementScrollTop,
   findActiveWordPosition,
+  findCachedAyahPlayback,
+  listCachedAyahNumbersForSurah,
   loadSurahAudioTimings,
   playWordPronunciation,
   prefetchWordAudio,
+  removeCachedAyahAudio,
   stopActiveWordAudio,
   type AyahAudioTiming,
 } from "../lib/quran-audio";
@@ -142,14 +148,10 @@ export function SurahPage() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<Set<string>>(new Set());
   const [personalNotes, setPersonalNotes] = useState<Record<string, string>>({});
-  const [cachedAudioKeys, setCachedAudioKeys] = useState<Set<string>>(() => {
-    try {
-      const raw = localStorage.getItem("amilus_cached_audio_keys");
-      return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
-    } catch {
-      return new Set();
-    }
-  });
+  const [cachedSurahAyahs, setCachedSurahAyahs] = useState<Set<number>>(new Set());
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? !navigator.onLine : false
+  );
   const [cachingSurahProgress, setCachingSurahProgress] = useState<string | null>(null);
   const [toolbarJumpInput, setToolbarJumpInput] = useState("");
   const [activeAyahSelect, setActiveAyahSelect] = useState<number>(() =>
@@ -186,7 +188,6 @@ export function SurahPage() {
   const [autoAdvanceAudio, setAutoAdvanceAudio] = useState(true);
   const [loopAyahAudio, setLoopAyahAudio] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const nextAudioPreloadRef = useRef<HTMLAudioElement | null>(null);
   const playbackTokenRef = useRef<number>(0);
   const activeWordPosRef = useRef<number | null>(null);
   const surahTimingsRef = useRef<Map<number, AyahAudioTiming>>(new Map());
@@ -252,10 +253,6 @@ export function SurahPage() {
       URL.revokeObjectURL(activeAudioObjectUrlRef.current);
       activeAudioObjectUrlRef.current = null;
     }
-    if (nextAudioPreloadRef.current) {
-      nextAudioPreloadRef.current.src = "";
-      nextAudioPreloadRef.current = null;
-    }
     activeWordPosRef.current = null;
     setActiveWordPos(null);
     setPlayingAyahNum(null);
@@ -282,6 +279,31 @@ export function SurahPage() {
     };
   }, [surahNum, reciterId, loading, ayahs.length > 0]);
 
+  // Track online/offline browser transitions and reconcile real CacheStorage audio state per Surah & Reciter
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const goOnline = () => setIsOffline(false);
+    const goOffline = () => setIsOffline(true);
+    window.addEventListener("online", goOnline);
+    window.addEventListener("offline", goOffline);
+    return () => {
+      window.removeEventListener("online", goOnline);
+      window.removeEventListener("offline", goOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listCachedAyahNumbersForSurah(surahNum, reciterId).then((cachedSet) => {
+      if (!cancelled) {
+        setCachedSurahAyahs(cachedSet);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [surahNum, reciterId, loading]);
+
   // Gently pre-warm first 2 Ayahs' WBW clips in browser audio cache (zero D1 reads)
   useEffect(() => {
     if (!readingPrefs.showWordByWord || ayahs.length === 0) return;
@@ -296,6 +318,55 @@ export function SurahPage() {
     }, 300);
     return () => window.clearTimeout(timer);
   }, [surahNum, ayahs, readingPrefs.showWordByWord]);
+
+  // Quietly warm offline playback when online: all Ayahs for short Surahs (<=16 Ayahs, e.g. Al-Fatihah),
+  // or opening 3 Ayahs + full JSON for longer Surahs so playback works immediately if connection drops.
+  useEffect(() => {
+    if (loading || isOffline || ayahs.length === 0 || typeof caches === "undefined") return;
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (conn?.saveData) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const expectedCount = surah?.ayah_count ?? ayahs.length;
+        const warmLimit = expectedCount <= 16 ? expectedCount : 3;
+        const targetNums = Array.from({ length: warmLimit }, (_, i) => i + 1);
+        const existing = await listCachedAyahNumbersForSurah(surahNum, reciterId);
+        if (cancelled) return;
+        const missing = targetNums.filter((n) => !existing.has(n));
+        if (missing.length === 0 && expectedCount > 16) return;
+
+        const wordUrls =
+          expectedCount <= 16
+            ? ayahs.flatMap((a) =>
+                (a.words ?? []).map((w) =>
+                  buildWordAudioUrl(a.surah_number, a.ayah_number, w.word_position)
+                )
+              )
+            : [];
+
+        await cacheSurahOfflineBundle({
+          surahNumber: surahNum,
+          ayahNumbers: missing,
+          reciterId,
+          hasHeadChunk: hasSurahHeadChunk(surahNum),
+          wordUrls,
+          concurrency: 2,
+        });
+
+        if (!cancelled) {
+          const refreshed = await listCachedAyahNumbersForSurah(surahNum, reciterId);
+          if (!cancelled) setCachedSurahAyahs(refreshed);
+        }
+      })();
+    }, 1100);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [surahNum, reciterId, loading, isOffline, surah?.ayah_count, ayahs]);
 
   // 60fps word-by-word highlight tracker while Ayah recitation is playing
   useEffect(() => {
@@ -982,20 +1053,59 @@ export function SurahPage() {
       // Keep the Main Arabic text & Word-by-Word cards cleanly below the sticky Surah bar
       scrollAyahToVisibleTop(ayahNumber, !scrollToView);
 
+      const activeReciter = reciterRef.current;
+      const networkOffline =
+        typeof navigator !== "undefined" && navigator.onLine === false;
+      const cachedMatch = await findCachedAyahPlayback(
+        surahNum,
+        ayahNumber,
+        activeReciter,
+        networkOffline
+      );
+
       let audioSrc = url;
-      if (typeof caches !== "undefined") {
+      if (cachedMatch) {
         try {
-          const cached = await caches.match(url);
-          if (cached && cached.ok) {
-            const blob = await cached.blob();
-            if (playbackTokenRef.current !== token) return;
-            const objUrl = URL.createObjectURL(blob);
-            activeAudioObjectUrlRef.current = objUrl;
-            audioSrc = objUrl;
-          }
+          const blob = await cachedMatch.response.blob();
+          if (playbackTokenRef.current !== token) return;
+          const objUrl = URL.createObjectURL(blob);
+          activeAudioObjectUrlRef.current = objUrl;
+          audioSrc = objUrl;
         } catch {
-          // Fall back cleanly to network URL
+          if (networkOffline) {
+            setAudioLoadingAyah(null);
+            setIsAudioPaused(true);
+            setAudioError(
+              t(
+                "অফলাইনে অডিও ফাইল পড়া যায়নি। অনলাইনে এসে সূরাটি আবার ক্যাশ করুন।",
+                "Unable to read offline cached audio. Please re-cache while online."
+              )
+            );
+            return;
+          }
         }
+      } else if (networkOffline) {
+        setAudioLoadingAyah(null);
+        setIsAudioPaused(true);
+        setAudioError(
+          t(
+            `ইন্টারনেট সংযোগ নেই এবং আয়াত ${localizeDigits(ayahNumber, "bn")} অফলাইনে ক্যাশ করা নয়। অনলাইনে 'ক্যাশ' চাপলে পুরো সূরা ইন্টারনেট ছাড়াই প্লে হবে।`,
+            `You are offline and Ayah ${ayahNumber} is not cached yet. Tap Cache while online to play the full Surah offline.`
+          )
+        );
+        return;
+      } else if (candidateIdx === 0) {
+        // Persist streamed Ayah MP3 into persistent CacheStorage in background for instant offline replay
+        void cacheAudioUrl(url).then((ok) => {
+          if (ok && reciterRef.current === activeReciter) {
+            setCachedSurahAyahs((prev) => {
+              if (prev.has(ayahNumber)) return prev;
+              const next = new Set(prev);
+              next.add(ayahNumber);
+              return next;
+            });
+          }
+        });
       }
       if (playbackTokenRef.current !== token) return;
 
@@ -1003,17 +1113,23 @@ export function SurahPage() {
       audio.preload = "auto";
       audioRef.current = audio;
 
-      // Gently preload next Ayah for seamless continuous recitation
-      if (autoAdvanceRef.current && candidateIdx === 0) {
+      // Proactively cache the next 2 Ayahs in persistent CacheStorage while online for gapless + offline continuity
+      if (autoAdvanceRef.current && candidateIdx === 0 && !networkOffline) {
         const currentIndex = list.findIndex((a) => a.ayah_number === ayahNumber);
-        const nextAyah = currentIndex >= 0 ? list[currentIndex + 1] : undefined;
-        if (nextAyah) {
-          const nextUrls = buildAyahAudioUrls(surahNum, nextAyah.ayah_number, reciterRef.current);
-          if (nextUrls[0]) {
-            const preloadAudio = new Audio(nextUrls[0]);
-            preloadAudio.preload = "auto";
-            nextAudioPreloadRef.current = preloadAudio;
-          }
+        const upcoming = [list[currentIndex + 1], list[currentIndex + 2]].filter(
+          (item): item is Ayah => Boolean(item)
+        );
+        for (const nextItem of upcoming) {
+          void cacheAyahAudio(surahNum, nextItem.ayah_number, activeReciter).then((ok) => {
+            if (ok && reciterRef.current === activeReciter) {
+              setCachedSurahAyahs((prev) => {
+                if (prev.has(nextItem.ayah_number)) return prev;
+                const next = new Set(prev);
+                next.add(nextItem.ayah_number);
+                return next;
+              });
+            }
+          });
         }
       }
 
@@ -1041,17 +1157,24 @@ export function SurahPage() {
 
       audio.onerror = () => {
         if (playbackTokenRef.current !== token) return;
-        if (candidateIdx + 1 < urls.length) {
+        const currentlyOffline =
+          typeof navigator !== "undefined" && navigator.onLine === false;
+        if (!currentlyOffline && candidateIdx + 1 < urls.length) {
           void playAyahByNumber(ayahNumber, false, candidateIdx + 1);
           return;
         }
         setAudioLoadingAyah(null);
         setIsAudioPaused(true);
         setAudioError(
-          t(
-            "তিলাওয়াত অডিও লোড করতে সমস্যা হয়েছে (নেটওয়ার্ক চেক করুন)।",
-            "Failed to stream audio. Please check your connection."
-          )
+          currentlyOffline
+            ? t(
+                `ইন্টারনেট সংযোগ নেই এবং আয়াত ${localizeDigits(ayahNumber, "bn")} অফলাইনে ক্যাশ করা নয়। অনলাইনে 'ক্যাশ' চাপুন।`,
+                `Offline: Ayah ${ayahNumber} is not cached yet. Tap Cache while online.`
+              )
+            : t(
+                "তিলাওয়াত অডিও লোড করতে সমস্যা হয়েছে (নেটওয়ার্ক চেক করুন)।",
+                "Failed to stream audio. Please check your connection."
+              )
         );
       };
 
@@ -1164,61 +1287,17 @@ export function SurahPage() {
     }, 2400);
   }, []);
 
-  const persistCachedKeys = useCallback((nextSet: Set<string>) => {
-    setCachedAudioKeys(nextSet);
-    try {
-      localStorage.setItem("amilus_cached_audio_keys", JSON.stringify([...nextSet]));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, []);
-
-  const cacheSingleAyahAudio = useCallback(
-    async (ayah: Ayah): Promise<boolean> => {
-      const urls = buildAyahAudioUrls(ayah.surah_number, ayah.ayah_number, reciterRef.current);
-      if (urls.length === 0) return false;
-      for (const url of urls) {
-        try {
-          if (typeof caches !== "undefined") {
-            const cache = await caches.open("amilus-quran-audio-v1");
-            const existing = await cache.match(url);
-            if (existing && existing.ok) return true;
-            const resp = await fetch(url, { mode: "cors" });
-            if (resp.ok) {
-              await cache.put(url, resp.clone());
-              return true;
-            }
-          } else {
-            const resp = await fetch(url, { mode: "cors" });
-            if (resp.ok) return true;
-          }
-        } catch {
-          // Try secondary mirror URL
-        }
-      }
-      return false;
-    },
-    []
-  );
-
   const toggleCacheAyahAudio = useCallback(
     async (ayah: Ayah) => {
-      const isCached = cachedAudioKeys.has(ayah.verse_key);
-      const urls = buildAyahAudioUrls(ayah.surah_number, ayah.ayah_number, reciterRef.current);
+      const isCached = cachedSurahAyahs.has(ayah.ayah_number);
+      const activeReciter = reciterRef.current;
       if (isCached) {
-        if (typeof caches !== "undefined") {
-          try {
-            const cache = await caches.open("amilus-quran-audio-v1");
-            for (const u of urls) {
-              await cache.delete(u);
-            }
-          } catch {
-            // Ignore
-          }
-        }
-        const next = new Set(cachedAudioKeys);
-        next.delete(ayah.verse_key);
-        persistCachedKeys(next);
+        await removeCachedAyahAudio(ayah.surah_number, ayah.ayah_number, activeReciter);
+        setCachedSurahAyahs((prev) => {
+          const next = new Set(prev);
+          next.delete(ayah.ayah_number);
+          return next;
+        });
         showToast(
           t(
             `আয়াত ${localizeDigits(ayah.ayah_number, "bn")} অফলাইন ক্যাশ থেকে সরানো হয়েছে`,
@@ -1227,7 +1306,18 @@ export function SurahPage() {
         );
         return;
       }
-      const ok = await cacheSingleAyahAudio(ayah);
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        showToast(
+          t(
+            "অফলাইনে আছেন — নতুন অডিও ক্যাশ করতে ইন্টারনেট সংযোগ প্রয়োজন",
+            "Offline: internet connection required to cache new audio"
+          )
+        );
+        return;
+      }
+
+      const ok = await cacheAyahAudio(ayah.surah_number, ayah.ayah_number, activeReciter);
       if (!ok) {
         showToast(
           t(
@@ -1237,9 +1327,11 @@ export function SurahPage() {
         );
         return;
       }
-      const next = new Set(cachedAudioKeys);
-      next.add(ayah.verse_key);
-      persistCachedKeys(next);
+      setCachedSurahAyahs((prev) => {
+        const next = new Set(prev);
+        next.add(ayah.ayah_number);
+        return next;
+      });
       showToast(
         t(
           `আয়াত ${localizeDigits(ayah.ayah_number, "bn")} অফলাইনের জন্য ক্যাশড ✓`,
@@ -1247,26 +1339,73 @@ export function SurahPage() {
         )
       );
     },
-    [cachedAudioKeys, cacheSingleAyahAudio, persistCachedKeys, showToast, t]
+    [cachedSurahAyahs, showToast, t]
   );
 
   const handleCacheEntireSurah = useCallback(async () => {
     if (ayahsRef.current.length === 0 || cachingSurahProgress !== null) return;
-    const list = ayahsRef.current;
-    const next = new Set(cachedAudioKeys);
-    let cachedCount = 0;
-    for (let i = 0; i < list.length; i++) {
-      setCachingSurahProgress(`${localizeDigits(i + 1, lang)}/${localizeDigits(list.length, lang)}`);
-      const item = list[i];
-      const ok = await cacheSingleAyahAudio(item);
-      if (ok) {
-        next.add(item.verse_key);
-        cachedCount++;
+
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      const currentCached = cachedSurahAyahs.size;
+      const expectedTotal = Math.max(surah?.ayah_count ?? 0, ayahsRef.current.length);
+      showToast(
+        currentCached >= expectedTotal && expectedTotal > 0
+          ? t("সূরাটি অফলাইন প্লেব্যাকের জন্য প্রস্তুত ✓", "Surah is ready for offline playback ✓")
+          : t(
+              `অফলাইনে আছেন (${localizeDigits(currentCached, "bn")}/${localizeDigits(expectedTotal, "bn")} আয়াত ক্যাশড)। বাকিগুলো সেভ করতে অনলাইনে এসে 'ক্যাশ' চাপুন।`,
+              `Offline (${currentCached}/${expectedTotal} Ayahs cached). Connect to save remaining Ayahs.`
+            )
+      );
+      return;
+    }
+
+    let targetList = ayahsRef.current;
+    const expectedTotal = Math.max(surah?.ayah_count ?? 0, targetList.length);
+    if (targetList.length < expectedTotal) {
+      setCachingSurahProgress("...");
+      const loader = fullSurahPromiseRef.current ?? ensureFullSurahRef.current?.();
+      if (loader) {
+        try {
+          const fullBundle = await loader;
+          if (fullBundle?.ayahs?.length > targetList.length) {
+            targetList = fullBundle.ayahs;
+          }
+        } catch {
+          // Proceed with loaded list
+        }
       }
     }
-    persistCachedKeys(next);
+
+    const activeReciter = reciterRef.current;
+    const ayahNumbers =
+      targetList.length > 0
+        ? targetList.map((a) => a.ayah_number)
+        : Array.from({ length: expectedTotal }, (_, i) => i + 1);
+    const wordUrls = targetList
+      .slice(0, 20)
+      .flatMap((a) =>
+        (a.words ?? []).map((w) =>
+          buildWordAudioUrl(a.surah_number, a.ayah_number, w.word_position)
+        )
+      );
+
+    const { cachedAyahs: savedCount, totalAyahs } = await cacheSurahOfflineBundle({
+      surahNumber: surahNum,
+      ayahNumbers,
+      reciterId: activeReciter,
+      hasHeadChunk: hasSurahHeadChunk(surahNum),
+      wordUrls,
+      concurrency: 4,
+      onProgress: (done, total) => {
+        setCachingSurahProgress(`${localizeDigits(done, lang)}/${localizeDigits(total, lang)}`);
+      },
+    });
+
+    const refreshed = await listCachedAyahNumbersForSurah(surahNum, activeReciter);
+    setCachedSurahAyahs(refreshed);
     setCachingSurahProgress(null);
-    if (cachedCount === 0) {
+
+    if (savedCount === 0) {
       showToast(
         t(
           "অডিও ক্যাশ করা যায়নি (নেটওয়ার্ক পরীক্ষা করুন)",
@@ -1277,11 +1416,11 @@ export function SurahPage() {
     }
     showToast(
       t(
-        `সূরার ${localizeDigits(cachedCount, "bn")}/${localizeDigits(list.length, "bn")}টি আয়াতের অডিও ক্যাশ সম্পন্ন ✓`,
-        `Cached offline audio for ${cachedCount}/${list.length} Ayahs ✓`
+        `সূরার ${localizeDigits(savedCount, "bn")}/${localizeDigits(totalAyahs, "bn")}টি আয়াত ও অফলাইন ডাটা সেভ সম্পন্ন ✓`,
+        `Saved ${savedCount}/${totalAyahs} Ayahs & Surah text for offline playback ✓`
       )
     );
-  }, [cachedAudioKeys, cachingSurahProgress, cacheSingleAyahAudio, lang, persistCachedKeys, showToast, t]);
+  }, [cachedSurahAyahs.size, cachingSurahProgress, lang, showToast, surah?.ayah_count, surahNum, t]);
 
   const handleSaveAyahNote = useCallback(
     async (ayah: Ayah, noteText: string) => {
@@ -1819,7 +1958,7 @@ export function SurahPage() {
     Math.max(1, totalAyahCount)
   );
   const surahAllCached =
-    ayahs.length > 0 && ayahs.every((a) => cachedAudioKeys.has(a.verse_key));
+    totalAyahCount > 0 && cachedSurahAyahs.size >= totalAyahCount;
 
   if (isEmbedMode) {
     const targetNum = targetAyahParam > 0 ? targetAyahParam : 1;
@@ -1851,7 +1990,7 @@ export function SurahPage() {
               }
               isBookmarked={bookmarks.has(embedAyah.verse_key)}
               isCopied={copiedKey === embedAyah.verse_key}
-              isAudioCached={cachedAudioKeys.has(embedAyah.verse_key)}
+              isAudioCached={cachedSurahAyahs.has(embedAyah.ayah_number)}
               personalNote=""
               globalCollapseSignal={0}
               globalCollapsed={false}
@@ -3196,7 +3335,7 @@ export function SurahPage() {
                     }
                     isBookmarked={bookmarks.has(ayah.verse_key)}
                     isCopied={copiedKey === ayah.verse_key}
-                    isAudioCached={cachedAudioKeys.has(ayah.verse_key)}
+                    isAudioCached={cachedSurahAyahs.has(ayah.ayah_number)}
                     personalNote={personalNotes[ayah.verse_key] ?? ""}
                     globalCollapseSignal={globalCollapseSignal}
                     globalCollapsed={globalCollapsed}
@@ -3351,6 +3490,14 @@ export function SurahPage() {
                     </option>
                   ))}
                 </select>
+                {isOffline && (
+                  <span
+                    data-testid="mini-player-offline-badge"
+                    className="shrink-0 rounded-full border border-emerald-600/35 bg-emerald-600/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:border-[#E0CEBA]/35 dark:bg-white/10 dark:text-[#E0CEBA]"
+                  >
+                    {t("অফলাইন", "Offline")}
+                  </span>
+                )}
               </div>
             </div>
 

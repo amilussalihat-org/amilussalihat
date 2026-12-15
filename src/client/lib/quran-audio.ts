@@ -20,6 +20,10 @@ export interface AyahAudioTiming {
 
 const TIMINGS_CACHE = new Map<string, Map<number, AyahAudioTiming>>();
 const IN_FLIGHT_TIMINGS = new Map<string, Promise<Map<number, AyahAudioTiming>>>();
+const IN_FLIGHT_AUDIO_CACHE = new Map<string, Promise<boolean>>();
+
+export const QURAN_AUDIO_CACHE_NAME = "amilus-quran-audio-v1";
+export const QURAN_DATA_CACHE_NAME = "amilus-quran-data-v1";
 
 const STANDALONE_WAQF_MARK_RE = /^[\u06D6-\u06ED\u06DE\u06E9]+$/;
 
@@ -162,6 +166,284 @@ function setCachedWordAudio(url: string, entry: CachedWordAudio): void {
   }
 }
 
+function isOfflineNow(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+/**
+ * Looks up a valid cached Response in persistent CacheStorage (`amilus-quran-audio-v1`).
+ */
+export async function getCachedAudioResponse(url: string): Promise<Response | null> {
+  if (!url || typeof caches === "undefined") return null;
+  try {
+    const cache = await caches.open(QURAN_AUDIO_CACHE_NAME);
+    const direct = await cache.match(url);
+    if (direct && direct.ok && direct.type !== "opaque") {
+      return direct;
+    }
+    const globalMatch = await caches.match(url);
+    if (globalMatch && globalMatch.ok && globalMatch.type !== "opaque") {
+      return globalMatch;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+/**
+ * Persists an MP3 Response into `amilus-quran-audio-v1` (CORS-verified & deduplicated).
+ */
+export async function cacheAudioUrl(url: string): Promise<boolean> {
+  if (!url || typeof caches === "undefined") return false;
+
+  const existing = await getCachedAudioResponse(url);
+  if (existing) return true;
+
+  const inflight = IN_FLIGHT_AUDIO_CACHE.get(url);
+  if (inflight) return inflight;
+
+  if (isOfflineNow()) return false;
+
+  const promise = (async () => {
+    try {
+      const resp = await fetch(url, { mode: "cors", credentials: "omit" });
+      if (!resp.ok || resp.type === "opaque") return false;
+      const cache = await caches.open(QURAN_AUDIO_CACHE_NAME);
+      await cache.put(url, resp);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      IN_FLIGHT_AUDIO_CACHE.delete(url);
+    }
+  })();
+
+  IN_FLIGHT_AUDIO_CACHE.set(url, promise);
+  return promise;
+}
+
+/**
+ * Caches a single Ayah MP3 across its reciter candidate mirrors into CacheStorage.
+ */
+export async function cacheAyahAudio(
+  surahNumber: number,
+  ayahNumber: number,
+  reciterId: string = DEFAULT_RECITER_ID
+): Promise<boolean> {
+  const urls = buildAyahAudioUrls(surahNumber, ayahNumber, reciterId);
+  for (const url of urls) {
+    if (await cacheAudioUrl(url)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Removes cached MP3 candidates for a specific Ayah and Reciter from CacheStorage.
+ */
+export async function removeCachedAyahAudio(
+  surahNumber: number,
+  ayahNumber: number,
+  reciterId: string = DEFAULT_RECITER_ID
+): Promise<void> {
+  if (typeof caches === "undefined") return;
+  const urls = buildAyahAudioUrls(surahNumber, ayahNumber, reciterId);
+  try {
+    const cache = await caches.open(QURAN_AUDIO_CACHE_NAME);
+    await Promise.all(urls.map((u) => cache.delete(u)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export interface CachedAyahMatch {
+  url: string;
+  response: Response;
+  reciterId: string;
+  isFallbackReciter: boolean;
+}
+
+function isUrlForReciter(url: string, reciterId: string): boolean {
+  if (url.includes(`/data/${reciterId}/`)) return true;
+  if (reciterId === "Alafasy_128kbps" && url.includes("/Alafasy/mp3/")) return true;
+  return false;
+}
+
+/**
+ * Resolves a cached Ayah audio Response for the active reciter, or falls back to
+ * any cached reciter if offline / preferred reciter is uncached.
+ */
+export async function findCachedAyahPlayback(
+  surahNumber: number,
+  ayahNumber: number,
+  reciterId: string = DEFAULT_RECITER_ID,
+  allowOtherReciters = true
+): Promise<CachedAyahMatch | null> {
+  if (typeof caches === "undefined") return null;
+
+  const primaryUrls = buildAyahAudioUrls(surahNumber, ayahNumber, reciterId).filter((u) =>
+    isUrlForReciter(u, reciterId)
+  );
+  for (const url of primaryUrls) {
+    const resp = await getCachedAudioResponse(url);
+    if (resp) {
+      return { url, response: resp, reciterId, isFallbackReciter: false };
+    }
+  }
+
+  if (!allowOtherReciters) return null;
+
+  for (const alt of QURAN_RECITERS) {
+    if (alt.id === reciterId) continue;
+    const altUrls = buildAyahAudioUrls(surahNumber, ayahNumber, alt.id).filter((u) =>
+      isUrlForReciter(u, alt.id)
+    );
+    for (const url of altUrls) {
+      const resp = await getCachedAudioResponse(url);
+      if (resp) {
+        return { url, response: resp, reciterId: alt.id, isFallbackReciter: true };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Lists all Ayah numbers in a Surah that actually have cached audio for `reciterId` in CacheStorage.
+ */
+export async function listCachedAyahNumbersForSurah(
+  surahNumber: number,
+  reciterId: string = DEFAULT_RECITER_ID
+): Promise<Set<number>> {
+  const result = new Set<number>();
+  if (typeof caches === "undefined") return result;
+
+  const s = Math.min(114, Math.max(1, Math.trunc(surahNumber)));
+  const sStr = String(s).padStart(3, "0");
+  const reciterPrefix = `/data/${reciterId}/${sStr}`;
+  const alafasyAltPrefix =
+    reciterId === "Alafasy_128kbps" ? `/Alafasy/mp3/${sStr}` : null;
+
+  try {
+    const cache = await caches.open(QURAN_AUDIO_CACHE_NAME);
+    const reqs = await cache.keys();
+    for (const req of reqs) {
+      const reqUrl = req.url;
+      let idx = reqUrl.indexOf(reciterPrefix);
+      let prefixLen = reciterPrefix.length;
+      if (idx === -1 && alafasyAltPrefix) {
+        idx = reqUrl.indexOf(alafasyAltPrefix);
+        prefixLen = alafasyAltPrefix.length;
+      }
+      if (idx === -1) continue;
+      const tail = reqUrl.slice(idx + prefixLen);
+      const m = /^(\d{3})\.mp3(?:$|\?)/.exec(tail);
+      if (m) {
+        const ayahNum = Number.parseInt(m[1], 10);
+        if (ayahNum > 0) result.add(ayahNum);
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return result;
+}
+
+/**
+ * Caches essential static Quran data & word timings alongside all Ayah MP3s for offline playback.
+ */
+export async function cacheSurahOfflineBundle({
+  surahNumber,
+  ayahNumbers,
+  reciterId,
+  hasHeadChunk,
+  wordUrls = [],
+  onProgress,
+  concurrency = 4,
+}: {
+  surahNumber: number;
+  ayahNumbers: number[];
+  reciterId: string;
+  hasHeadChunk: boolean;
+  wordUrls?: string[];
+  onProgress?: (completed: number, total: number) => void;
+  concurrency?: number;
+}): Promise<{ cachedAyahs: number; totalAyahs: number; offlineUrlsReady: boolean }> {
+  const s = Math.min(114, Math.max(1, Math.trunc(surahNumber)));
+  let dataCached = false;
+
+  if (typeof caches !== "undefined") {
+    try {
+      const dataCache = await caches.open(QURAN_DATA_CACHE_NAME);
+      const dataPaths = [
+        "/data/surahs/index.json",
+        "/data/translations.json",
+        `/data/surahs/${s}.json`,
+        `/data/tafsirs/${s}.json`,
+        ...(hasHeadChunk ? [`/data/surahs/${s}.head.json`] : []),
+      ];
+      await Promise.allSettled(
+        dataPaths.map(async (p) => {
+          const hit = await dataCache.match(p);
+          if (hit && hit.ok) {
+            dataCached = true;
+            return;
+          }
+          if (isOfflineNow()) return;
+          const resp = await fetch(p, { credentials: "same-origin" });
+          if (resp.ok) {
+            await dataCache.put(p, resp);
+            dataCached = true;
+          }
+        })
+      );
+      const shellCache = await caches.open("amilus-shell-v1");
+      if (!(await shellCache.match("/")) && !isOfflineNow()) {
+        const shellResp = await fetch("/", { credentials: "same-origin" });
+        if (shellResp.ok) await shellCache.put("/", shellResp);
+      }
+    } catch {
+      // Best-effort data warming
+    }
+  }
+
+  void loadSurahAudioTimings(s, reciterId);
+
+  const total = ayahNumbers.length;
+  let completed = 0;
+  let cachedAyahs = 0;
+  let cursor = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, Math.max(1, total)));
+
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (cursor < ayahNumbers.length) {
+      const idx = cursor++;
+      const ayahNum = ayahNumbers[idx];
+      const ok = await cacheAyahAudio(s, ayahNum, reciterId);
+      if (ok) cachedAyahs += 1;
+      completed += 1;
+      onProgress?.(completed, total);
+    }
+  });
+
+  await Promise.all(workers);
+
+  if (wordUrls.length > 0 && !isOfflineNow()) {
+    // Warm up sample/short-surah word pronunciation clips in background without delaying completion
+    void (async () => {
+      const subset = wordUrls.slice(0, 60);
+      for (let i = 0; i < subset.length; i += 4) {
+        await Promise.allSettled(subset.slice(i, i + 4).map((u) => cacheAudioUrl(u)));
+      }
+    })();
+  }
+
+  return { cachedAyahs, totalAyahs: total, offlineUrlsReady: dataCached };
+}
+
 async function fetchAndDecodeWordAudio(url: string): Promise<CachedWordAudio | null> {
   const existing = WORD_BUFFER_CACHE.get(url);
   if (existing) return existing;
@@ -174,9 +456,24 @@ async function fetchAndDecodeWordAudio(url: string): Promise<CachedWordAudio | n
 
   const promise = (async () => {
     try {
-      const res = await fetch(url, { mode: "cors", credentials: "omit" });
-      if (!res.ok) return null;
-      const arrayBuffer = await res.arrayBuffer();
+      let arrayBuffer: ArrayBuffer | null = null;
+      const cachedResp = await getCachedAudioResponse(url);
+      if (cachedResp) {
+        arrayBuffer = await cachedResp.arrayBuffer();
+      } else if (!isOfflineNow()) {
+        const res = await fetch(url, { mode: "cors", credentials: "omit" });
+        if (!res.ok) return null;
+        if (typeof caches !== "undefined" && res.type !== "opaque") {
+          const cloneForCache = res.clone();
+          void caches
+            .open(QURAN_AUDIO_CACHE_NAME)
+            .then((cache) => cache.put(url, cloneForCache))
+            .catch(() => {});
+        }
+        arrayBuffer = await res.arrayBuffer();
+      }
+      if (!arrayBuffer) return null;
+
       const buffer = await ctx.decodeAudioData(arrayBuffer);
       const { startSec, durationSec } = computeTrimmedAudioWindow(
         buffer.getChannelData(0),
@@ -271,22 +568,43 @@ export async function playWordPronunciation(
       }
     }
 
-    // Fallback to plain HTMLAudioElement if Web Audio / CORS decode fails
+    // Fallback to plain HTMLAudioElement (preferring Blob from CacheStorage offline)
     if (token !== wordPlaybackToken) return false;
+    let fallbackObjUrl: string | null = null;
     try {
-      const audio = new Audio(url);
+      const cachedResp = await getCachedAudioResponse(url);
+      if (token !== wordPlaybackToken) return false;
+      const playSrc = cachedResp
+        ? (fallbackObjUrl = URL.createObjectURL(await cachedResp.blob()))
+        : url;
+      if (!cachedResp && isOfflineNow()) {
+        continue;
+      }
+      const audio = new Audio(playSrc);
       activeFallbackWordAudio = audio;
+      const cleanupBlob = () => {
+        if (fallbackObjUrl) {
+          URL.revokeObjectURL(fallbackObjUrl);
+          fallbackObjUrl = null;
+        }
+      };
       audio.onended = () => {
+        cleanupBlob();
         if (activeFallbackWordAudio === audio) activeFallbackWordAudio = null;
         if (token === wordPlaybackToken) onEnded?.();
       };
       audio.onerror = () => {
+        cleanupBlob();
         if (activeFallbackWordAudio === audio) activeFallbackWordAudio = null;
         if (token === wordPlaybackToken) onEnded?.();
       };
       await audio.play();
       return true;
     } catch {
+      if (fallbackObjUrl) {
+        URL.revokeObjectURL(fallbackObjUrl);
+        fallbackObjUrl = null;
+      }
       if (activeFallbackWordAudio) {
         activeFallbackWordAudio.pause();
         activeFallbackWordAudio = null;
@@ -364,11 +682,34 @@ export async function loadSurahAudioTimings(
   if (existingPromise) return existingPromise;
 
   const promise = (async () => {
+    const timingsUrl = `https://api.qurancdn.com/api/qdc/audio/reciters/${reciter.qdcReciterId}/audio_files?chapter=${s}&segments=true`;
     try {
-      const res = await fetch(
-        `https://api.qurancdn.com/api/qdc/audio/reciters/${reciter.qdcReciterId}/audio_files?chapter=${s}&segments=true`
-      );
+      if (typeof caches !== "undefined") {
+        const dataCache = await caches.open(QURAN_DATA_CACHE_NAME);
+        const cachedResp = await dataCache.match(timingsUrl);
+        if (cachedResp && cachedResp.ok) {
+          const cachedJson = (await cachedResp.json()) as {
+            audio_files?: Array<{ verse_timings?: unknown }>;
+          };
+          const parsedCached = parseQdcVerseTimings(cachedJson.audio_files?.[0]?.verse_timings);
+          if (parsedCached.size > 0) {
+            TIMINGS_CACHE.set(cacheKey, parsedCached);
+            return parsedCached;
+          }
+        }
+      }
+
+      if (isOfflineNow()) return new Map<number, AyahAudioTiming>();
+
+      const res = await fetch(timingsUrl);
       if (!res.ok) return new Map<number, AyahAudioTiming>();
+      if (typeof caches !== "undefined" && res.type !== "opaque") {
+        const clone = res.clone();
+        void caches
+          .open(QURAN_DATA_CACHE_NAME)
+          .then((cache) => cache.put(timingsUrl, clone))
+          .catch(() => {});
+      }
       const data = (await res.json()) as {
         audio_files?: Array<{ verse_timings?: unknown }>;
       };

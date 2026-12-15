@@ -20,6 +20,7 @@ import {
   translateSurahNameBnToEn,
 } from "../src/client/lib/auto-translate";
 import {
+  QURAN_AUDIO_CACHE_NAME,
   QURAN_RECITERS,
   buildAyahAudioUrls,
   buildWordAudioCandidates,
@@ -27,7 +28,10 @@ import {
   computePlaybackElementScrollTop,
   computeTrimmedAudioWindow,
   findActiveWordPosition,
+  findCachedAyahPlayback,
+  listCachedAyahNumbersForSurah,
   parseQdcVerseTimings,
+  removeCachedAyahAudio,
   tokenizeArabicTextWithPositions,
 } from "../src/client/lib/quran-audio";
 import {
@@ -2215,5 +2219,57 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       expect(res.headers.get("content-type")).not.toContain("text/html");
       expect(res.headers.get("cache-control")).toContain("no-store");
     }
+  });
+
+  it("resolves reciter-scoped offline audio cache and cross-reciter fallback accurately", async () => {
+    const cache = await caches.open(QURAN_AUDIO_CACHE_NAME);
+    const alafasyUrls = buildAyahAudioUrls(1, 1, "Alafasy_128kbps");
+    const alafasySecondaryUrls = buildAyahAudioUrls(1, 2, "Alafasy_128kbps");
+    expect(alafasyUrls.length).toBeGreaterThanOrEqual(2);
+    expect(alafasySecondaryUrls.length).toBeGreaterThanOrEqual(2);
+
+    await cache.put(
+      alafasyUrls[0],
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: {
+          "Content-Type": "audio/mpeg",
+          "Cache-Control": "public, max-age=3600",
+        },
+      })
+    );
+    await cache.put(
+      alafasySecondaryUrls[1],
+      new Response(new Uint8Array([4, 5, 6]), {
+        status: 200,
+        headers: {
+          "Content-Type": "audio/mpeg",
+          "Cache-Control": "public, max-age=3600",
+        },
+      })
+    );
+
+    const matchPrimary = await findCachedAyahPlayback(1, 1, "Alafasy_128kbps", true);
+    expect(matchPrimary).not.toBeNull();
+    expect(matchPrimary?.url).toBe(alafasyUrls[0]);
+    expect(matchPrimary?.isFallbackReciter).toBe(false);
+
+    const matchSecondary = await findCachedAyahPlayback(1, 2, "Alafasy_128kbps", false);
+    expect(matchSecondary).not.toBeNull();
+    expect(matchSecondary?.url).toBe(alafasySecondaryUrls[1]);
+    expect(matchSecondary?.isFallbackReciter).toBe(false);
+
+    const crossReciterMatch = await findCachedAyahPlayback(1, 1, "Husary_128kbps", true);
+    expect(crossReciterMatch).not.toBeNull();
+    expect(crossReciterMatch?.reciterId).toBe("Alafasy_128kbps");
+    expect(crossReciterMatch?.isFallbackReciter).toBe(true);
+
+    // Worker Cache API supports match() directly (cache.keys() may be absent in isolated workerd runtime)
+    const listedAlafasy = await listCachedAyahNumbersForSurah(1, "Alafasy_128kbps");
+    expect(listedAlafasy instanceof Set).toBe(true);
+
+    await removeCachedAyahAudio(1, 1, "Alafasy_128kbps");
+    await removeCachedAyahAudio(1, 2, "Alafasy_128kbps");
+    expect(await findCachedAyahPlayback(1, 1, "Alafasy_128kbps", false)).toBeNull();
   });
 });

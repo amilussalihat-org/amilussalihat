@@ -16,7 +16,11 @@ import {
 import type { Ayah, AyahTranslation, Surah } from "../../shared/types";
 import { QURAN_RECITERS } from "../../shared/reciters";
 import { localizeDigits } from "../lib/translate-runtime";
-import { buildAyahAudioUrls } from "../lib/quran-audio";
+import {
+  buildAyahAudioUrls,
+  cacheAudioUrl,
+  getCachedAudioResponse,
+} from "../lib/quran-audio";
 
 export async function copyTextWithFallback(text: string): Promise<boolean> {
   try {
@@ -670,7 +674,8 @@ export function SurahMp3Modal({
   lang,
   t,
 }: SurahMp3ModalProps) {
-  if (!open) return null;
+  const [cachedFullSrc, setCachedFullSrc] = useState<string | null>(null);
+  const [cachingFullMp3, setCachingFullMp3] = useState(false);
 
   const qdcPath = QDC_SURAH_MP3_SLUG[reciterId] ?? QDC_SURAH_MP3_SLUG.Alafasy_128kbps;
   const fullSurahMp3Url = `https://download.quranicaudio.com/qdc/${qdcPath}/${surahNum}.mp3`;
@@ -680,6 +685,54 @@ export function SurahMp3Modal({
     reciterId
   )[0];
   const sPad = String(surahNum).padStart(3, "0");
+
+  useEffect(() => {
+    if (!cachedFullSrc) return;
+    return () => {
+      URL.revokeObjectURL(cachedFullSrc);
+    };
+  }, [cachedFullSrc]);
+
+  useEffect(() => {
+    if (!open) {
+      setCachedFullSrc(null);
+      return;
+    }
+    let cancelled = false;
+    setCachedFullSrc(null);
+    void getCachedAudioResponse(fullSurahMp3Url).then(async (resp) => {
+      if (!resp || cancelled) return;
+      try {
+        const blob = await resp.blob();
+        if (cancelled) return;
+        setCachedFullSrc(URL.createObjectURL(blob));
+      } catch {
+        // Ignore blob read error
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, fullSurahMp3Url]);
+
+  if (!open) return null;
+
+  const handleSaveFullMp3Offline = async () => {
+    if (cachingFullMp3) return;
+    setCachingFullMp3(true);
+    try {
+      const ok = await cacheAudioUrl(fullSurahMp3Url);
+      if (ok) {
+        const resp = await getCachedAudioResponse(fullSurahMp3Url);
+        if (resp) {
+          const blob = await resp.blob();
+          setCachedFullSrc(URL.createObjectURL(blob));
+        }
+      }
+    } finally {
+      setCachingFullMp3(false);
+    }
+  };
 
   return (
     <div
@@ -738,17 +791,37 @@ export function SurahMp3Modal({
           <audio
             controls
             preload="metadata"
-            src={fullSurahMp3Url}
+            src={cachedFullSrc ?? fullSurahMp3Url}
             className="w-full h-10"
           />
           <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => void handleSaveFullMp3Offline()}
+              disabled={cachingFullMp3 || Boolean(cachedFullSrc)}
+              data-testid="cache-full-surah-mp3-btn"
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer transition-colors ${
+                cachedFullSrc
+                  ? "border border-emerald-600/40 bg-emerald-500/15 text-emerald-800 dark:border-[#E0CEBA]/35 dark:bg-white/10 dark:text-[#E0CEBA]"
+                  : "btn-logo disabled:opacity-60"
+              }`}
+            >
+              {cachedFullSrc ? <Check className="h-3.5 w-3.5" /> : <Download className="h-3.5 w-3.5" />}
+              <span>
+                {cachingFullMp3
+                  ? t("অফলাইনে সেভ হচ্ছে...", "Saving Offline...")
+                  : cachedFullSrc
+                    ? t("অফলাইন MP3 প্রস্তুত ✓", "Offline MP3 Ready ✓")
+                    : t("অফলাইনে সেভ করুন", "Save Offline MP3")}
+              </span>
+            </button>
             <a
               href={fullSurahMp3Url}
               download={`surah-${sPad}.mp3`}
               target="_blank"
               rel="noopener noreferrer"
               data-testid="download-full-surah-mp3"
-              className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs"
+              className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs"
             >
               <Download className="h-3.5 w-3.5" />
               <span>{t("পূর্ণ সূরা MP3 ডাউনলোড", "Download Full Surah MP3")}</span>
