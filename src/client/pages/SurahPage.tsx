@@ -1717,10 +1717,6 @@ export function SurahPage() {
     }
   };
 
-  const prevSurahMeta =
-    surahNum > 1 ? allSurahs.find((s) => s.surah_number === surahNum - 1) : undefined;
-  const nextSurahMeta =
-    surahNum < 114 ? allSurahs.find((s) => s.surah_number === surahNum + 1) : undefined;
   const surahAllCached =
     ayahs.length > 0 && ayahs.every((a) => cachedAudioKeys.has(a.verse_key));
 
@@ -2627,7 +2623,7 @@ export function SurahPage() {
                           e.preventDefault();
                           handleSmartJump(toolbarJumpInput);
                         }}
-                        className="flex items-center rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] pl-2 sm:pl-2.5 pr-0.5 sm:pr-1 py-0.5"
+                        className="flex items-center rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] pl-1.5 sm:pl-2.5 pr-0.5 sm:pr-1 py-0.5"
                       >
                         <Search className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0 mr-1" />
                         <input
@@ -2641,52 +2637,58 @@ export function SurahPage() {
                             "Surah name (e.g. Baqarah) or Ayah (2/255, 2:255, 2-255, or 255)"
                           )}
                           aria-label={t("সূরা বা আয়াতে যান", "Jump to Surah or Ayah")}
-                          className="font-bengali w-14 sm:w-36 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 focus:outline-none"
+                          className="font-bengali w-12 sm:w-36 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 focus:outline-none"
                         />
                         <button
                           type="submit"
                           data-testid="toolbar-jump-btn"
-                          className="rounded-full bg-emerald-700/15 hover:bg-emerald-700/25 px-2 sm:px-2.5 py-0.5 sm:py-1 font-bengali text-[11px] font-bold text-emerald-900 dark:bg-white/15 dark:text-[#E0CEBA] cursor-pointer"
+                          className="rounded-full bg-emerald-700/15 hover:bg-emerald-700/25 px-1.5 sm:px-2.5 py-0.5 sm:py-1 font-bengali text-[11px] font-bold text-emerald-900 dark:bg-white/15 dark:text-[#E0CEBA] cursor-pointer"
                         >
                           {t("যান", "Go")}
                         </button>
                       </form>
 
-                      <button
-                        type="button"
-                        disabled={surahNum <= 1}
-                        onMouseEnter={() => prevSurahMeta && prefetchSurah(prevSurahMeta.surah_number)}
-                        onClick={() => navigate(`/surah/${surahNum - 1}`)}
-                        title={
-                          prevSurahMeta
-                            ? `${t("পূর্ববর্তী:", "Previous:")} ${localizeDigits(prevSurahMeta.surah_number, lang)}. ${
-                                lang === "en" ? prevSurahMeta.name_simple : prevSurahMeta.name_bengali
-                              }`
-                            : t("এটি প্রথম সূরা", "First Surah")
-                        }
-                        aria-label={t("পূর্ববর্তী সূরা", "Previous Surah")}
-                        className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+                      <select
+                        value={surahNum}
+                        onChange={(e) => {
+                          const targetSurah = Number(e.target.value);
+                          if (targetSurah >= 1 && targetSurah <= 114 && targetSurah !== surahNum) {
+                            navigate(`/surah/${targetSurah}`);
+                          }
+                        }}
+                        onFocus={() => {
+                          if (surahNum < 114) prefetchSurah(surahNum + 1);
+                        }}
+                        data-testid="toolbar-surah-select"
+                        aria-label={t("সূরা নির্বাচন করুন", "Select Surah")}
+                        title={t("যেকোনো সূরায় যান", "Jump to any Surah")}
+                        className="font-bengali h-7 sm:h-8 w-[98px] sm:w-auto sm:max-w-[205px] truncate rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer focus:outline-none focus:border-emerald-700/50"
                       >
-                        <ChevronLeft className="h-4 w-4" />
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={surahNum >= 114}
-                        onMouseEnter={() => nextSurahMeta && prefetchSurah(nextSurahMeta.surah_number)}
-                        onClick={() => navigate(`/surah/${surahNum + 1}`)}
-                        title={
-                          nextSurahMeta
-                            ? `${t("পরবর্তী:", "Next:")} ${localizeDigits(nextSurahMeta.surah_number, lang)}. ${
-                                lang === "en" ? nextSurahMeta.name_simple : nextSurahMeta.name_bengali
-                              }`
-                            : t("এটি শেষ সূরা", "Last Surah")
-                        }
-                        aria-label={t("পরবর্তী সূরা", "Next Surah")}
-                        className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
-                      >
-                        <ChevronRight className="h-4 w-4" />
-                      </button>
+                        {allSurahs.length > 0 ? (
+                          allSurahs.map((s) => (
+                            <option
+                              key={s.surah_number}
+                              value={s.surah_number}
+                              className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                            >
+                              {localizeDigits(s.surah_number, lang)}.{" "}
+                              {lang === "en" ? s.name_simple : s.name_bengali}
+                            </option>
+                          ))
+                        ) : (
+                          <option
+                            value={surahNum}
+                            className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                          >
+                            {localizeDigits(surahNum, lang)}.{" "}
+                            {surah
+                              ? lang === "en"
+                                ? surah.name_simple
+                                : surah.name_bengali
+                              : t("সূরা", "Surah")}
+                          </option>
+                        )}
+                      </select>
 
                       {controlsScrolledOut && (
                         <button
