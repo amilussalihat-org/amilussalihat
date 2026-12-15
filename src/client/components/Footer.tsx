@@ -18,7 +18,7 @@ import {
 } from "./SocialIcons";
 
 export function Footer() {
-  const { lang, t } = useApp();
+  const { lang, t, user } = useApp();
   const [email, setEmail] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -248,11 +248,13 @@ export function Footer() {
                   {t("সদস্যপদ ও যুক্ত হোন", "Membership & Get Involved")}
                 </Link>
               </li>
-              <li>
-                <Link to="/admin" className="hover:text-[#E0CEBA] transition-colors">
-                  {t("অ্যাডমিন ড্যাশবোর্ড", "Admin Dashboard")}
-                </Link>
-              </li>
+              {user?.role === "admin" && (
+                <li>
+                  <Link to="/admin" className="hover:text-[#E0CEBA] transition-colors">
+                    {t("অ্যাডমিন ড্যাশবোর্ড", "Admin Dashboard")}
+                  </Link>
+                </li>
+              )}
             </ul>
           </div>
 

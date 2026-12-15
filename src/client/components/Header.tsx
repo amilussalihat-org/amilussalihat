@@ -356,10 +356,12 @@ export function Header() {
               <FileText className="h-3.5 w-3.5" />
               <span>{t("প্রবন্ধ", "Articles")}</span>
             </NavLink>
-            <NavLink to="/admin" className={navLinkClass}>
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>{t("অ্যাডমিন", "Admin")}</span>
-            </NavLink>
+            {user?.role === "admin" && (
+              <NavLink to="/admin" className={navLinkClass}>
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>{t("অ্যাডমিন", "Admin")}</span>
+              </NavLink>
+            )}
           </nav>
 
           {/* Desktop Right Controls */}

@@ -3040,12 +3040,14 @@ export function SurahPage() {
                   "Run npm run db:seed:local or add verses and translations from the Admin Panel."
                 )}
               </p>
-              <Link
-                to="/admin"
-                className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs"
-              >
-                <span>{t("অ্যাডমিন প্যানেলে যান", "Open Admin Panel")}</span>
-              </Link>
+              {user?.role === "admin" && (
+                <Link
+                  to="/admin"
+                  className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs"
+                >
+                  <span>{t("অ্যাডমিন প্যানেলে যান", "Open Admin Panel")}</span>
+                </Link>
+              )}
             </div>
           ) : readingPrefs.readingMode === "mushaf-clean" ? (
             /* Clean Mushaf Continuous Arabic Reading View */
