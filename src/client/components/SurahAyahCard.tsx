@@ -274,11 +274,8 @@ function SurahAyahCardInner({
   }, [ayah.translations, ayah.translation_bn, ayah.translation_en, selectedBnSlugs, selectedEnSlugs]);
 
   const arabicTokens = useMemo(
-    () =>
-      !showWordByWord || arabicOnlyWbw || !(ayah.words && ayah.words.length > 0)
-        ? tokenizeArabicTextWithPositions(ayah.arabic_text)
-        : [],
-    [showWordByWord, arabicOnlyWbw, ayah.words, ayah.arabic_text]
+    () => (showArabicText ? tokenizeArabicTextWithPositions(ayah.arabic_text) : []),
+    [showArabicText, ayah.arabic_text]
   );
 
   const selectedBnSourcesPending =
@@ -497,10 +494,13 @@ function SurahAyahCardInner({
       : ayah.verse_key;
 
   const hasWords = Boolean(ayah.words && ayah.words.length > 0);
+  const showWbwGrid = showWordByWord && hasWords && (!showArabicText || !arabicOnlyWbw);
   const wbwSectionTitle =
-    showWordByWord && hasWords
+    showArabicText && showWbwGrid
       ? t("আরবি পাঠ ও শব্দে শব্দে অনুবাদ", "Arabic Text & Word-by-Word")
-      : t("আরবি পাঠ", "Arabic Text");
+      : showArabicText
+        ? t("আরবি পাঠ (পূর্ণ আয়াত)", "Arabic Text (Full Ayah)")
+        : t("শব্দে শব্দে অনুবাদ", "Word-by-Word");
 
   return (
     <article
@@ -673,8 +673,8 @@ function SurahAyahCardInner({
         </div>
       </div>
 
-      {/* Arabic Text & Word-by-Word Interactive Breakdown Card */}
-      {showArabicText && (
+      {/* Continuous Full Arabic Ayah & Word-by-Word Interactive Breakdown Card */}
+      {(showArabicText || (showWordByWord && hasWords)) && (
         <div className="mb-3.5 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/55 p-3.5 sm:p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900 dark:text-[#E0CEBA]">
@@ -683,7 +683,7 @@ function SurahAyahCardInner({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {showWordByWord && hasWords && (
+              {showArabicText && showWordByWord && hasWords && (
                 <button
                   type="button"
                   onClick={() => setArabicOnlyWbw((v) => !v)}
@@ -694,8 +694,8 @@ function SurahAyahCardInner({
                   }`}
                 >
                   {arabicOnlyWbw
-                    ? `+ ${t("শব্দার্থ দেখান", "Show Meanings")}`
-                    : `— ${t("শুধু আরবি", "Arabic Only")}`}
+                    ? `+ ${t("শব্দে শব্দে দেখান", "Show Word-by-Word")}`
+                    : `— ${t("শুধু পূর্ণ আয়াত", "Full Ayah Only")}`}
                 </button>
               )}
               {renderCollapsePill("wbw", wbwCollapsed)}
@@ -706,11 +706,61 @@ function SurahAyahCardInner({
             <p className="font-bengali text-xs italic text-[var(--text-secondary)]">
               {t("(গুটিয়ে রাখা হয়েছে)", "(Collapsed)")}
             </p>
-          ) : showWordByWord && hasWords && !arabicOnlyWbw ? (
-            <div
-              className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:justify-start"
-              dir="rtl"
-            >
+          ) : (
+            <>
+              {showArabicText && (
+                <p
+                  data-testid={`full-arabic-ayah-${ayah.ayah_number}`}
+                  className={`font-arabic text-right leading-[2.25] text-[var(--text-primary)] py-1 ${
+                    showWbwGrid ? "mb-3.5 pb-3 border-b border-[var(--border-soft)]/70" : ""
+                  }`}
+                  style={{ fontSize: `${arabicFontPx}px` }}
+                  lang="ar"
+                  dir="rtl"
+                >
+                  {arabicTokens.map((tok, idx) => {
+                    const pos = tok.wordPos;
+                    const isTokenActive = isPlayingThis && pos !== null && activeWordPos === pos;
+                    return pos !== null ? (
+                      <span
+                        key={idx}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => onOpenWordExplorer(ayah, pos, tok.text)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onOpenWordExplorer(ayah, pos, tok.text);
+                          }
+                        }}
+                        title={t(
+                          "শব্দ ও রুট বিশ্লেষণ দেখতে ক্লিক করুন",
+                          "Click to view word & root occurrences"
+                        )}
+                        className={`cursor-pointer transition-colors ${
+                          isTokenActive
+                            ? "rounded-md bg-blue-600/12 px-1 text-blue-700 dark:bg-sky-400/20 dark:text-sky-300"
+                            : "hover:text-emerald-700 dark:hover:text-[#E0CEBA]"
+                        }`}
+                      >
+                        {tok.text}{" "}
+                      </span>
+                    ) : (
+                      <span key={idx}>{tok.text} </span>
+                    );
+                  })}
+                  <span className="inline-block text-amber-700 dark:text-[#E0CEBA] text-[0.75em]">
+                    ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
+                  </span>
+                </p>
+              )}
+
+              {showWbwGrid && (
+                <div
+                  data-testid={`wbw-grid-${ayah.ayah_number}`}
+                  className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:justify-start"
+                  dir="rtl"
+                >
               {ayah.words!.map((word) => {
                 const isActiveWord = isPlayingThis && activeWordPos === word.word_position;
                 const wordKey = `${ayah.surah_number}:${ayah.ayah_number}:${word.word_position}`;
@@ -884,43 +934,8 @@ function SurahAyahCardInner({
                 </span>
               </div>
             </div>
-          ) : (
-            <p
-              className="font-arabic text-right leading-[2.3] text-[var(--text-primary)] py-1"
-              style={{ fontSize: `${arabicFontPx}px` }}
-              lang="ar"
-              dir="rtl"
-            >
-              {arabicTokens.map((tok, idx) => {
-                const pos = tok.wordPos;
-                return pos !== null ? (
-                  <span
-                    key={idx}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onOpenWordExplorer(ayah, pos, tok.text)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        onOpenWordExplorer(ayah, pos, tok.text);
-                      }
-                    }}
-                    title={t(
-                      "শব্দ ও রুট বিশ্লেষণ দেখতে ক্লিক করুন",
-                      "Click to view word & root occurrences"
-                    )}
-                    className="cursor-pointer transition-colors hover:text-emerald-700 dark:hover:text-[#E0CEBA]"
-                  >
-                    {tok.text}{" "}
-                  </span>
-                ) : (
-                  <span key={idx}>{tok.text} </span>
-                );
-              })}
-              <span className="inline-block text-amber-700 dark:text-[#E0CEBA] text-[0.75em]">
-                ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
-              </span>
-            </p>
+              )}
+            </>
           )}
         </div>
       )}

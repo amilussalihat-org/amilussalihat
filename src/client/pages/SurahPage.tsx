@@ -2122,13 +2122,15 @@ export function SurahPage() {
                     [
                       {
                         id: "arabic",
-                        label: t("আরবি পাঠ", "Arabic Text"),
+                        testId: "toggle-arabic-text-btn",
+                        label: t("পূর্ণ আরবি আয়াত", "Full Arabic Ayah"),
                         active: showArabicText,
                         onClick: () =>
                           updateReadingPrefs({ showArabicText: !showArabicText }),
                       },
                       {
                         id: "wbw",
+                        testId: "toggle-wbw-btn",
                         label: t("শব্দে শব্দে", "Word-by-Word"),
                         active: readingPrefs.showWordByWord,
                         onClick: () =>
@@ -2136,6 +2138,7 @@ export function SurahPage() {
                       },
                       {
                         id: "translit",
+                        testId: "toggle-translit-btn",
                         label: t("উচ্চারণ", "Transliteration"),
                         active:
                           readingPrefs.showTransliterationBn ||

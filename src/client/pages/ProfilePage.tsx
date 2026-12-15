@@ -587,6 +587,7 @@ export function ProfilePage() {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
               {(
                 [
+                  { key: "showArabicText" as const, bn: "পূর্ণ আরবি আয়াত", en: "Full Arabic Ayah" },
                   { key: "showWordByWord" as const, bn: "শব্দে শব্দে (WBW)", en: "Word-by-Word" },
                   { key: "showWordMeaningBn" as const, bn: "শব্দার্থ (বাংলা)", en: "Word Meaning BN" },
                   { key: "showWordMeaningEn" as const, bn: "শব্দার্থ (English)", en: "Word Meaning EN" },
@@ -597,7 +598,10 @@ export function ProfilePage() {
                   { key: "showTafsir" as const, bn: "তাফসীর দেখান", en: "Show Tafsir" },
                 ] as const
               ).map((item) => {
-                const active = readingPrefs[item.key];
+                const active =
+                  item.key === "showArabicText"
+                    ? readingPrefs.showArabicText !== false
+                    : Boolean(readingPrefs[item.key]);
                 return (
                   <button
                     key={item.key}
