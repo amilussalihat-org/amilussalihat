@@ -311,6 +311,68 @@ export async function findCachedAyahPlayback(
   return null;
 }
 
+export interface ParsedCachedAyahAudioUrl {
+  reciterId: string;
+  surahNumber: number;
+  ayahNumber: number;
+}
+
+/**
+ * Parses a cached Ayah recitation MP3 URL into reciterId, surahNumber, and ayahNumber.
+ */
+export function parseCachedAyahAudioUrl(rawUrl: string): ParsedCachedAyahAudioUrl | null {
+  const everyAyahMatch = /\/data\/([^/]+)\/(\d{3})(\d{3})\.mp3(?:$|\?)/.exec(rawUrl);
+  if (everyAyahMatch) {
+    const surahNumber = Number.parseInt(everyAyahMatch[2], 10);
+    const ayahNumber = Number.parseInt(everyAyahMatch[3], 10);
+    if (surahNumber >= 1 && surahNumber <= 114 && ayahNumber > 0) {
+      return { reciterId: everyAyahMatch[1], surahNumber, ayahNumber };
+    }
+  }
+
+  const quranComMatch = /\/Alafasy\/mp3\/(\d{3})(\d{3})\.mp3(?:$|\?)/.exec(rawUrl);
+  if (quranComMatch) {
+    const surahNumber = Number.parseInt(quranComMatch[1], 10);
+    const ayahNumber = Number.parseInt(quranComMatch[2], 10);
+    if (surahNumber >= 1 && surahNumber <= 114 && ayahNumber > 0) {
+      return { reciterId: "Alafasy_128kbps", surahNumber, ayahNumber };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Computes which Surahs have all Ayahs cached for at least one reciter from cached URLs.
+ */
+export function resolveOfflineReadySurahsFromUrls(
+  urls: Iterable<string>,
+  surahAyahCounts: ReadonlyMap<number, number>
+): Set<number> {
+  const perReciterSurah = new Map<string, Set<number>>();
+  for (const url of urls) {
+    const parsed = parseCachedAyahAudioUrl(url);
+    if (!parsed) continue;
+    const key = `${parsed.reciterId}:${parsed.surahNumber}`;
+    let set = perReciterSurah.get(key);
+    if (!set) {
+      set = new Set<number>();
+      perReciterSurah.set(key, set);
+    }
+    set.add(parsed.ayahNumber);
+  }
+
+  const ready = new Set<number>();
+  for (const [key, cachedAyahs] of perReciterSurah) {
+    const surahNum = Number.parseInt(key.split(":")[1] ?? "", 10);
+    const expected = surahAyahCounts.get(surahNum) ?? 0;
+    if (expected > 0 && cachedAyahs.size >= expected) {
+      ready.add(surahNum);
+    }
+  }
+  return ready;
+}
+
 /**
  * Lists all Ayah numbers in a Surah that actually have cached audio for `reciterId` in CacheStorage.
  */
@@ -322,34 +384,40 @@ export async function listCachedAyahNumbersForSurah(
   if (typeof caches === "undefined") return result;
 
   const s = Math.min(114, Math.max(1, Math.trunc(surahNumber)));
-  const sStr = String(s).padStart(3, "0");
-  const reciterPrefix = `/data/${reciterId}/${sStr}`;
-  const alafasyAltPrefix =
-    reciterId === "Alafasy_128kbps" ? `/Alafasy/mp3/${sStr}` : null;
-
   try {
     const cache = await caches.open(QURAN_AUDIO_CACHE_NAME);
+    if (typeof cache.keys !== "function") return result;
     const reqs = await cache.keys();
     for (const req of reqs) {
-      const reqUrl = req.url;
-      let idx = reqUrl.indexOf(reciterPrefix);
-      let prefixLen = reciterPrefix.length;
-      if (idx === -1 && alafasyAltPrefix) {
-        idx = reqUrl.indexOf(alafasyAltPrefix);
-        prefixLen = alafasyAltPrefix.length;
-      }
-      if (idx === -1) continue;
-      const tail = reqUrl.slice(idx + prefixLen);
-      const m = /^(\d{3})\.mp3(?:$|\?)/.exec(tail);
-      if (m) {
-        const ayahNum = Number.parseInt(m[1], 10);
-        if (ayahNum > 0) result.add(ayahNum);
+      const parsed = parseCachedAyahAudioUrl(req.url);
+      if (parsed && parsed.surahNumber === s && parsed.reciterId === reciterId) {
+        result.add(parsed.ayahNumber);
       }
     }
   } catch {
     // Ignore storage errors
   }
   return result;
+}
+
+/**
+ * Lists Surah numbers (1..114) whose full recitation audio is ready offline in CacheStorage.
+ */
+export async function listOfflineReadySurahs(
+  surahAyahCounts: ReadonlyMap<number, number>
+): Promise<Set<number>> {
+  if (typeof caches === "undefined" || surahAyahCounts.size === 0) return new Set();
+  try {
+    const cache = await caches.open(QURAN_AUDIO_CACHE_NAME);
+    if (typeof cache.keys !== "function") return new Set();
+    const reqs = await cache.keys();
+    return resolveOfflineReadySurahsFromUrls(
+      reqs.map((r) => r.url),
+      surahAyahCounts
+    );
+  } catch {
+    return new Set();
+  }
 }
 
 /**

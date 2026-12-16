@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowRight, Bookmark, BookOpen, GitBranch, Layers, Search, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  Bookmark,
+  BookOpen,
+  CheckCircle2,
+  GitBranch,
+  Layers,
+  Search,
+  Sparkles,
+} from "lucide-react";
 import type { QuranSearchResult, Surah } from "../../shared/types";
 import {
   containsArabicScript,
@@ -14,6 +23,7 @@ import {
   translateSurahNameBnToEnCached as translateSurahNameBnToEn,
 } from "../lib/translate-runtime";
 import { apiFetch, fetchStaticJson, prefetchSurah } from "../lib/api";
+import { listOfflineReadySurahs } from "../lib/quran-audio";
 
 type SurahWithCount = Surah & { loaded_ayahs?: number };
 
@@ -35,6 +45,7 @@ export function QuranDirectoryPage() {
   const [query, setQuery] = useState("");
   const [placeFilter, setPlaceFilter] = useState<"all" | "makkah" | "madinah">("all");
   const [verseMatches, setVerseMatches] = useState<QuranSearchResult["ayahs"]>([]);
+  const [offlineReadySurahs, setOfflineReadySurahs] = useState<Set<number>>(new Set());
   const [lastRead, setLastRead] = useState<{
     surah: number;
     ayah: number;
@@ -81,6 +92,18 @@ export function QuranDirectoryPage() {
       .then((res) => setSurahs(res.surahs))
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (surahs.length === 0) return;
+    let cancelled = false;
+    const counts = new Map(surahs.map((s) => [s.surah_number, s.ayah_count]));
+    void listOfflineReadySurahs(counts).then((readySet) => {
+      if (!cancelled) setOfflineReadySurahs(readySet);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [surahs]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -389,9 +412,21 @@ export function QuranDirectoryPage() {
                   >
                     {surah.name_arabic}
                   </div>
-                  {Boolean(surah.loaded_ayahs && surah.loaded_ayahs > 0) && (
-                    <span className="mt-1 inline-block rounded-full bg-emerald-700/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
-                      D1 Ready
+                  {offlineReadySurahs.has(surah.surah_number) ? (
+                    <span
+                      data-testid={`surah-badge-offline-${surah.surah_number}`}
+                      className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-700/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:border dark:border-[#E0CEBA]/35 dark:bg-white/10 dark:text-[#E0CEBA]"
+                    >
+                      <CheckCircle2 className="h-2.5 w-2.5 shrink-0" />
+                      <span className="font-bengali">{t("অফলাইন প্রস্তুত", "Offline Ready")}</span>
+                    </span>
+                  ) : (
+                    <span
+                      data-testid={`surah-badge-read-${surah.surah_number}`}
+                      className="mt-1 inline-flex items-center gap-1 rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[10px] font-semibold text-emerald-800 group-hover:bg-emerald-700 group-hover:text-white dark:border dark:border-white/15 dark:bg-white/10 dark:text-[#E0CEBA] dark:group-hover:bg-[#E0CEBA] dark:group-hover:text-[#23262B] transition-colors"
+                    >
+                      <span className="font-bengali">{t("পড়ুন", "Read")}</span>
+                      <ArrowRight className="h-2.5 w-2.5 shrink-0" />
                     </span>
                   )}
                 </div>

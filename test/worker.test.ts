@@ -33,6 +33,7 @@ import {
   listCachedAyahNumbersForSurah,
   parseQdcVerseTimings,
   removeCachedAyahAudio,
+  resolveOfflineReadySurahsFromUrls,
   tokenizeArabicTextWithPositions,
 } from "../src/client/lib/quran-audio";
 import {
@@ -2303,5 +2304,22 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(mdHtml).toContain(
       '<a href="https://example.com" target="_blank" rel="noopener noreferrer">সাইট</a>'
     );
+  });
+
+  it("identifies Surahs ready offline cleanly from cached audio URLs", () => {
+    const counts = new Map<number, number>([
+      [1, 7],
+      [112, 4],
+      [2, 286],
+    ]);
+    const urls = [
+      ...Array.from({ length: 7 }, (_, i) => buildAyahAudioUrls(1, i + 1, "Alafasy_128kbps")[0]),
+      ...Array.from({ length: 4 }, (_, i) => buildAyahAudioUrls(112, i + 1, "Husary_128kbps")[0]),
+      buildAyahAudioUrls(2, 1, "Alafasy_128kbps")[0],
+    ];
+    const ready = resolveOfflineReadySurahsFromUrls(urls, counts);
+    expect(ready.has(1)).toBe(true);
+    expect(ready.has(112)).toBe(true);
+    expect(ready.has(2)).toBe(false);
   });
 });
