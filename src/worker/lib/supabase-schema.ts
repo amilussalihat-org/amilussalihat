@@ -199,6 +199,127 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE volunteers ENABLE ROW LEVEL SECURITY`,
   `ALTER TABLE site_settings ENABLE ROW LEVEL SECURITY`,
   `ALTER TABLE article_taxonomies ENABLE ROW LEVEL SECURITY`,
+
+  // Hybrid Quran Editorial Overlays & Notifications Delta (reduces public D1 reads to 0)
+  `CREATE TABLE IF NOT EXISTS translation_sources (
+    slug TEXT PRIMARY KEY,
+    external_resource_id INTEGER,
+    language TEXT NOT NULL CHECK (language IN ('bn', 'en')),
+    name_bn TEXT NOT NULL,
+    name_en TEXT NOT NULL,
+    author_bn TEXT NOT NULL DEFAULT '',
+    author_en TEXT NOT NULL DEFAULT '',
+    is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    sort_order INTEGER NOT NULL DEFAULT 10,
+    created_at TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_translation_sources_active ON translation_sources(is_active, language, sort_order, slug)`,
+
+  `CREATE TABLE IF NOT EXISTS quran_surah_overlay_flags (
+    surah_number INTEGER PRIMARY KEY,
+    has_custom_translations INTEGER NOT NULL DEFAULT 0,
+    has_edited_ayahs INTEGER NOT NULL DEFAULT 0,
+    has_full_edits INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT ''
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS quran_custom_translations (
+    ayah_id BIGINT NOT NULL,
+    surah_number INTEGER NOT NULL,
+    ayah_number INTEGER NOT NULL,
+    verse_key TEXT NOT NULL,
+    source_slug TEXT NOT NULL,
+    language TEXT NOT NULL CHECK (language IN ('bn', 'en')),
+    translation_text TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (ayah_id, source_slug)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_quran_custom_trans_surah ON quran_custom_translations(surah_number, ayah_number)`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_quran_custom_trans_vk ON quran_custom_translations(verse_key)`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_quran_custom_trans_updated ON quran_custom_translations(updated_at DESC)`,
+
+  `CREATE TABLE IF NOT EXISTS quran_edited_surahs (
+    surah_number INTEGER PRIMARY KEY,
+    name_arabic TEXT NOT NULL,
+    name_simple TEXT NOT NULL,
+    name_english TEXT NOT NULL,
+    name_bengali TEXT NOT NULL,
+    revelation_place TEXT NOT NULL CHECK (revelation_place IN ('makkah', 'madinah')),
+    revelation_order INTEGER NOT NULL DEFAULT 1,
+    bismillah_pre INTEGER NOT NULL DEFAULT 1,
+    ayah_count INTEGER NOT NULL DEFAULT 0,
+    summary_bn TEXT NOT NULL DEFAULT '',
+    summary_en TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS quran_edited_ayahs (
+    id BIGINT PRIMARY KEY,
+    surah_number INTEGER NOT NULL,
+    ayah_number INTEGER NOT NULL,
+    verse_key TEXT NOT NULL UNIQUE,
+    arabic_text TEXT NOT NULL,
+    transliteration TEXT NOT NULL DEFAULT '',
+    transliteration_bn TEXT NOT NULL DEFAULT '',
+    translation_bn TEXT NOT NULL DEFAULT '',
+    translation_en TEXT NOT NULL DEFAULT '',
+    tafsir_note_bn TEXT NOT NULL DEFAULT '',
+    tafsir_note_en TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_quran_edited_ayahs_surah ON quran_edited_ayahs(surah_number, ayah_number)`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_quran_edited_ayahs_updated ON quran_edited_ayahs(updated_at DESC)`,
+
+  `CREATE TABLE IF NOT EXISTS quran_edited_translations (
+    ayah_id BIGINT NOT NULL,
+    surah_number INTEGER NOT NULL,
+    ayah_number INTEGER NOT NULL,
+    verse_key TEXT NOT NULL,
+    source_slug TEXT NOT NULL,
+    language TEXT NOT NULL CHECK (language IN ('bn', 'en')),
+    translation_text TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (ayah_id, source_slug)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_quran_edited_trans_surah ON quran_edited_translations(surah_number, ayah_number)`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_quran_edited_trans_updated ON quran_edited_translations(updated_at DESC)`,
+
+  `CREATE TABLE IF NOT EXISTS quran_edited_words (
+    id BIGINT PRIMARY KEY,
+    ayah_id BIGINT NOT NULL,
+    surah_number INTEGER NOT NULL,
+    ayah_number INTEGER NOT NULL,
+    word_position INTEGER NOT NULL,
+    arabic_word TEXT NOT NULL,
+    transliteration TEXT NOT NULL DEFAULT '',
+    transliteration_bn TEXT NOT NULL DEFAULT '',
+    meaning_bn TEXT NOT NULL DEFAULT '',
+    meaning_en TEXT NOT NULL DEFAULT '',
+    audio_url TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_quran_edited_words_surah ON quran_edited_words(surah_number, ayah_number, word_position)`,
+
+  `CREATE TABLE IF NOT EXISTS quran_overlay_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    cutoff TEXT NOT NULL,
+    total_surahs INTEGER NOT NULL DEFAULT 114,
+    loaded_surahs INTEGER NOT NULL DEFAULT 114,
+    total_ayahs INTEGER NOT NULL DEFAULT 6236,
+    total_translations INTEGER NOT NULL DEFAULT 62360,
+    total_words INTEGER NOT NULL DEFAULT 77429,
+    synced_at TEXT NOT NULL DEFAULT ''
+  )`,
+
+  `ALTER TABLE translation_sources ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE quran_surah_overlay_flags ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE quran_custom_translations ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE quran_edited_surahs ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE quran_edited_ayahs ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE quran_edited_translations ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE quran_edited_words ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE quran_overlay_meta ENABLE ROW LEVEL SECURITY`,
 ];
 
 export const SUPABASE_SEQUENCE_TABLES: readonly string[] = [

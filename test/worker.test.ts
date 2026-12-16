@@ -2322,4 +2322,78 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(ready.has(112)).toBe(true);
     expect(ready.has(2)).toBe(false);
   });
+
+  it("uses D1 0017 indexes, keeps overlays slim, caches HEAD requests, and provisions Supabase overlay RLS", async () => {
+    const { SUPABASE_SCHEMA_STATEMENTS } = await import("../src/worker/lib/supabase-schema");
+    const overlayTables = [
+      "translation_sources",
+      "quran_surah_overlay_flags",
+      "quran_custom_translations",
+      "quran_edited_surahs",
+      "quran_edited_ayahs",
+      "quran_edited_translations",
+      "quran_edited_words",
+      "quran_overlay_meta",
+    ];
+    for (const tbl of overlayTables) {
+      expect(SUPABASE_SCHEMA_STATEMENTS.some((s) => s.includes(`CREATE TABLE IF NOT EXISTS ${tbl}`))).toBe(true);
+      expect(SUPABASE_SCHEMA_STATEMENTS.some((s) => s.includes(`ALTER TABLE ${tbl} ENABLE ROW LEVEL SECURITY`))).toBe(true);
+    }
+
+    const idxRes = await testEnv.DB.prepare(
+      `SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (
+         'idx_ayah_translations_updated',
+         'idx_ayah_translations_surah_updated',
+         'idx_ayah_words_updated',
+         'idx_ayah_words_surah_updated',
+         'idx_ayahs_updated',
+         'idx_ayahs_surah_updated',
+         'idx_ayahs_tafsir_nonempty',
+         'idx_quran_custom_translations_updated'
+       )`
+    ).all<{ name: string }>();
+    expect(idxRes.results.map((r) => r.name).sort()).toEqual([
+      "idx_ayah_translations_surah_updated",
+      "idx_ayah_translations_updated",
+      "idx_ayah_words_surah_updated",
+      "idx_ayah_words_updated",
+      "idx_ayahs_surah_updated",
+      "idx_ayahs_tafsir_nonempty",
+      "idx_ayahs_updated",
+      "idx_quran_custom_translations_updated",
+    ]);
+
+    const eqpTrans = await testEnv.DB.prepare(
+      `EXPLAIN QUERY PLAN
+       SELECT surah_number, ayah_number, verse_key, source_slug, language, translation_text, updated_at
+       FROM ayah_translations
+       WHERE updated_at >= ? AND TRIM(translation_text) <> ''
+       ORDER BY updated_at DESC
+       LIMIT 80`
+    )
+      .bind("2026-12-06 01:02:00")
+      .all<{ detail: string }>();
+    expect(eqpTrans.results.some((r) => /USING INDEX idx_ayah_translations_updated/i.test(r.detail))).toBe(true);
+
+    const eqpWords = await testEnv.DB.prepare(
+      `EXPLAIN QUERY PLAN
+       SELECT id, ayah_id, surah_number, ayah_number, word_position
+       FROM ayah_words
+       WHERE surah_number = ? AND updated_at >= ?
+       ORDER BY ayah_number ASC, word_position ASC`
+    )
+      .bind(1, "2026-12-06 01:02:00")
+      .all<{ detail: string }>();
+    expect(eqpWords.results.some((r) => /USING INDEX idx_ayah_words_surah_updated/i.test(r.detail))).toBe(true);
+
+    // HEAD /api/notifications reuses cached GET entry instead of bypassing Edge cache
+    const warmGet = await exports.default.fetch("http://example.com/api/notifications");
+    expect(warmGet.status).toBe(200);
+    const cachedHead = await exports.default.fetch("http://example.com/api/notifications", {
+      method: "HEAD",
+    });
+    expect(cachedHead.status).toBe(200);
+    expect(cachedHead.headers.get("X-Edge-Cache")).toBe("HIT");
+    expect(await cachedHead.text()).toBe("");
+  });
 });

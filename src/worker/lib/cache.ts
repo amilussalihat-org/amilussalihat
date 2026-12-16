@@ -65,7 +65,7 @@ function getEdgeCache(): Cache | null {
   return null;
 }
 
-const EDGE_CACHE_VERSION = "7";
+const EDGE_CACHE_VERSION = "8";
 
 function buildSortedSearch(url: URL): string {
   const params = new URLSearchParams(url.search);
@@ -105,17 +105,18 @@ export async function withEdgeCache(
   compute: () => Promise<Response>,
   options: EdgeCacheOptions = {}
 ): Promise<Response> {
-  if (c.req.method !== "GET") {
+  const isHead = c.req.method === "HEAD";
+  if (c.req.method !== "GET" && !isHead) {
     return compute();
   }
 
   const isolateKey = getIsolateCacheKey(c.req.url);
   const normalizedUrl = normalizeCacheUrl(c.req.url);
 
-  // L1: Warm Worker isolate in-memory LRU cache shared across custom domain & workers.dev (0ms, 0 D1 reads)
+  // L1: Warm Worker isolate in-memory LRU cache shared across custom domain & workers.dev (0ms, 0 DB reads)
   const memHit = getMemoryCache(isolateKey);
   if (memHit) {
-    return new Response(memHit.body, {
+    return new Response(isHead ? null : memHit.body, {
       status: 200,
       headers: {
         "Content-Type": memHit.contentType,
@@ -145,7 +146,7 @@ export async function withEdgeCache(
           cacheControl,
           expiresAt: Date.now() + Math.min(ttlSeconds, 21600) * 1000,
         });
-        return new Response(bodyText, {
+        return new Response(isHead ? null : bodyText, {
           status: 200,
           headers: {
             "Content-Type": contentType,
@@ -174,24 +175,30 @@ export async function withEdgeCache(
       expiresAt: Date.now() + Math.min(ttlSeconds, 21600) * 1000,
     });
 
-    const toReturn = new Response(bodyText, {
+    const toStore = new Response(bodyText, {
       status: 200,
       headers: {
         "Content-Type": contentType,
         "Cache-Control": cacheControl,
         "X-Edge-Cache": "MISS",
-        "X-Cache-Layer": "D1-ORIGIN",
+        "X-Cache-Layer": "ORIGIN",
       },
     });
 
     if (cache) {
       try {
-        await cache.put(cacheKey, toReturn.clone());
+        await cache.put(cacheKey, toStore.clone());
       } catch {
         // Ignore cache put errors
       }
     }
-    return toReturn;
+    if (isHead) {
+      return new Response(null, {
+        status: 200,
+        headers: toStore.headers,
+      });
+    }
+    return toStore;
   }
 
   return fresh;

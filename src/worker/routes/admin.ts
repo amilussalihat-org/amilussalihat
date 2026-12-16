@@ -60,6 +60,10 @@ import {
   resyncSurahCustomTranslationsFromDb,
   upsertCustomTranslationOverlayRows,
 } from "../lib/quran-hydrator";
+import {
+  clearPostgresOverlayIsolateCache,
+  syncSurahOverlayToSupabaseIfEnabled,
+} from "../lib/quran-overlay-hybrid";
 
 export const adminRoutes = new Hono<AppEnv>();
 
@@ -68,6 +72,7 @@ adminRoutes.use("*", requireAdmin);
 
 async function purgeQuranCache(c: Context<AppEnv>, surahNumber?: number): Promise<void> {
   clearIsolateStatsCache();
+  clearPostgresOverlayIsolateCache();
   const paths = [
     "/api/surahs",
     "/api/surahs?place=makkah",
@@ -310,6 +315,7 @@ adminRoutes.post("/cache/purge", async (c) => {
       : undefined;
 
   clearIsolateStatsCache();
+  clearPostgresOverlayIsolateCache();
   if (surahNum) {
     await resyncSurahCustomTranslationsFromDb(c.env.DB, surahNum);
   }
@@ -320,6 +326,9 @@ adminRoutes.post("/cache/purge", async (c) => {
           refreshSurahOverlayFlag(c.env.DB, surahNum, { recomputeFromTables: true }),
         ])
       : Promise.resolve(),
+  ]);
+  await syncSurahOverlayToSupabaseIfEnabled(c, surahNum);
+  await Promise.all([
     purgeQuranCache(c, surahNum),
     purgeArticlesCache(c),
     purgeWelfareCache(c),
@@ -379,6 +388,7 @@ adminRoutes.put("/surahs/:number", async (c) => {
     .first();
 
   await refreshSurahOverlayFlag(c.env.DB, surahNumber, { markFullEdits: true });
+  await syncSurahOverlayToSupabaseIfEnabled(c, surahNumber);
   await purgeQuranCache(c, surahNumber);
   return c.json({ surah });
 });
@@ -400,8 +410,9 @@ adminRoutes.post("/surahs/:number/sync", async (c) => {
     refreshSurahSearchEntries(c.env.DB, surahNumber),
     refreshQuranStatsCache(c.env.DB),
     refreshSurahOverlayFlag(c.env.DB, surahNumber, { markFullEdits: true }),
-    purgeQuranCache(c, surahNumber),
   ]);
+  await syncSurahOverlayToSupabaseIfEnabled(c, surahNumber);
+  await purgeQuranCache(c, surahNumber);
   return c.json({ surahNumber, overwrite, ...result });
 });
 
@@ -478,6 +489,7 @@ adminRoutes.post("/ayahs", async (c) => {
         markFullEdits: true,
       }),
     ]);
+    await syncSurahOverlayToSupabaseIfEnabled(c, d.surah_number);
   }
 
   await purgeQuranCache(c, d.surah_number);
@@ -846,8 +858,9 @@ adminRoutes.put("/ayahs/:id", async (c) => {
     scalarChanged || wordsChanged || transDelta.changedCustom || transDelta.changedExternal
       ? refreshAyahSearchEntry(c.env.DB, ayahId)
       : Promise.resolve(),
-    purgeQuranCache(c, existing.surah_number),
   ]);
+  await syncSurahOverlayToSupabaseIfEnabled(c, existing.surah_number);
+  await purgeQuranCache(c, existing.surah_number);
   return c.json({ ayah: await loadSingleAyahWithDetails(c.env.DB, ayahId) });
 });
 
@@ -882,6 +895,9 @@ adminRoutes.delete("/ayahs/:id", async (c) => {
     ]);
   }
   await refreshQuranStatsCache(c.env.DB);
+  if (row?.surah_number) {
+    await syncSurahOverlayToSupabaseIfEnabled(c, row.surah_number);
+  }
   await purgeQuranCache(c, row?.surah_number);
   return c.json({ ok: true });
 });
@@ -934,6 +950,7 @@ adminRoutes.put("/words/:id", async (c) => {
       refreshSurahOverlayFlag(c.env.DB, word.surah_number, { markFullEdits: true }),
       refreshAyahSearchEntry(c.env.DB, word.ayah_id),
     ]);
+    await syncSurahOverlayToSupabaseIfEnabled(c, word.surah_number);
   }
   await purgeQuranCache(c, word?.surah_number);
   return c.json({ word });

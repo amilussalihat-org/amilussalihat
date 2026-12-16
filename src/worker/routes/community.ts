@@ -25,11 +25,11 @@ import {
 import { hashPassword, timingSafeStringEqual, verifyPassword } from "../lib/crypto";
 import { withEdgeCache } from "../lib/cache";
 import { getCommunityDb, type HybridDb } from "../lib/hybrid-db";
+import { STATIC_SURAH_CUTOFF } from "../lib/quran-hydrator";
 import {
-  isMissingTableError,
-  loadActiveTranslationSources,
-  STATIC_SURAH_CUTOFF,
-} from "../lib/quran-hydrator";
+  getStaticSurahIndex,
+  hybridLoadNotificationAyahUpdates,
+} from "../lib/quran-overlay-hybrid";
 import { loadSocialLinks } from "../lib/site-store";
 import { translateBatchBnToEn } from "../lib/translator";
 
@@ -598,145 +598,71 @@ communityRoutes.get("/notifications", async (c) => {
     const communityDb = getCommunityDb(c);
     const d1 = c.env.DB;
 
-    const [articlesRows, activityRows, surahRows, customTransRows, recentTransRows, editedAyahRows, sources] =
-      await Promise.all([
-        communityDb
-          .all<{
-            id: number;
-            slug: string;
-            title: string;
-            title_bn: string;
-            excerpt: string;
-            content: string;
-            category: string;
-            author_name: string;
-            published_at: string | null;
-            created_at: string;
-            updated_at: string;
-          }>(
-            `SELECT id, slug, title, title_bn, excerpt, content, category, author_name,
-                    published_at, created_at, updated_at
-             FROM articles
-             WHERE is_published = 1
-             ORDER BY COALESCE(updated_at, published_at, created_at) DESC
-             LIMIT 25`
-          )
-          .catch(() => []),
-        communityDb
-          .all<{
-            id: number;
-            slug: string;
-            title_bn: string;
-            title_en: string;
-            pillar: string;
-            summary_bn: string;
-            location_bn: string;
-            created_at: string;
-            updated_at: string;
-          }>(
-            `SELECT id, slug, title_bn, title_en, pillar, summary_bn, location_bn,
-                    created_at, updated_at
-             FROM social_activities
-             ORDER BY COALESCE(updated_at, created_at) DESC
-             LIMIT 12`
-          )
-          .catch(() => []),
-        d1
-          .prepare("SELECT surah_number, name_bengali, name_simple FROM surahs")
-          .all<{ surah_number: number; name_bengali: string; name_simple: string }>()
-          .then((r) => r.results)
-          .catch(() => []),
-        d1
-          .prepare(
-            `SELECT surah_number, ayah_number, verse_key, source_slug, language,
-                    translation_text, updated_at
-             FROM quran_custom_translations
-             WHERE TRIM(translation_text) <> ''
-             ORDER BY updated_at DESC
-             LIMIT 80`
-          )
-          .all<{
-            surah_number: number;
-            ayah_number: number;
-            verse_key: string;
-            source_slug: string;
-            language: string;
-            translation_text: string;
-            updated_at: string;
-          }>()
-          .then((r) => r.results)
-          .catch(async (err) => {
-            if (!isMissingTableError(err)) return [];
-            return d1
-              .prepare(
-                `SELECT surah_number, ayah_number, verse_key, source_slug, language,
-                        translation_text, updated_at
-                 FROM ayah_translations
-                 WHERE source_slug IN ('amilus_bn', 'amilus_en')
-                   AND TRIM(translation_text) <> ''
-                 ORDER BY updated_at DESC
-                 LIMIT 80`
-              )
-              .all<{
-                surah_number: number;
-                ayah_number: number;
-                verse_key: string;
-                source_slug: string;
-                language: string;
-                translation_text: string;
-                updated_at: string;
-              }>()
-              .then((r) => r.results)
-              .catch(() => []);
-          }),
-        d1
-          .prepare(
-            `SELECT surah_number, ayah_number, verse_key, source_slug, language,
-                    translation_text, updated_at
-             FROM ayah_translations
-             WHERE updated_at >= ?
-               AND TRIM(translation_text) <> ''
-             ORDER BY updated_at DESC
-             LIMIT 80`
-          )
-          .bind(STATIC_SURAH_CUTOFF)
-          .all<{
-            surah_number: number;
-            ayah_number: number;
-            verse_key: string;
-            source_slug: string;
-            language: string;
-            translation_text: string;
-            updated_at: string;
-          }>()
-          .then((r) => r.results)
-          .catch(() => []),
-        d1
-          .prepare(
-            `SELECT surah_number, ayah_number, verse_key, translation_bn, translation_en,
-                    tafsir_note_bn, tafsir_note_en, updated_at
-             FROM ayahs
-             WHERE TRIM(COALESCE(tafsir_note_bn, '')) <> ''
-                OR TRIM(COALESCE(tafsir_note_en, '')) <> ''
-                OR updated_at >= ?
-             ORDER BY updated_at DESC
-             LIMIT 50`
-          )
-          .bind(STATIC_SURAH_CUTOFF)
-          .all<{
-            surah_number: number;
-            ayah_number: number;
-            verse_key: string;
-            translation_bn: string;
-            translation_en: string;
-            tafsir_note_bn: string;
-            tafsir_note_en: string;
-            updated_at: string;
-          }>()
-          .then((r) => r.results)
-          .catch(() => []),
-        loadActiveTranslationSources(d1).catch(() => []),
-      ]);
+    const loadSurahNames = async (): Promise<
+      Array<{ surah_number: number; name_bengali: string; name_simple: string }>
+    > => {
+      const staticSurahs = await getStaticSurahIndex(c);
+      if (staticSurahs && staticSurahs.length > 0) {
+        return staticSurahs.map((s) => ({
+          surah_number: s.surah_number,
+          name_bengali: s.name_bengali,
+          name_simple: s.name_simple,
+        }));
+      }
+      return d1
+        .prepare("SELECT surah_number, name_bengali, name_simple FROM surahs")
+        .all<{ surah_number: number; name_bengali: string; name_simple: string }>()
+        .then((r) => r.results)
+        .catch(() => []);
+    };
+
+    const [articlesRows, activityRows, surahRows, ayahUpdates] = await Promise.all([
+      communityDb
+        .all<{
+          id: number;
+          slug: string;
+          title: string;
+          title_bn: string;
+          excerpt: string;
+          content: string;
+          category: string;
+          author_name: string;
+          published_at: string | null;
+          created_at: string;
+          updated_at: string;
+        }>(
+          `SELECT id, slug, title, title_bn, excerpt, content, category, author_name,
+                  published_at, created_at, updated_at
+           FROM articles
+           WHERE is_published = 1
+           ORDER BY COALESCE(updated_at, published_at, created_at) DESC
+           LIMIT 25`
+        )
+        .catch(() => []),
+      communityDb
+        .all<{
+          id: number;
+          slug: string;
+          title_bn: string;
+          title_en: string;
+          pillar: string;
+          summary_bn: string;
+          location_bn: string;
+          created_at: string;
+          updated_at: string;
+        }>(
+          `SELECT id, slug, title_bn, title_en, pillar, summary_bn, location_bn,
+                  created_at, updated_at
+           FROM social_activities
+           ORDER BY COALESCE(updated_at, created_at) DESC
+           LIMIT 12`
+        )
+        .catch(() => []),
+      loadSurahNames(),
+      hybridLoadNotificationAyahUpdates(c),
+    ]);
+
+    const { customTransRows, recentTransRows, editedAyahRows, sources } = ayahUpdates;
 
     const surahMap = new Map(surahRows.map((s) => [s.surah_number, s]));
     const sourceMap = new Map(sources.map((s) => [s.slug, s]));
@@ -953,7 +879,7 @@ communityRoutes.get("/notifications", async (c) => {
   if (isFresh) {
     return compute();
   }
-  return withEdgeCache(c, 120, compute);
+  return withEdgeCache(c, 1800, compute, { browserMaxAge: 60 });
 });
 
 const translateBatchSchema = z.object({

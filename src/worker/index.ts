@@ -3,7 +3,7 @@ import { type AppEnv, attachSessionMiddleware } from "./lib/auth";
 import { withEdgeCache } from "./lib/cache";
 import { isD1QuotaError } from "./lib/comments";
 import { closeRequestHybridDb, getCommunityDb } from "./lib/hybrid-db";
-import { loadQuranStats } from "./lib/quran-hydrator";
+import { hybridLoadQuranStats } from "./lib/quran-overlay-hybrid";
 import { adminRoutes } from "./routes/admin";
 import { articleRoutes } from "./routes/articles";
 import { communityRoutes } from "./routes/community";
@@ -40,7 +40,13 @@ app.get("/api/health", (c) =>
   withEdgeCache(c, 3600, async () => {
     const communityDb = getCommunityDb(c);
     const [quranStats, dynamicCounts] = await Promise.all([
-      loadQuranStats(c.env.DB),
+      hybridLoadQuranStats(c).catch(() => ({
+        total_surahs: 114,
+        loaded_surahs: 114,
+        total_ayahs: 6236,
+        total_translations: 62360,
+        total_words: 77429,
+      })),
       communityDb.first<{
         published_articles: number;
         active_funds: number;

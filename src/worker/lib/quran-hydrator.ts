@@ -954,16 +954,34 @@ export async function loadSurahOverlayFromD1(
     }
 
     const hasFullEdits = flag.has_full_edits === 1;
-    const [customTransRes, editedAyahsRes, editedWordsRes] = await Promise.all([
+    const [customTransRes, editedTransRes, editedAyahsRes, editedWordsRes] = await Promise.all([
+      flag.has_custom_translations === 1
+        ? db
+            .prepare(
+              `SELECT ayah_number, source_slug, language, translation_text
+               FROM quran_custom_translations
+               WHERE surah_number = ?
+               ORDER BY ayah_number ASC`
+            )
+            .bind(surahNumber)
+            .all<{
+              ayah_number: number;
+              source_slug: string;
+              language: "bn" | "en";
+              translation_text: string;
+            }>()
+            .then((r) => r.results)
+        : Promise.resolve([]),
+
       hasFullEdits
         ? db
             .prepare(
               `SELECT ayah_number, source_slug, language, translation_text
                FROM ayah_translations
-               WHERE surah_number = ? AND TRIM(translation_text) <> ''
+               WHERE surah_number = ? AND updated_at >= ? AND TRIM(translation_text) <> ''
                ORDER BY ayah_number ASC`
             )
-            .bind(surahNumber)
+            .bind(surahNumber, STATIC_SURAH_CUTOFF)
             .all<{
               ayah_number: number;
               source_slug: string;
@@ -975,48 +993,61 @@ export async function loadSurahOverlayFromD1(
               if (isMissingTableError(err)) return [];
               throw err;
             })
-        : flag.has_custom_translations === 1
-          ? db
+        : Promise.resolve([]),
+
+      flag.has_edited_ayahs === 1 || hasFullEdits
+        ? Promise.all([
+            db
               .prepare(
-                `SELECT ayah_number, source_slug, language, translation_text
-                 FROM quran_custom_translations
+                `SELECT id, ayah_number, arabic_text, transliteration, transliteration_bn,
+                        translation_bn, translation_en, tafsir_note_bn, tafsir_note_en, updated_at
+                 FROM ayahs
+                 WHERE surah_number = ? AND updated_at >= ?
+                 ORDER BY ayah_number ASC`
+              )
+              .bind(surahNumber, STATIC_SURAH_CUTOFF)
+              .all<{
+                id: number;
+                ayah_number: number;
+                arabic_text: string;
+                transliteration: string;
+                transliteration_bn: string;
+                translation_bn: string;
+                translation_en: string;
+                tafsir_note_bn: string;
+                tafsir_note_en: string;
+                updated_at?: string;
+              }>()
+              .then((r) => r.results),
+            db
+              .prepare(
+                `SELECT id, ayah_number, arabic_text, transliteration, transliteration_bn,
+                        translation_bn, translation_en, tafsir_note_bn, tafsir_note_en, updated_at
+                 FROM ayahs
                  WHERE surah_number = ?
+                   AND (TRIM(COALESCE(tafsir_note_bn, '')) <> '' OR TRIM(COALESCE(tafsir_note_en, '')) <> '')
                  ORDER BY ayah_number ASC`
               )
               .bind(surahNumber)
               .all<{
+                id: number;
                 ayah_number: number;
-                source_slug: string;
-                language: "bn" | "en";
-                translation_text: string;
+                arabic_text: string;
+                transliteration: string;
+                transliteration_bn: string;
+                translation_bn: string;
+                translation_en: string;
+                tafsir_note_bn: string;
+                tafsir_note_en: string;
+                updated_at?: string;
               }>()
-              .then((r) => r.results)
-          : Promise.resolve([]),
-
-      flag.has_edited_ayahs === 1 || hasFullEdits
-        ? db
-            .prepare(
-              `SELECT id, ayah_number, arabic_text, transliteration, transliteration_bn,
-                      translation_bn, translation_en, tafsir_note_bn, tafsir_note_en, updated_at
-               FROM ayahs
-               WHERE surah_number = ?
-                 AND (TRIM(tafsir_note_bn) <> '' OR TRIM(tafsir_note_en) <> '' OR updated_at >= ?)
-               ORDER BY ayah_number ASC`
-            )
-            .bind(surahNumber, STATIC_SURAH_CUTOFF)
-            .all<{
-              id: number;
-              ayah_number: number;
-              arabic_text: string;
-              transliteration: string;
-              transliteration_bn: string;
-              translation_bn: string;
-              translation_en: string;
-              tafsir_note_bn: string;
-              tafsir_note_en: string;
-              updated_at?: string;
-            }>()
-            .then((r) => r.results)
+              .then((r) => r.results),
+          ]).then(([recentRows, tafsirRows]) => {
+            const byId = new Map<number, (typeof recentRows)[number]>();
+            for (const row of recentRows) byId.set(row.id, row);
+            for (const row of tafsirRows) byId.set(row.id, row);
+            return Array.from(byId.values()).sort((a, b) => a.ayah_number - b.ayah_number);
+          })
         : Promise.resolve([]),
 
       hasFullEdits
@@ -1035,10 +1066,18 @@ export async function loadSurahOverlayFromD1(
         : Promise.resolve(null),
     ]);
 
+    const mergedCustomMap = new Map<string, (typeof customTransRes)[number]>();
+    for (const row of editedTransRes) {
+      mergedCustomMap.set(`${row.ayah_number}:${row.source_slug}`, row);
+    }
+    for (const row of customTransRes) {
+      mergedCustomMap.set(`${row.ayah_number}:${row.source_slug}`, row);
+    }
+
     return {
       surah,
       translation_sources: translationSources,
-      custom_translations: customTransRes,
+      custom_translations: Array.from(mergedCustomMap.values()),
       edited_ayahs: editedAyahsRes,
       edited_words: editedWordsRes,
       has_full_edits: hasFullEdits,

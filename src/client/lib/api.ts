@@ -50,10 +50,13 @@ function cleanupLegacySessionStorage(): void {
 }
 
 function getClientCacheTtlMs(path: string): number {
+  if (path.includes("fresh=1")) {
+    return 0;
+  }
   if (/^\/api\/(?:surahs|translations)(?:\/|\?|$)/.test(path)) {
     return 30 * 60 * 1000;
   }
-  if (/^\/api\/(?:search|articles|funds|activities|health|home|ayahs\/by-keys)(?:\/|\?|$)/.test(path)) {
+  if (/^\/api\/(?:notifications|search|articles|funds|activities|health|home|ayahs\/by-keys)(?:\/|\?|$)/.test(path)) {
     return 5 * 60 * 1000;
   }
   return 0;

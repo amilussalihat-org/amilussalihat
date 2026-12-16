@@ -15,62 +15,45 @@ import {
 } from "../../shared/quran-overlay";
 import type { AppEnv } from "../lib/auth";
 import { withEdgeCache } from "../lib/cache";
+import { isD1QuotaError } from "../lib/comments";
 import { getCommunityDb } from "../lib/hybrid-db";
 import {
   isMissingTableError,
-  loadActiveTranslationSources,
-  loadCustomTranslationsByVerseKeys,
-  loadOverlayFlagsMap,
-  loadQuranStats,
-  loadSurahOverlayFromD1,
   loadSurahWithAyahs,
 } from "../lib/quran-hydrator";
+import {
+  fetchWorkerAssetJson,
+  getStaticSurahIndex,
+  hybridLoadCustomTranslationsByVerseKeys,
+  hybridLoadEditedSurahMetaMap,
+  hybridLoadOverlayFlagsMap,
+  hybridLoadQuranStats,
+  hybridLoadSurahOverlay,
+  hybridLoadTranslationSources,
+} from "../lib/quran-overlay-hybrid";
 
 export const quranRoutes = new Hono<AppEnv>();
 
-const MAX_STATIC_MEMO_BYTES = 600_000;
-const staticAssetMemo = new Map<string, { data: unknown; expiresAt: number }>();
-
-async function fetchWorkerAssetJson<T>(
-  c: Context<AppEnv>,
-  assetPath: string,
-  cacheInMemory = false
-): Promise<T | null> {
-  if (cacheInMemory) {
-    const hit = staticAssetMemo.get(assetPath);
-    if (hit && hit.expiresAt > Date.now()) {
-      return hit.data as T;
-    }
-  }
-  const assets = c.env.ASSETS;
-  if (!assets || typeof assets.fetch !== "function") {
-    return null;
-  }
-  try {
-    const res = await assets.fetch(new Request(new URL(assetPath, c.req.url)));
-    if (!res.ok) return null;
-    const text = await res.text();
-    const parsed = JSON.parse(text) as T;
-    if (cacheInMemory && text.length <= MAX_STATIC_MEMO_BYTES) {
-      if (staticAssetMemo.size >= 16) {
-        const oldest = staticAssetMemo.keys().next().value;
-        if (oldest !== undefined) staticAssetMemo.delete(oldest);
-      }
-      staticAssetMemo.set(assetPath, { data: parsed, expiresAt: Date.now() + 60 * 60 * 1000 });
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-async function getStaticSurahIndex(
+async function resolveStaticSurahListWithEdits(
   c: Context<AppEnv>
 ): Promise<Array<Surah & { loaded_ayahs?: number }> | null> {
-  const bundle = await fetchWorkerAssetJson<{
-    surahs?: Array<Surah & { loaded_ayahs?: number }>;
-  }>(c, "/data/surahs/index.json", true);
-  return Array.isArray(bundle?.surahs) ? bundle.surahs : null;
+  const flagsMap = await hybridLoadOverlayFlagsMap(c);
+  const hasMetaEdits =
+    flagsMap !== null &&
+    Array.from(flagsMap.values()).some((flag) => flag.has_full_edits === 1);
+
+  if (!hasMetaEdits) {
+    return getStaticSurahIndex(c);
+  }
+
+  const [staticSurahs, editedMap] = await Promise.all([
+    getStaticSurahIndex(c),
+    hybridLoadEditedSurahMetaMap(c),
+  ]);
+  if (!staticSurahs || staticSurahs.length === 0 || editedMap === null) {
+    return null;
+  }
+  return staticSurahs.map((s) => editedMap.get(s.surah_number) ?? s);
 }
 
 function filterSurahsInMemory(
@@ -90,43 +73,52 @@ function filterSurahsInMemory(
 // GET /api/translations - List active Bengali & English Quran translation sources without full-table counts
 quranRoutes.get("/translations", (c) =>
   withEdgeCache(c, 3600, async () => {
-    const [sources, stats] = await Promise.all([
-      loadActiveTranslationSources(c.env.DB),
-      loadQuranStats(c.env.DB),
-    ]);
+    try {
+      const [sources, stats] = await Promise.all([
+        hybridLoadTranslationSources(c),
+        hybridLoadQuranStats(c),
+      ]);
 
-    const translationSources: Array<TranslationSource & { ayah_count: number }> = sources.map(
-      (s) => ({
-        ...s,
-        ayah_count: stats.total_ayahs || 6236,
-      })
-    );
+      const translationSources: Array<TranslationSource & { ayah_count: number }> = sources.map(
+        (s) => ({
+          ...s,
+          ayah_count: stats.total_ayahs || 6236,
+        })
+      );
 
-    return c.json({ translations: translationSources });
+      return c.json({ translations: translationSources });
+    } catch (err) {
+      if (isD1QuotaError(err)) {
+        const staticTrans = await fetchWorkerAssetJson<{ translations?: TranslationSource[] }>(
+          c,
+          "/data/translations.json",
+          true
+        );
+        if (staticTrans?.translations) {
+          return c.json({
+            translations: staticTrans.translations.map((s) => ({ ...s, ayah_count: 6236 })),
+          });
+        }
+      }
+      throw err;
+    }
   })
 );
 
-// GET /api/surahs - List all 114 Surahs (uses static index asset when unedited -> 0 D1 reads)
+// GET /api/surahs - List all 114 Surahs (static index + Supabase edited meta -> 0 D1 reads)
 quranRoutes.get("/surahs", (c) =>
   withEdgeCache(c, 3600, async () => {
     const q = (c.req.query("q") ?? "").trim();
     const place = (c.req.query("place") ?? "").trim().toLowerCase();
 
-    const flagsMap = await loadOverlayFlagsMap(c.env.DB);
-    const hasMetaEdits =
-      flagsMap !== null &&
-      Array.from(flagsMap.values()).some((flag) => flag.has_full_edits === 1);
-
-    if (!hasMetaEdits) {
-      const staticSurahs = await getStaticSurahIndex(c);
-      if (staticSurahs && staticSurahs.length > 0) {
-        return c.json({
-          surahs: filterSurahsInMemory(staticSurahs, q, place).map((s) => ({
-            ...s,
-            loaded_ayahs: s.loaded_ayahs ?? s.ayah_count,
-          })),
-        });
-      }
+    const staticSurahs = await resolveStaticSurahListWithEdits(c);
+    if (staticSurahs && staticSurahs.length > 0) {
+      return c.json({
+        surahs: filterSurahsInMemory(staticSurahs, q, place).map((s) => ({
+          ...s,
+          loaded_ayahs: s.loaded_ayahs ?? s.ayah_count,
+        })),
+      });
     }
 
     let sql = `
@@ -141,44 +133,59 @@ quranRoutes.get("/surahs", (c) =>
       params.push(place);
     }
 
-    if (q) {
-      if (containsArabicScript(q)) {
-        sql += " ORDER BY s.surah_number ASC";
-        const { results } = await c.env.DB.prepare(sql)
-          .bind(...params)
-          .all<Surah & { loaded_ayahs: number }>();
-        return c.json({ surahs: filterSurahsInMemory(results, q, place) });
+    try {
+      if (q) {
+        if (containsArabicScript(q)) {
+          sql += " ORDER BY s.surah_number ASC";
+          const { results } = await c.env.DB.prepare(sql)
+            .bind(...params)
+            .all<Surah & { loaded_ayahs: number }>();
+          return c.json({ surahs: filterSurahsInMemory(results, q, place) });
+        }
+        const num = Number.parseInt(q, 10);
+        const pattern = `%${q.slice(0, 14)}%`;
+        if (Number.isFinite(num) && String(num) === q) {
+          sql += " AND (s.surah_number = ? OR s.name_simple LIKE ? OR s.name_bengali LIKE ?)";
+          params.push(num, pattern, pattern);
+        } else {
+          sql += ` AND (
+            s.name_simple LIKE ?
+            OR s.name_english LIKE ?
+            OR s.name_bengali LIKE ?
+            OR s.name_arabic LIKE ?
+          )`;
+          params.push(pattern, pattern, pattern, pattern);
+        }
       }
-      const num = Number.parseInt(q, 10);
-      const pattern = `%${q.slice(0, 14)}%`;
-      if (Number.isFinite(num) && String(num) === q) {
-        sql += " AND (s.surah_number = ? OR s.name_simple LIKE ? OR s.name_bengali LIKE ?)";
-        params.push(num, pattern, pattern);
-      } else {
-        sql += ` AND (
-          s.name_simple LIKE ?
-          OR s.name_english LIKE ?
-          OR s.name_bengali LIKE ?
-          OR s.name_arabic LIKE ?
-        )`;
-        params.push(pattern, pattern, pattern, pattern);
+
+      sql += " ORDER BY s.surah_number ASC";
+
+      const { results } = await c.env.DB.prepare(sql)
+        .bind(...params)
+        .all<Surah & { loaded_ayahs: number }>();
+
+      return c.json({ surahs: results });
+    } catch (err) {
+      if (isD1QuotaError(err)) {
+        const fallbackStatic = await getStaticSurahIndex(c);
+        if (fallbackStatic && fallbackStatic.length > 0) {
+          return c.json({
+            surahs: filterSurahsInMemory(fallbackStatic, q, place).map((s) => ({
+              ...s,
+              loaded_ayahs: s.loaded_ayahs ?? s.ayah_count,
+            })),
+          });
+        }
       }
+      throw err;
     }
-
-    sql += " ORDER BY s.surah_number ASC";
-
-    const { results } = await c.env.DB.prepare(sql)
-      .bind(...params)
-      .all<Surah & { loaded_ayahs: number }>();
-
-    return c.json({ surahs: results });
   })
 );
 
-// GET /api/surahs/overlay-manifest - Tiny list of Surahs that have live D1 custom edits (<= 114 rows, usually ~3)
+// GET /api/surahs/overlay-manifest - Tiny list of Surahs with custom edits (Supabase first -> 0 D1 reads)
 quranRoutes.get("/surahs/overlay-manifest", (c) =>
   withEdgeCache(c, 3600, async () => {
-    const flagsMap = await loadOverlayFlagsMap(c.env.DB);
+    const flagsMap = await hybridLoadOverlayFlagsMap(c);
     if (!flagsMap) {
       return c.json({ flaggedSurahs: [], customSurahs: [], fullEditSurahs: [] });
     }
@@ -191,7 +198,7 @@ quranRoutes.get("/surahs/overlay-manifest", (c) =>
   })
 );
 
-// GET /api/surahs/:number/overlay - Slim custom D1 edits overlay merged onto static CDN Surah JSON
+// GET /api/surahs/:number/overlay - Slim custom edits overlay merged onto static CDN Surah JSON (Supabase first -> 0 D1 reads)
 quranRoutes.get("/surahs/:number/overlay", (c) =>
   withEdgeCache(c, 3600, async () => {
     const surahNumber = Number.parseInt(c.req.param("number"), 10);
@@ -202,7 +209,7 @@ quranRoutes.get("/surahs/:number/overlay", (c) =>
     const staticSurahs = await getStaticSurahIndex(c);
     const staticSurah = staticSurahs?.find((s) => s.surah_number === surahNumber) ?? null;
 
-    const overlay = await loadSurahOverlayFromD1(c.env.DB, surahNumber, { staticSurah });
+    const overlay = await hybridLoadSurahOverlay(c, surahNumber, { staticSurah });
     if (!overlay.surah) {
       return c.json({ error: "Surah not found." }, 404);
     }
@@ -211,7 +218,7 @@ quranRoutes.get("/surahs/:number/overlay", (c) =>
   })
 );
 
-// GET /api/surahs/:number - Static CDN bundle + tiny D1 overlay in Worker (fallback to full D1 only without ASSETS)
+// GET /api/surahs/:number - Static CDN bundle + Supabase overlay in Worker (fallback to D1 only without ASSETS)
 quranRoutes.get("/surahs/:number", (c) =>
   withEdgeCache(c, 3600, async () => {
     const surahNumber = Number.parseInt(c.req.param("number"), 10);
@@ -224,7 +231,7 @@ quranRoutes.get("/surahs/:number", (c) =>
       `/data/surahs/${surahNumber}.json`
     );
     if (staticBundle?.surah && Array.isArray(staticBundle.ayahs)) {
-      const overlay = await loadSurahOverlayFromD1(c.env.DB, surahNumber, {
+      const overlay = await hybridLoadSurahOverlay(c, surahNumber, {
         staticSurah: staticBundle.surah,
       });
       const merged = mergeSurahWithOverlay(staticBundle, overlay);
@@ -262,22 +269,59 @@ quranRoutes.get("/search", (c) =>
       return c.json({ surahs: [], ayahs: [], articles: [] });
     }
 
-    // Fast indexed lookup for exact verse key queries (e.g. 2:255) avoids full-table scans
+    // Fast lookup for exact verse key queries (e.g. 2:255) uses static CDN + Supabase overlay first (0 D1 reads)
     if (/^\d{1,3}:\d{1,3}$/.test(q)) {
-      const exactAyahs = await c.env.DB.prepare(
-        `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
-         FROM ayahs a
-         JOIN surahs s ON s.surah_number = a.surah_number
-         WHERE a.verse_key = ?
-         LIMIT 5`
-      )
-        .bind(q)
-        .all();
-      return c.json({
-        surahs: [],
-        ayahs: exactAyahs.results,
-        articles: [],
-      });
+      const [sNumStr, aNumStr] = q.split(":");
+      const sNum = Number.parseInt(sNumStr, 10);
+      const aNum = Number.parseInt(aNumStr, 10);
+      if (sNum >= 1 && sNum <= 114 && aNum >= 1) {
+        const staticBundle = await fetchWorkerAssetJson<StaticSurahBundle>(
+          c,
+          `/data/surahs/${sNum}.json`
+        );
+        if (staticBundle?.surah && Array.isArray(staticBundle.ayahs)) {
+          const overlay = await hybridLoadSurahOverlay(c, sNum, {
+            staticSurah: staticBundle.surah,
+          });
+          const merged = mergeSurahWithOverlay(staticBundle, overlay);
+          const match = merged.ayahs.find((a) => a.ayah_number === aNum);
+          return c.json({
+            surahs: [],
+            ayahs: match
+              ? [
+                  {
+                    ...match,
+                    surah_name_simple: merged.surah.name_simple,
+                    surah_name_bengali: merged.surah.name_bengali,
+                    surah_name_arabic: merged.surah.name_arabic,
+                  },
+                ]
+              : [],
+            articles: [],
+          });
+        }
+      }
+      try {
+        const exactAyahs = await c.env.DB.prepare(
+          `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
+           FROM ayahs a
+           JOIN surahs s ON s.surah_number = a.surah_number
+           WHERE a.verse_key = ?
+           LIMIT 5`
+        )
+          .bind(q)
+          .all();
+        return c.json({
+          surahs: [],
+          ayahs: exactAyahs.results,
+          articles: [],
+        });
+      } catch (err) {
+        if (isD1QuotaError(err)) {
+          return c.json({ surahs: [], ayahs: [], articles: [] });
+        }
+        throw err;
+      }
     }
 
     const normalizedInput = q.replace(/[%_]/g, " ").replace(/\s+/g, " ").trim();
@@ -290,12 +334,8 @@ quranRoutes.get("/search", (c) =>
     const ftsPhrase = normalizedInput.replace(/"/g, "").trim();
     const num = Number.parseInt(q, 10);
 
-    // Resolve Surahs from immutable static index (0 D1 reads) unless Admin edited Surah metadata
-    const flagsMap = await loadOverlayFlagsMap(c.env.DB);
-    const hasMetaEdits =
-      flagsMap !== null &&
-      Array.from(flagsMap.values()).some((flag) => flag.has_full_edits === 1);
-    const staticSurahs = !hasMetaEdits ? await getStaticSurahIndex(c) : null;
+    // Resolve Surahs from immutable static index + Supabase edits (0 D1 reads)
+    const staticSurahs = await resolveStaticSurahListWithEdits(c);
 
     const filterSurahsForSearch = (list: Surah[]) => {
       if (isSingleArabicSurahLetter) {
@@ -309,22 +349,29 @@ quranRoutes.get("/search", (c) =>
       ? Promise.resolve({
           results: filterSurahsForSearch(staticSurahs),
         })
-      : isArabicQuery
-        ? c.env.DB.prepare("SELECT * FROM surahs ORDER BY surah_number ASC")
-            .all<Surah>()
-            .then((r) => ({ results: filterSurahsForSearch(r.results) }))
-        : c.env.DB.prepare(
-            `SELECT * FROM surahs
-             WHERE surah_number = ?
-                OR name_simple LIKE ?
-                OR name_english LIKE ?
-                OR name_bengali LIKE ?
-                OR name_arabic LIKE ?
-             ORDER BY surah_number ASC
-             LIMIT 12`
-          )
-            .bind(Number.isFinite(num) ? num : -1, pattern, pattern, pattern, pattern)
-            .all<Surah>();
+      : (isArabicQuery
+          ? c.env.DB.prepare("SELECT * FROM surahs ORDER BY surah_number ASC")
+              .all<Surah>()
+              .then((r) => ({ results: filterSurahsForSearch(r.results) }))
+          : c.env.DB.prepare(
+              `SELECT * FROM surahs
+               WHERE surah_number = ?
+                  OR name_simple LIKE ?
+                  OR name_english LIKE ?
+                  OR name_bengali LIKE ?
+                  OR name_arabic LIKE ?
+               ORDER BY surah_number ASC
+               LIMIT 12`
+            )
+              .bind(Number.isFinite(num) ? num : -1, pattern, pattern, pattern, pattern)
+              .all<Surah>()
+        ).catch(async (err) => {
+          if (isD1QuotaError(err)) {
+            const fallbackStatic = await getStaticSurahIndex(c);
+            return { results: fallbackStatic ? filterSurahsForSearch(fallbackStatic) : [] };
+          }
+          throw err;
+        });
 
     const runFtsOrLikeSubquery = async (
       subqueryWhere: string,
@@ -495,7 +542,12 @@ quranRoutes.get("/search", (c) =>
 
     const [surahsRes, ayahsRes, articleResults] = await Promise.all([
       surahsPromise,
-      queryAyahs(),
+      queryAyahs().catch((err) => {
+        if (isD1QuotaError(err)) {
+          return { results: [] as unknown[] };
+        }
+        throw err;
+      }),
       queryArticles(),
     ]);
 
@@ -520,7 +572,7 @@ quranRoutes.get("/ayahs/by-keys", (c) =>
       return c.json({ ayahs: [] });
     }
 
-    const flagsMap = await loadOverlayFlagsMap(c.env.DB);
+    const flagsMap = await hybridLoadOverlayFlagsMap(c);
     const keyMeta = uniqueKeys.map((verseKey) => {
       const [sStr, aStr] = verseKey.split(":");
       return {
@@ -553,7 +605,7 @@ quranRoutes.get("/ayahs/by-keys", (c) =>
 
         const customRows =
           flaggedKeys.length > 0
-            ? await loadCustomTranslationsByVerseKeys(c.env.DB, flaggedKeys)
+            ? await hybridLoadCustomTranslationsByVerseKeys(c, flaggedKeys)
             : [];
         const customByKey = new Map<string, { amilus_bn?: string; amilus_en?: string }>();
         for (const row of customRows) {
@@ -586,43 +638,88 @@ quranRoutes.get("/ayahs/by-keys", (c) =>
       }
     }
 
+    const customRowsPromise = hybridLoadCustomTranslationsByVerseKeys(c, uniqueKeys);
     const placeholders = uniqueKeys.map(() => "?").join(", ");
-    const [ayahRows, customRows] = await Promise.all([
-      c.env.DB.prepare(
-        `SELECT verse_key, surah_number, ayah_number, arabic_text, translation_bn, translation_en
-         FROM ayahs
-         WHERE verse_key IN (${placeholders})
-         ORDER BY surah_number ASC, ayah_number ASC`
-      )
-        .bind(...uniqueKeys)
-        .all<{
-          verse_key: string;
-          surah_number: number;
-          ayah_number: number;
-          arabic_text: string;
-          translation_bn: string;
-          translation_en: string;
-        }>(),
-      loadCustomTranslationsByVerseKeys(c.env.DB, uniqueKeys),
-    ]);
+    try {
+      const [ayahRows, customRows] = await Promise.all([
+        c.env.DB.prepare(
+          `SELECT verse_key, surah_number, ayah_number, arabic_text, translation_bn, translation_en
+           FROM ayahs
+           WHERE verse_key IN (${placeholders})
+           ORDER BY surah_number ASC, ayah_number ASC`
+        )
+          .bind(...uniqueKeys)
+          .all<{
+            verse_key: string;
+            surah_number: number;
+            ayah_number: number;
+            arabic_text: string;
+            translation_bn: string;
+            translation_en: string;
+          }>(),
+        customRowsPromise,
+      ]);
 
-    const customByKey = new Map<string, { amilus_bn?: string; amilus_en?: string }>();
-    for (const row of customRows) {
-      const entry = customByKey.get(row.verse_key) ?? {};
-      if (row.source_slug === "amilus_bn") entry.amilus_bn = row.translation_text;
-      if (row.source_slug === "amilus_en") entry.amilus_en = row.translation_text;
-      customByKey.set(row.verse_key, entry);
+      const customByKey = new Map<string, { amilus_bn?: string; amilus_en?: string }>();
+      for (const row of customRows) {
+        const entry = customByKey.get(row.verse_key) ?? {};
+        if (row.source_slug === "amilus_bn") entry.amilus_bn = row.translation_text;
+        if (row.source_slug === "amilus_en") entry.amilus_en = row.translation_text;
+        customByKey.set(row.verse_key, entry);
+      }
+
+      const ayahs = ayahRows.results.map((row) => {
+        const custom = customByKey.get(row.verse_key);
+        return {
+          ...row,
+          amilus_bn: custom?.amilus_bn ?? "",
+          amilus_en: custom?.amilus_en ?? "",
+        };
+      });
+
+      return c.json({ ayahs });
+    } catch (err) {
+      if (isD1QuotaError(err)) {
+        const bucketIds = Array.from(
+          new Set(keyMeta.map((m) => getPreviewBucketForSurah(m.surahNumber)))
+        );
+        const shardResults = await Promise.all(
+          bucketIds.map((bId) =>
+            fetchWorkerAssetJson<StaticAyahPreviewMap>(c, `/data/previews/${bId}.json`, true)
+          )
+        );
+        const mergedPreviews: StaticAyahPreviewMap = Object.assign(
+          {},
+          ...shardResults.filter((s): s is StaticAyahPreviewMap => s !== null)
+        );
+        const customRows = await customRowsPromise.catch(() => []);
+        const customByKey = new Map<string, { amilus_bn?: string; amilus_en?: string }>();
+        for (const row of customRows) {
+          const entry = customByKey.get(row.verse_key) ?? {};
+          if (row.source_slug === "amilus_bn") entry.amilus_bn = row.translation_text;
+          if (row.source_slug === "amilus_en") entry.amilus_en = row.translation_text;
+          customByKey.set(row.verse_key, entry);
+        }
+        const ayahs = keyMeta
+          .map((m) => {
+            const p = mergedPreviews[m.verseKey];
+            if (!p) return null;
+            const liveCustom = customByKey.get(m.verseKey);
+            return {
+              verse_key: m.verseKey,
+              surah_number: m.surahNumber,
+              ayah_number: m.ayahNumber,
+              arabic_text: p.a,
+              translation_bn: p.b,
+              translation_en: p.e,
+              amilus_bn: liveCustom?.amilus_bn ?? p.cb ?? "",
+              amilus_en: liveCustom?.amilus_en ?? p.ce ?? "",
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null);
+        return c.json({ ayahs });
+      }
+      throw err;
     }
-
-    const ayahs = ayahRows.results.map((row) => {
-      const custom = customByKey.get(row.verse_key);
-      return {
-        ...row,
-        amilus_bn: custom?.amilus_bn ?? "",
-        amilus_en: custom?.amilus_en ?? "",
-      };
-    });
-
-    return c.json({ ayahs });
   })
 );

@@ -1,5 +1,6 @@
 import { isMissingTableError } from "./quran-hydrator";
 import type { HybridDb } from "./hybrid-db";
+import { syncQuranOverlaysFromD1ToPostgres } from "./quran-overlay-hybrid";
 import { SUPABASE_SCHEMA_STATEMENTS, SUPABASE_SEQUENCE_TABLES } from "./supabase-schema";
 
 const HYBRID_TABLES = [
@@ -44,6 +45,7 @@ export async function syncDynamicTablesFromD1ToSupabase(
 ): Promise<{
   migrated: Record<string, number>;
   supabaseCounts: Record<string, number>;
+  quranOverlay: Awaited<ReturnType<typeof syncQuranOverlaysFromD1ToPostgres>>;
 }> {
   await bootstrapSupabaseSchema(pgDb);
   const migrated: Record<string, number> = {};
@@ -457,8 +459,35 @@ export async function syncDynamicTablesFromD1ToSupabase(
     );
   }
 
-  const supabaseCounts = await collectTableCountsPg(pgDb);
-  return { migrated, supabaseCounts };
+  const [quranOverlay, supabaseCounts] = await Promise.all([
+    syncQuranOverlaysFromD1ToPostgres(d1, pgDb, { ensureSchema: false }),
+    collectTableCountsPg(pgDb),
+  ]);
+  return { migrated, supabaseCounts, quranOverlay };
+}
+
+async function collectOverlayCounts(
+  pgDb: HybridDb
+): Promise<Record<string, number>> {
+  const overlayTables = [
+    "translation_sources",
+    "quran_surah_overlay_flags",
+    "quran_custom_translations",
+    "quran_edited_surahs",
+    "quran_edited_ayahs",
+    "quran_edited_translations",
+    "quran_edited_words",
+  ] as const;
+  const counts: Record<string, number> = {};
+  for (const tbl of overlayTables) {
+    try {
+      const row = await pgDb.first<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${tbl}`);
+      counts[tbl] = Number(row?.cnt ?? 0);
+    } catch {
+      counts[tbl] = -1;
+    }
+  }
+  return counts;
 }
 
 async function collectTableCountsPg(db: HybridDb): Promise<Record<string, number>> {
@@ -481,6 +510,7 @@ export async function getHybridParityStatus(
   mode: "hybrid(d1+supabase)" | "d1-only";
   d1Counts: Record<string, number>;
   communityCounts: Record<string, number>;
+  quranOverlayCounts: Record<string, number>;
 }> {
   const d1Counts: Record<string, number> = {};
   for (const tbl of HYBRID_TABLES) {
@@ -492,10 +522,16 @@ export async function getHybridParityStatus(
     }
   }
 
-  const communityCounts = await collectTableCountsPg(communityDb);
+  const [communityCounts, quranOverlayCounts] = await Promise.all([
+    collectTableCountsPg(communityDb),
+    communityDb.isPostgres
+      ? collectOverlayCounts(communityDb)
+      : Promise.resolve({} as Record<string, number>),
+  ]);
   return {
     mode: communityDb.isPostgres ? "hybrid(d1+supabase)" : "d1-only",
     d1Counts,
     communityCounts,
+    quranOverlayCounts,
   };
 }
