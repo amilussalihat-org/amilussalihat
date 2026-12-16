@@ -554,18 +554,33 @@ export function Header() {
             )}
           </div>
 
-          {/* Mobile Topbar Right: Login / Logout */}
+          {/* Mobile Topbar Right: Language Toggle + Login / Logout */}
           <div className="flex lg:hidden items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onTouchStart={prefetchTranslator}
+              onClick={toggleLang}
+              aria-label={lang === "bn" ? "Switch to English" : "Switch to Bengali"}
+              title={lang === "bn" ? "Switch to English" : "বাংলায় পরিবর্তন করুন"}
+              data-testid="mobile-lang-toggle"
+              className={`h-9 gap-1 px-2 text-xs font-bold whitespace-nowrap shrink-0 ${darkBarControlClass}`}
+            >
+              <Languages className="h-3.5 w-3.5 shrink-0 text-[#E0CEBA]" />
+              <span>{lang === "bn" ? "BN" : "EN"}</span>
+            </button>
+
             {user ? (
               <div className="flex items-center gap-1.5" data-testid="mobile-topbar-auth-group">
                 <Link
                   to="/profile"
                   aria-label={t("প্রোফাইল ও পার্সোনাল সেটিংস", "My Profile & Personal Settings")}
                   title={`${user.full_name} (${user.role})`}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E0CEBA]/40 bg-white/[0.10] px-2.5 text-xs font-semibold text-[#E0CEBA]"
+                  className="inline-flex h-9 items-center gap-1 rounded-xl border border-[#E0CEBA]/40 bg-white/[0.10] px-2 text-xs font-semibold text-[#E0CEBA]"
                 >
                   <UserCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  <span className="max-w-[78px] truncate">{user.full_name.split(" ")[0]}</span>
+                  <span className="max-w-[60px] sm:max-w-[78px] truncate">
+                    {user.full_name.split(" ")[0]}
+                  </span>
                 </Link>
                 <button
                   type="button"
@@ -614,18 +629,35 @@ export function Header() {
             <span className="font-bengali">{theme === "dark" ? t("ডার্ক", "Dark") : t("লাইট", "Light")}</span>
           </button>
 
-          <button
-            type="button"
-            onTouchStart={prefetchTranslator}
-            onClick={toggleLang}
-            aria-label={lang === "bn" ? "Switch to English" : "Switch to Bengali"}
-            title={lang === "bn" ? "Switch to English" : "বাংলায় পরিবর্তন করুন"}
-            data-testid="mobile-lang-toggle"
-            className="inline-flex h-8 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-bold text-white/90 hover:bg-white/10 hover:text-[#E0CEBA] transition-colors cursor-pointer"
+          <Link
+            to="/quran"
+            onClick={() => {
+              setMobileOpen(false);
+              setMobileSettingsOpen(false);
+            }}
+            aria-label={t("কুরআন", "Quran")}
+            title={t("কুরআন ও সুরা তালিকা", "Al-Quran & Surahs")}
+            aria-current={
+              location.pathname === "/quran" || location.pathname.startsWith("/surah/")
+                ? "page"
+                : undefined
+            }
+            data-testid="mobile-quran-link"
+            className={`inline-flex h-8 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold transition-colors ${
+              location.pathname === "/quran" || location.pathname.startsWith("/surah/")
+                ? "bg-[#E0CEBA] text-[#000000]"
+                : "text-white/90 hover:bg-white/10 hover:text-[#E0CEBA]"
+            }`}
           >
-            <Languages className="h-3.5 w-3.5 shrink-0 text-[#E0CEBA]" />
-            <span>{lang === "bn" ? "BN" : "EN"}</span>
-          </button>
+            <BookOpen
+              className={`h-3.5 w-3.5 shrink-0 ${
+                location.pathname === "/quran" || location.pathname.startsWith("/surah/")
+                  ? ""
+                  : "text-[#E0CEBA]"
+              }`}
+            />
+            <span className="font-bengali">{t("কুরআন", "Quran")}</span>
+          </Link>
 
           <Link
             to="/articles"
