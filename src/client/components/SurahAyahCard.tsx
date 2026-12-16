@@ -500,7 +500,7 @@ function SurahAyahCardInner({
     <article
       id={`ayah-${ayah.ayah_number}`}
       data-testid={`ayah-card-${ayah.ayah_number}`}
-      className={`scroll-mt-44 lg:scroll-mt-36 rounded-3xl border bg-[var(--bg-surface)] p-4 sm:p-6 transition-all shadow-xs ${
+      className={`scroll-mt-44 lg:scroll-mt-36 rounded-3xl border bg-[var(--bg-surface)] p-3 sm:p-6 transition-all shadow-xs ${
         isPlayingThis
           ? "border-emerald-600 ring-2 ring-emerald-600/25 dark:border-[#E0CEBA] dark:ring-[#E0CEBA]/25"
           : isHighlighted
@@ -797,8 +797,8 @@ function SurahAyahCardInner({
 
         {/* 3. Interactive Word-by-Word Breakdown (After Full Arabic & Transliteration) */}
         {showWordByWord && hasWords && (
-          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/55 p-3.5 sm:p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/55 p-2 sm:p-4">
+            <div className="mb-2.5 sm:mb-3 flex flex-wrap items-center justify-between gap-2 px-1 sm:px-0">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900 dark:text-[#E0CEBA]">
                 <BookOpen className="h-3.5 w-3.5 shrink-0" />
                 <span className="font-bengali">{t("শব্দে শব্দে অনুবাদ", "Word-by-Word")}</span>
@@ -813,7 +813,7 @@ function SurahAyahCardInner({
             ) : (
               <div
                 data-testid={`wbw-grid-${ayah.ayah_number}`}
-                className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:justify-start"
+                className="flex flex-wrap gap-1.5 sm:gap-2.5 justify-start"
                 dir="rtl"
               >
                 {ayah.words!.map((word) => {
@@ -845,7 +845,7 @@ function SurahAyahCardInner({
                         "এই শব্দ ও এর রুট কুরআনের কোন কোন আয়াতে আছে দেখুন",
                         "Click to find all Quran Ayahs containing this word & its root"
                       )}
-                      className={`group relative flex w-full sm:w-auto sm:min-w-[116px] sm:max-w-[180px] flex-col items-center justify-center rounded-2xl border px-3 pt-7 pb-3 text-center transition-all duration-200 cursor-pointer ${
+                      className={`group relative flex w-auto min-w-[66px] max-w-[172px] grow sm:grow-0 sm:min-w-[116px] sm:max-w-[180px] flex-col items-center justify-center rounded-xl sm:rounded-2xl border px-2 pt-5 pb-2 sm:px-3 sm:pt-7 sm:pb-3 text-center transition-all duration-200 cursor-pointer ${
                         isActiveWord
                           ? "quran-word-active"
                           : "border-[var(--border-soft)] bg-[var(--bg-surface)] hover:border-emerald-600/50 dark:hover:border-white/45 hover:shadow-sm"
@@ -862,13 +862,13 @@ function SurahAyahCardInner({
                           title={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
                           aria-label={t("শব্দের উচ্চারণ শুনুন", "Play word audio")}
                           data-testid={`wbw-speaker-${ayah.ayah_number}-${word.word_position}`}
-                          className={`absolute top-1.5 right-1.5 rounded-full p-1 transition-colors cursor-pointer ${
+                          className={`absolute top-1 right-1 sm:top-1.5 sm:right-1.5 rounded-full p-0.5 sm:p-1 transition-colors cursor-pointer ${
                             isSpeakingThisWord
                               ? "bg-blue-600/15 text-blue-700 dark:bg-sky-400/20 dark:text-sky-300 animate-pulse"
                               : "text-emerald-700/75 hover:bg-emerald-700/12 hover:text-emerald-800 dark:text-[#E0CEBA]/75 dark:hover:bg-white/15 dark:hover:text-[#E0CEBA]"
                           }`}
                         >
-                          <Volume2 className="h-3.5 w-3.5" />
+                          <Volume2 className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                         </button>
                       )}
 
@@ -973,18 +973,18 @@ function SurahAyahCardInner({
 
                 {/* End-of-Ayah Ornamental Medallion */}
                 <div
-                  className="flex flex-col items-center justify-center px-3 py-2 text-center select-none"
+                  className="flex flex-col items-center justify-center px-2 py-1.5 sm:px-3 sm:py-2 text-center select-none"
                   dir="ltr"
                 >
                   <button
                     type="button"
                     onClick={() => onTogglePlayAyah(ayah.ayah_number)}
                     title={t("আয়াত শুনুন", "Play Ayah")}
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-emerald-700/30 bg-emerald-700/10 font-arabic text-sm font-bold text-emerald-900 hover:bg-emerald-700/20 dark:border-[#E0CEBA]/35 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
+                    className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-emerald-700/30 bg-emerald-700/10 font-arabic text-xs sm:text-sm font-bold text-emerald-900 hover:bg-emerald-700/20 dark:border-[#E0CEBA]/35 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
                   >
                     ﴿{toArabicIndicDigits(ayah.ayah_number)}﴾
                   </button>
-                  <span className="mt-1 font-bengali text-[11px] font-medium text-[var(--text-secondary)]">
+                  <span className="mt-1 font-bengali text-[10px] sm:text-[11px] font-medium text-[var(--text-secondary)]">
                     {t("আয়াত", "Ayah")} {localizeDigits(ayah.ayah_number, lang)}
                   </span>
                 </div>
