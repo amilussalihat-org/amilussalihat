@@ -9,15 +9,17 @@ on:
 jobs:
   verify-and-deploy:
     runs-on: ubuntu-latest
-    name: Test, Migrate D1, Build & Deploy
+    name: Typecheck, Test, Build & Deploy
+    env:
+      HAS_CLOUDFLARE_CREDS: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
           cache: "npm"
 
       - name: Install dependencies
@@ -28,20 +30,32 @@ jobs:
           npm run typecheck
           npm test
 
+      - name: Build Frontend & Worker Bundle
+        run: npm run build
+
       - name: Apply Cloudflare D1 Migrations (Remote)
+        if: env.HAS_CLOUDFLARE_CREDS == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          npx wrangler d1 migrations apply DB --remote --yes
+          npx wrangler d1 migrations apply DB --remote --force
           node scripts/ensure-full-quran-d1.mjs --remote
 
-      - name: Build Frontend & Worker Bundle
-        run: npm run build
-
-      - name: Deploy to Cloudflare Workers (amilussalihat.amilussalihat-org.workers.dev)
+      - name: Deploy to Cloudflare Workers
+        if: env.HAS_CLOUDFLARE_CREDS == 'true'
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy
+
+      - name: Skip Remote Deploy (Cloudflare Secrets Not Configured)
+        if: env.HAS_CLOUDFLARE_CREDS != 'true'
+        run: |
+          echo "Cloudflare remote D1 migration & deploy skipped: CLOUDFLARE_API_TOKEN and/or CLOUDFLARE_ACCOUNT_ID secrets are not configured in GitHub repository settings."
+          {
+            echo "### CI Verification Passed"
+            echo "- Typecheck, Vitest suite, and production build succeeded."
+            echo "- Remote D1 migration and Worker deploy were skipped because \`CLOUDFLARE_API_TOKEN\` / \`CLOUDFLARE_ACCOUNT_ID\` GitHub Actions secrets are not configured (production deploys are handled via local Wrangler CLI)."
+          } >> "$GITHUB_STEP_SUMMARY"
