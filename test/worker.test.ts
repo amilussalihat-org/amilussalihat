@@ -1,6 +1,6 @@
 import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   autoFormatCleanHtml,
   buildAutoExcerpt,
@@ -2428,6 +2428,107 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       expect(res.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
       expect(res.headers.get("Permissions-Policy")).toContain("geolocation=()");
       expect(res.headers.get("Content-Security-Policy")).toBe(csp);
+    }
+  });
+
+  it("fails over cleanly from blocked GTX to dict-chrome-ex and Workers AI without poisoning cache", async () => {
+    const {
+      splitHtmlIntoBlocks,
+      splitTextIntoBlocks,
+    } = await import("../src/shared/translation-chunks");
+    const { SUPABASE_SCHEMA_STATEMENTS } = await import("../src/worker/lib/supabase-schema");
+    const { translateBatchBnToEn } = await import("../src/worker/lib/translator");
+
+    expect(
+      SUPABASE_SCHEMA_STATEMENTS.some((s) => s.includes("CREATE TABLE IF NOT EXISTS translation_cache"))
+    ).toBe(true);
+
+    const longHtml = Array.from(
+      { length: 45 },
+      (_, idx) => `<p>অনুচ্ছেদ ${idx + 1}: পবিত্র কুরআনের শিক্ষা ও সমাজকল্যাণমূলক কাজের বিশদ বর্ণনা।</p>`
+    ).join("");
+    const htmlBlocks = splitHtmlIntoBlocks(longHtml, 400);
+    expect(htmlBlocks.length).toBeGreaterThan(3);
+    expect(htmlBlocks.join("")).toBe(longHtml);
+
+    const longMd = Array.from(
+      { length: 40 },
+      (_, idx) => `## অধ্যায় ${idx + 1}\nএটি একটি বিস্তারিত কুরআনিক আলোচনা ও রেফারেন্স।`
+    ).join("\n");
+    const mdBlocks = splitTextIntoBlocks(longMd, 400);
+    expect(mdBlocks.length).toBeGreaterThan(3);
+    expect(mdBlocks.join("\n")).toBe(longMd);
+
+    const originalFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      if (url.includes("translate.googleapis.com")) {
+        return new Response("Too Many Requests", { status: 429 });
+      }
+      if (url.includes("clients5.google.com/translate_a/t")) {
+        const bodyText = typeof init?.body === "string" ? init.body : "";
+        const q = decodeURIComponent(new URLSearchParams(bodyText).get("q") ?? "");
+        const mapped = q
+          .split("\n")
+          .map((line) => {
+            if (line.includes("কবর ও বারযাখ")) return "The Grave and Barzakh";
+            if (line.includes("বৈপরীত্য")) return "Contradiction";
+            if (line.includes("সহীহ মুসলিম")) return "Sahih Muslim <7305> Study";
+            return "Translated Text";
+          })
+          .join("\n");
+        return new Response(JSON.stringify([mapped]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return originalFetch(input as RequestInfo, init);
+    });
+
+    try {
+      const out = await translateBatchBnToEn([
+        { text: "কবর ও বারযাখ", format: "text" },
+        { text: "বৈপরীত্য", format: "text" },
+        {
+          text: `<div class="article-card-box"><p>সহীহ মুসলিম&nbsp;<strong>গবেষণা</strong></p></div>`,
+          format: "html",
+        },
+      ]);
+
+      expect(out[0]).toBe("The Grave and Barzakh");
+      expect(out[1]).toBe("Contradiction");
+      expect(out[2]).toContain('<div class="article-card-box">');
+      expect(out[2]).toContain("&lt;7305&gt;");
+      expect(out[2]).not.toMatch(/[\u0980-\u09FF]/);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    // Verify Workers AI fallback when both Google endpoints fail
+    const fetchFailSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      if (
+        url.includes("translate.googleapis.com") ||
+        url.includes("clients5.google.com") ||
+        url.includes("mymemory.translated.net")
+      ) {
+        return new Response("Blocked", { status: 429 });
+      }
+      return originalFetch(input as RequestInfo);
+    });
+
+    try {
+      const mockAi = {
+        run: vi.fn(async () => ({ translated_text: "Workers AI English Fallback" })),
+      } as unknown as Ai;
+      const aiOut = await translateBatchBnToEn(
+        [{ text: "নতুন এআই পরীক্ষামূলক অনুবাদ", format: "text" }],
+        { env: { AI: mockAi } }
+      );
+      expect(aiOut[0]).toBe("Workers AI English Fallback");
+      expect(mockAi.run).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchFailSpy.mockRestore();
     }
   });
 });

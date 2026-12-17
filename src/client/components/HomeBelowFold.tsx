@@ -22,6 +22,7 @@ import {
   instantTranslateBnToEnCached,
   localizeDigits,
   translateSurahNameBnToEnCached,
+  useTranslationVersion,
 } from "../lib/translate-runtime";
 
 const DAILY_PRESETS = [10, 20, 30, 50, 100];
@@ -94,6 +95,7 @@ export function HomeBelowFold({
   articles: Article[];
   lastRead: { surah: number; ayah: number; name: string; nameEn?: string } | null;
 }) {
+  useTranslationVersion();
   const [dailyAmount, setDailyAmount] = useState(30);
   const [batch2Ready, setBatch2Ready] = useState(false);
 

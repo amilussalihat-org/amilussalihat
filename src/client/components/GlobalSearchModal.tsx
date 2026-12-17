@@ -9,7 +9,7 @@ import {
 } from "../../shared/arabic-normalize";
 import { useApp } from "../context/AppContext";
 import { apiFetch, fetchStaticJson } from "../lib/api";
-import { instantTranslateBnToEnCached } from "../lib/translate-runtime";
+import { instantTranslateBnToEnCached, useTranslationVersion } from "../lib/translate-runtime";
 
 export function GlobalSearchModal({
   open,
@@ -18,6 +18,7 @@ export function GlobalSearchModal({
   open: boolean;
   onClose: () => void;
 }) {
+  useTranslationVersion();
   const { lang, t } = useApp();
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResult, setSearchResult] = useState<QuranSearchResult | null>(null);
@@ -278,11 +279,15 @@ export function GlobalSearchModal({
                         </div>
                         <div className="text-xs text-[var(--text-secondary)] line-clamp-1">
                           {lang === "en" ? instantTranslateBnToEnCached(art.category) : art.category}
-                          {art.title && art.title !== art.title_bn
-                            ? ` — ${lang === "en" ? art.title_bn : art.title}`
-                            : art.excerpt
-                              ? ` — ${lang === "en" ? instantTranslateBnToEnCached(art.excerpt) : art.excerpt}`
-                              : ""}
+                          {lang === "en"
+                            ? art.excerpt
+                              ? ` — ${instantTranslateBnToEnCached(art.excerpt)}`
+                              : ""
+                            : art.title && art.title !== art.title_bn
+                              ? ` — ${art.title}`
+                              : art.excerpt
+                                ? ` — ${art.excerpt}`
+                                : ""}
                         </div>
                       </button>
                     ))}

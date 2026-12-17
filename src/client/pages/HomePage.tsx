@@ -464,7 +464,7 @@ export function HomePage() {
 
           {quickError && (
             <p className="mt-3 rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:border dark:border-white/30 dark:bg-white/10 dark:text-[#E0CEBA]">
-              {quickError}
+              {lang === "en" ? instantTranslateBnToEnCached(quickError) : quickError}
             </p>
           )}
 

@@ -16,7 +16,10 @@ export function ActivityCard({
   const { lang, t } = useApp();
   const [expanded, setExpanded] = useState(false);
 
-  const title = lang === "en" ? activity.title_en || instantTranslateBnToEnCached(activity.title_bn) : activity.title_bn;
+  const title =
+    lang === "en"
+      ? instantTranslateBnToEnCached(activity.title_en || activity.title_bn)
+      : activity.title_bn;
   const summary = lang === "en" ? instantTranslateBnToEnCached(activity.summary_bn) : activity.summary_bn;
   const quranVerse =
     lang === "en" ? instantTranslateBnToEnCached(activity.quran_verse_bn) : activity.quran_verse_bn;

@@ -675,6 +675,13 @@ communityRoutes.get("/notifications", async (c) => {
       const isEdit = Date.parse(updatedIso) - Date.parse(publishedIso) > 5 * 60 * 1000;
       const autoExcerpt = a.excerpt?.trim() || buildAutoExcerpt(a.content);
 
+      const authorEn =
+        !a.author_name || a.author_name === "আমিলুস সালিহাত সম্পাদকীয়"
+          ? "Amilus Salihat Editorial"
+          : a.author_name === "আমিলুস সালিহাত"
+            ? "Amilus Salihat"
+            : a.author_name;
+
       postItems.push({
         id: `article:${a.slug}`,
         kind: "post",
@@ -682,7 +689,7 @@ communityRoutes.get("/notifications", async (c) => {
         title_bn: a.title_bn?.trim() || a.title,
         title_en: a.title?.trim() || a.title_bn,
         subtitle_bn: `${a.category || "প্রবন্ধ"} • ${a.author_name || "আমিলুস সালিহাত"}`,
-        subtitle_en: `${a.category || "Article"} • ${a.author_name || "Amilus Salihat"}`,
+        subtitle_en: `${a.category || "Article"} • ${authorEn}`,
         excerpt_bn: truncateExcerpt(autoExcerpt),
         excerpt_en: truncateExcerpt(autoExcerpt),
         url: `/articles/${encodeURIComponent(a.slug)}`,
@@ -907,6 +914,18 @@ communityRoutes.post("/translate", async (c) => {
     return c.json({ error: "Translation batch payload too large." }, 400);
   }
 
-  const translations = await translateBatchBnToEn(parsed.data.items);
+  let waitUntil: ((p: Promise<unknown>) => void) | undefined;
+  try {
+    const ctx = c.executionCtx;
+    waitUntil = (p) => ctx.waitUntil(p.catch(() => {}));
+  } catch {
+    waitUntil = undefined;
+  }
+
+  const translations = await translateBatchBnToEn(parsed.data.items, {
+    env: c.env,
+    db: getCommunityDb(c),
+    waitUntil,
+  });
   return c.json({ translations });
 });

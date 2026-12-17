@@ -64,6 +64,27 @@ import {
   clearPostgresOverlayIsolateCache,
   syncSurahOverlayToSupabaseIfEnabled,
 } from "../lib/quran-overlay-hybrid";
+import { warmArticleTranslations } from "../lib/translator";
+
+function scheduleArticleTranslationWarmup(
+  c: Context<AppEnv>,
+  article: (Omit<Article, "tags"> & { tags: string[] }) | null
+): void {
+  if (!article || article.is_published !== 1) return;
+  try {
+    const ctx = c.executionCtx;
+    const db = getCommunityDb(c);
+    ctx.waitUntil(
+      warmArticleTranslations(article, {
+        env: c.env,
+        db,
+        waitUntil: (p) => ctx.waitUntil(p.catch(() => {})),
+      }).catch(() => {})
+    );
+  } catch {
+    // Outside Worker ExecutionContext (e.g., local test harness)
+  }
+}
 
 export const adminRoutes = new Hono<AppEnv>();
 
@@ -1025,9 +1046,11 @@ adminRoutes.post("/articles", async (c) => {
 
     await upsertArticleTaxonomies(db, category, parsedTags);
     const article = await db.first<Article>("SELECT * FROM articles WHERE id = ?", [newId]);
+    const normalized = article ? normalizeArticleRecord(article) : null;
 
     await purgeArticlesCache(c, article?.slug);
-    return c.json({ article: article ? normalizeArticleRecord(article) : null }, 201);
+    scheduleArticleTranslationWarmup(c, normalized);
+    return c.json({ article: normalized }, 201);
   } catch (err) {
     if (isD1QuotaError(err)) {
       return c.json(
@@ -1123,12 +1146,14 @@ adminRoutes.put("/articles/:id", async (c) => {
 
     await upsertArticleTaxonomies(db, category, parsedTags);
     const article = await db.first<Article>("SELECT * FROM articles WHERE id = ?", [articleId]);
+    const normalized = article ? normalizeArticleRecord(article) : null;
 
     await purgeArticlesCache(c, existing.slug);
     if (nextSlug !== existing.slug) {
       await purgeArticlesCache(c, nextSlug);
     }
-    return c.json({ article: article ? normalizeArticleRecord(article) : null });
+    scheduleArticleTranslationWarmup(c, normalized);
+    return c.json({ article: normalized });
   } catch (err) {
     if (isD1QuotaError(err)) {
       return c.json(
@@ -1169,8 +1194,10 @@ adminRoutes.patch("/articles/:id/publish", async (c) => {
     return c.json({ error: "Article not found." }, 404);
   }
 
+  const normalized = normalizeArticleRecord(article);
   await purgeArticlesCache(c, article.slug);
-  return c.json({ article: normalizeArticleRecord(article) });
+  scheduleArticleTranslationWarmup(c, normalized);
+  return c.json({ article: normalized });
 });
 
 adminRoutes.delete("/articles/:id", async (c) => {

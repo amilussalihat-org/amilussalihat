@@ -22,6 +22,9 @@ migrations_dir = "migrations"
 binding = "HYPERDRIVE"
 id = "bc671a6793cd44a3b357e7178de97d64"
 
+[ai]
+binding = "AI"
+
 [placement]
 mode = "smart"
 

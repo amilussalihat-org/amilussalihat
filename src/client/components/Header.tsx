@@ -401,8 +401,8 @@ export function Header() {
               }
               title={
                 lang === "bn"
-                  ? "Switch to English (Instant Auto-Translate)"
-                  : "বাংলা ভাষায় দেখুন"
+                  ? "Switch to English (ইংরেজিতে দেখুন)"
+                  : "Switch to Bengali (বাংলা ভাষায় দেখুন)"
               }
               data-testid="lang-toggle"
             >
@@ -561,7 +561,11 @@ export function Header() {
               onTouchStart={prefetchTranslator}
               onClick={toggleLang}
               aria-label={lang === "bn" ? "Switch to English" : "Switch to Bengali"}
-              title={lang === "bn" ? "Switch to English" : "বাংলায় পরিবর্তন করুন"}
+              title={
+                lang === "bn"
+                  ? "Switch to English (ইংরেজিতে দেখুন)"
+                  : "Switch to Bengali (বাংলায় পরিবর্তন করুন)"
+              }
               data-testid="mobile-lang-toggle"
               className={`h-9 gap-1 px-2 text-xs font-bold whitespace-nowrap shrink-0 ${darkBarControlClass}`}
             >

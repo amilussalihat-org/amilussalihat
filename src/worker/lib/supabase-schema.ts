@@ -320,6 +320,13 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE quran_edited_translations ENABLE ROW LEVEL SECURITY`,
   `ALTER TABLE quran_edited_words ENABLE ROW LEVEL SECURITY`,
   `ALTER TABLE quran_overlay_meta ENABLE ROW LEVEL SECURITY`,
+
+  `CREATE TABLE IF NOT EXISTS translation_cache (
+    cache_key TEXT PRIMARY KEY,
+    translated_text TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+  )`,
+  `ALTER TABLE translation_cache ENABLE ROW LEVEL SECURITY`,
 ];
 
 export const SUPABASE_SEQUENCE_TABLES: readonly string[] = [

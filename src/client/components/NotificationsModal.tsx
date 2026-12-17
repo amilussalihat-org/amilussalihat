@@ -15,7 +15,11 @@ import {
 import type { NotificationsFeedResponse, SiteNotificationItem } from "../../shared/types";
 import { bengaliDigitsToAscii, toBengaliDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
-import { instantTranslateBnToEnCached, useTranslationVersion } from "../lib/translate-runtime";
+import {
+  instantTranslateBnToEnCached,
+  instantTranslateDelimitedBnToEnCached,
+  useTranslationVersion,
+} from "../lib/translate-runtime";
 
 function localizeDigits(value: string | number, lang: "bn" | "en"): string {
   const raw = String(value);
@@ -347,7 +351,8 @@ export function NotificationsModal({
               const rawSubtitle = lang === "en" ? item.subtitle_en || item.subtitle_bn : item.subtitle_bn || item.subtitle_en;
               const excerpt = lang === "en" ? instantTranslateBnToEnCached(rawExcerpt) : rawExcerpt;
               const title = lang === "en" ? instantTranslateBnToEnCached(rawTitle) : rawTitle;
-              const subtitle = lang === "en" ? instantTranslateBnToEnCached(rawSubtitle) : rawSubtitle;
+              const subtitle =
+                lang === "en" ? instantTranslateDelimitedBnToEnCached(rawSubtitle) : rawSubtitle;
 
               return (
                 <Link

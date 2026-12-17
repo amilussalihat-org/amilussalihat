@@ -51,7 +51,7 @@ export function FundCard({
         </div>
 
         <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)] leading-snug">
-          {lang === "en" ? fund.title_en || instantTranslateBnToEnCached(fund.title_bn) : fund.title_bn}
+          {lang === "en" ? instantTranslateBnToEnCached(fund.title_en || fund.title_bn) : fund.title_bn}
         </h3>
         {lang !== "en" && fund.title_en && (
           <p className="text-[11px] font-medium text-[var(--text-secondary)]">
@@ -61,7 +61,7 @@ export function FundCard({
 
         <p className="font-bengali text-sm text-[var(--text-secondary)] leading-relaxed line-clamp-3">
           {lang === "en"
-            ? fund.description_en || instantTranslateBnToEnCached(fund.description_bn)
+            ? instantTranslateBnToEnCached(fund.description_en || fund.description_bn)
             : fund.description_bn}
         </p>
 
