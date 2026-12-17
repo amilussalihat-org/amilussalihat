@@ -1,9 +1,20 @@
 import type { Context } from "hono";
 import type { AyahWord, Surah, TranslationSource } from "../../shared/types";
+import { mergeSurahWithOverlay, type StaticSurahBundle } from "../../shared/quran-overlay";
 import type { AppEnv } from "./auth";
 import { isD1QuotaError } from "./comments";
-import { getCommunityDb, type HybridDb, isHybridPostgresEnabled } from "./hybrid-db";
 import {
+  getCommunityDb,
+  type HybridDb,
+  isHybridPostgresEnabled,
+  isPgAvailabilityError,
+  isPgCircuitOpen,
+  markPgUnhealthy,
+} from "./hybrid-db";
+import {
+  type AyahFtsSourceRow,
+  AYAH_FTS_SOURCE_SELECT,
+  buildAyahFtsSearchText,
   isMissingTableError,
   loadActiveTranslationSources,
   loadCustomTranslationsByVerseKeys,
@@ -57,6 +68,7 @@ interface OverlayMetaRow extends QuranStatsSnapshot {
 
 const PG_META_VERIFY_TTL_MS = 6 * 60 * 60 * 1000;
 const PG_ISOLATE_CACHE_TTL_MS = 60 * 60 * 1000;
+const PG_SEARCH_VERIFY_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_STATIC_MEMO_BYTES = 600_000;
 const staticAssetMemo = new Map<string, { data: unknown; expiresAt: number }>();
 
@@ -107,6 +119,8 @@ export async function getStaticSurahIndex(
 
 let pgOverlayMetaVerifiedAt = 0;
 let pgOverlayInitPromise: Promise<boolean> | null = null;
+let pgSearchVerifiedAt = 0;
+let pgSearchSeedPromise: Promise<void> | null = null;
 let pgIsolateSources: { sources: TranslationSource[]; expiresAt: number } | null = null;
 let pgIsolateFlags: { flags: Map<number, SurahOverlayFlagRow>; expiresAt: number } | null = null;
 let pgIsolateStats: { stats: QuranStatsSnapshot; expiresAt: number } | null = null;
@@ -114,6 +128,7 @@ let pgIsolateEditedSurahs: { surahs: Map<number, Surah>; expiresAt: number } | n
 
 export function clearPostgresOverlayIsolateCache(): void {
   pgOverlayMetaVerifiedAt = 0;
+  pgSearchVerifiedAt = 0;
   pgIsolateSources = null;
   pgIsolateFlags = null;
   pgIsolateStats = null;
@@ -840,7 +855,7 @@ export async function syncSurahOverlayToSupabaseIfEnabled(
   c: Context<AppEnv>,
   surahNumber?: number
 ): Promise<void> {
-  if (!isHybridPostgresEnabled(c.env)) return;
+  if (!isHybridPostgresEnabled(c.env) || isPgCircuitOpen()) return;
   try {
     const pgDb = getCommunityDb(c);
     if (!pgDb.isPostgres) return;
@@ -849,6 +864,9 @@ export async function syncSurahOverlayToSupabaseIfEnabled(
       surahNumber,
       ensureSchema: false,
     });
+    if (surahNumber) {
+      await syncSurahSearchRowsToPostgres(c.env.DB, pgDb, surahNumber).catch(() => {});
+    }
   } catch (err) {
     console.warn("Incremental Supabase Quran overlay sync warning:", err);
   }
@@ -912,7 +930,7 @@ export async function ensureQuranOverlayPostgresReady(
 }
 
 function getPgDbIfHybrid(c: Context<AppEnv>): HybridDb | null {
-  if (!isHybridPostgresEnabled(c.env)) return null;
+  if (!isHybridPostgresEnabled(c.env) || isPgCircuitOpen()) return null;
   const db = getCommunityDb(c);
   return db.isPostgres ? db : null;
 }
@@ -923,15 +941,20 @@ export async function hybridLoadTranslationSources(c: Context<AppEnv>): Promise<
     if (pgIsolateSources && Date.now() < pgIsolateSources.expiresAt) {
       return pgIsolateSources.sources;
     }
-    const rows = await pgDb.all<TranslationSource>(
-      `SELECT slug, external_resource_id, language, name_bn, name_en,
-              author_bn, author_en, is_default, is_active, sort_order
-       FROM translation_sources
-       WHERE is_active = 1
-       ORDER BY language ASC, sort_order ASC, slug ASC`
-    );
-    pgIsolateSources = { sources: rows, expiresAt: Date.now() + PG_ISOLATE_CACHE_TTL_MS };
-    return rows;
+    try {
+      const rows = await pgDb.all<TranslationSource>(
+        `SELECT slug, external_resource_id, language, name_bn, name_en,
+                author_bn, author_en, is_default, is_active, sort_order
+         FROM translation_sources
+         WHERE is_active = 1
+         ORDER BY language ASC, sort_order ASC, slug ASC`
+      );
+      pgIsolateSources = { sources: rows, expiresAt: Date.now() + PG_ISOLATE_CACHE_TTL_MS };
+      return rows;
+    } catch (err) {
+      if (!isPgAvailabilityError(err)) throw err;
+      markPgUnhealthy();
+    }
   }
 
   return loadActiveTranslationSources(c.env.DB);
@@ -943,13 +966,18 @@ export async function hybridLoadQuranStats(c: Context<AppEnv>): Promise<QuranSta
     if (pgIsolateStats && Date.now() < pgIsolateStats.expiresAt) {
       return pgIsolateStats.stats;
     }
-    const row = await pgDb.first<QuranStatsSnapshot>(
-      `SELECT total_surahs, loaded_surahs, total_ayahs, total_translations, total_words
-       FROM quran_overlay_meta WHERE id = 1`
-    );
-    if (row && row.total_ayahs > 0) {
-      pgIsolateStats = { stats: row, expiresAt: Date.now() + PG_ISOLATE_CACHE_TTL_MS };
-      return row;
+    try {
+      const row = await pgDb.first<QuranStatsSnapshot>(
+        `SELECT total_surahs, loaded_surahs, total_ayahs, total_translations, total_words
+         FROM quran_overlay_meta WHERE id = 1`
+      );
+      if (row && row.total_ayahs > 0) {
+        pgIsolateStats = { stats: row, expiresAt: Date.now() + PG_ISOLATE_CACHE_TTL_MS };
+        return row;
+      }
+    } catch (err) {
+      if (!isPgAvailabilityError(err)) throw err;
+      markPgUnhealthy();
     }
   }
 
@@ -964,14 +992,19 @@ export async function hybridLoadOverlayFlagsMap(
     if (pgIsolateFlags && Date.now() < pgIsolateFlags.expiresAt) {
       return pgIsolateFlags.flags;
     }
-    const rows = await pgDb.all<SurahOverlayFlagRow>(
-      `SELECT surah_number, has_custom_translations, has_edited_ayahs, has_full_edits
-       FROM quran_surah_overlay_flags`
-    );
-    const map = new Map<number, SurahOverlayFlagRow>();
-    for (const r of rows) map.set(r.surah_number, r);
-    pgIsolateFlags = { flags: map, expiresAt: Date.now() + PG_ISOLATE_CACHE_TTL_MS };
-    return map;
+    try {
+      const rows = await pgDb.all<SurahOverlayFlagRow>(
+        `SELECT surah_number, has_custom_translations, has_edited_ayahs, has_full_edits
+         FROM quran_surah_overlay_flags`
+      );
+      const map = new Map<number, SurahOverlayFlagRow>();
+      for (const r of rows) map.set(r.surah_number, r);
+      pgIsolateFlags = { flags: map, expiresAt: Date.now() + PG_ISOLATE_CACHE_TTL_MS };
+      return map;
+    } catch (err) {
+      if (!isPgAvailabilityError(err)) throw err;
+      markPgUnhealthy();
+    }
   }
 
   try {
@@ -990,17 +1023,22 @@ export async function hybridLoadEditedSurahMetaMap(
     if (pgIsolateEditedSurahs && Date.now() < pgIsolateEditedSurahs.expiresAt) {
       return pgIsolateEditedSurahs.surahs;
     }
-    const rows = await pgDb.all<Surah>(
-      `SELECT surah_number, name_arabic, name_simple, name_english, name_bengali,
-              revelation_place, revelation_order, bismillah_pre, ayah_count, summary_bn, summary_en, updated_at
-       FROM quran_edited_surahs`
-    );
-    const map = new Map<number, Surah>();
-    for (const r of rows) {
-      map.set(r.surah_number, { ...r, id: r.surah_number });
+    try {
+      const rows = await pgDb.all<Surah>(
+        `SELECT surah_number, name_arabic, name_simple, name_english, name_bengali,
+                revelation_place, revelation_order, bismillah_pre, ayah_count, summary_bn, summary_en, updated_at
+         FROM quran_edited_surahs`
+      );
+      const map = new Map<number, Surah>();
+      for (const r of rows) {
+        map.set(r.surah_number, { ...r, id: r.surah_number });
+      }
+      pgIsolateEditedSurahs = { surahs: map, expiresAt: Date.now() + PG_ISOLATE_CACHE_TTL_MS };
+      return map;
+    } catch (err) {
+      if (!isPgAvailabilityError(err)) throw err;
+      markPgUnhealthy();
     }
-    pgIsolateEditedSurahs = { surahs: map, expiresAt: Date.now() + PG_ISOLATE_CACHE_TTL_MS };
-    return map;
   }
 
   return null;
@@ -1013,99 +1051,104 @@ export async function hybridLoadSurahOverlay(
 ): Promise<SurahOverlayPayload> {
   const pgDb = getPgDbIfHybrid(c);
   if (pgDb && (await ensureQuranOverlayPostgresReady(c.env.DB, pgDb))) {
-    const [flagsMap, translationSources, editedSurahMap] = await Promise.all([
-      hybridLoadOverlayFlagsMap(c),
-      hybridLoadTranslationSources(c),
-      hybridLoadEditedSurahMetaMap(c),
-    ]);
+    try {
+      const [flagsMap, translationSources, editedSurahMap] = await Promise.all([
+        hybridLoadOverlayFlagsMap(c),
+        hybridLoadTranslationSources(c),
+        hybridLoadEditedSurahMetaMap(c),
+      ]);
 
-    const flag = flagsMap?.get(surahNumber);
-    const editedSurah = editedSurahMap?.get(surahNumber) ?? null;
-    const surah = editedSurah ?? options.staticSurah ?? null;
+      const flag = flagsMap?.get(surahNumber);
+      const editedSurah = editedSurahMap?.get(surahNumber) ?? null;
+      const surah = editedSurah ?? options.staticSurah ?? null;
 
-    if (!flag) {
+      if (!flag) {
+        return {
+          surah,
+          translation_sources: translationSources,
+          custom_translations: [],
+          edited_ayahs: [],
+          edited_words: null,
+          has_full_edits: false,
+        };
+      }
+
+      const hasFullEdits = flag.has_full_edits === 1;
+      const [customRows, editedTransRows, editedAyahs, editedWords] = await Promise.all([
+        flag.has_custom_translations === 1
+          ? pgDb.all<{
+              ayah_number: number;
+              source_slug: string;
+              language: "bn" | "en";
+              translation_text: string;
+            }>(
+              `SELECT ayah_number, source_slug, language, translation_text
+               FROM quran_custom_translations
+               WHERE surah_number = ?
+               ORDER BY ayah_number ASC`,
+              [surahNumber]
+            )
+          : Promise.resolve([]),
+        hasFullEdits
+          ? pgDb.all<{
+              ayah_number: number;
+              source_slug: string;
+              language: "bn" | "en";
+              translation_text: string;
+            }>(
+              `SELECT ayah_number, source_slug, language, translation_text
+               FROM quran_edited_translations
+               WHERE surah_number = ?
+               ORDER BY ayah_number ASC`,
+              [surahNumber]
+            )
+          : Promise.resolve([]),
+        flag.has_edited_ayahs === 1 || hasFullEdits
+          ? pgDb.all<EditedAyahOverlayRow>(
+              `SELECT id, ayah_number, arabic_text, transliteration, transliteration_bn,
+                      translation_bn, translation_en, tafsir_note_bn, tafsir_note_en, updated_at
+               FROM quran_edited_ayahs
+               WHERE surah_number = ?
+               ORDER BY ayah_number ASC`,
+              [surahNumber]
+            )
+          : Promise.resolve([]),
+        hasFullEdits
+          ? pgDb.all<AyahWord>(
+              `SELECT id, ayah_id, surah_number, ayah_number, word_position,
+                      arabic_word, transliteration, transliteration_bn,
+                      meaning_bn, meaning_en, audio_url, updated_at
+               FROM quran_edited_words
+               WHERE surah_number = ?
+               ORDER BY ayah_number ASC, word_position ASC`,
+              [surahNumber]
+            )
+          : Promise.resolve(null),
+      ]);
+
+      const mergedTransMap = new Map<
+        string,
+        { ayah_number: number; source_slug: string; language: "bn" | "en"; translation_text: string }
+      >();
+      for (const row of editedTransRows) {
+        mergedTransMap.set(`${row.ayah_number}:${row.source_slug}`, row);
+      }
+      for (const row of customRows) {
+        mergedTransMap.set(`${row.ayah_number}:${row.source_slug}`, row);
+      }
+
       return {
         surah,
         translation_sources: translationSources,
-        custom_translations: [],
-        edited_ayahs: [],
-        edited_words: null,
-        has_full_edits: false,
+        custom_translations: Array.from(mergedTransMap.values()),
+        edited_ayahs: editedAyahs,
+        edited_words: editedWords && editedWords.length > 0 ? editedWords : null,
+        has_full_edits: hasFullEdits,
       };
+    } catch (err) {
+      if (!isPgAvailabilityError(err)) throw err;
+      markPgUnhealthy();
     }
-
-    const hasFullEdits = flag.has_full_edits === 1;
-    const [customRows, editedTransRows, editedAyahs, editedWords] = await Promise.all([
-      flag.has_custom_translations === 1
-        ? pgDb.all<{
-            ayah_number: number;
-            source_slug: string;
-            language: "bn" | "en";
-            translation_text: string;
-          }>(
-            `SELECT ayah_number, source_slug, language, translation_text
-             FROM quran_custom_translations
-             WHERE surah_number = ?
-             ORDER BY ayah_number ASC`,
-            [surahNumber]
-          )
-        : Promise.resolve([]),
-      hasFullEdits
-        ? pgDb.all<{
-            ayah_number: number;
-            source_slug: string;
-            language: "bn" | "en";
-            translation_text: string;
-          }>(
-            `SELECT ayah_number, source_slug, language, translation_text
-             FROM quran_edited_translations
-             WHERE surah_number = ?
-             ORDER BY ayah_number ASC`,
-            [surahNumber]
-          )
-        : Promise.resolve([]),
-      flag.has_edited_ayahs === 1 || hasFullEdits
-        ? pgDb.all<EditedAyahOverlayRow>(
-            `SELECT id, ayah_number, arabic_text, transliteration, transliteration_bn,
-                    translation_bn, translation_en, tafsir_note_bn, tafsir_note_en, updated_at
-             FROM quran_edited_ayahs
-             WHERE surah_number = ?
-             ORDER BY ayah_number ASC`,
-            [surahNumber]
-          )
-        : Promise.resolve([]),
-      hasFullEdits
-        ? pgDb.all<AyahWord>(
-            `SELECT id, ayah_id, surah_number, ayah_number, word_position,
-                    arabic_word, transliteration, transliteration_bn,
-                    meaning_bn, meaning_en, audio_url, updated_at
-             FROM quran_edited_words
-             WHERE surah_number = ?
-             ORDER BY ayah_number ASC, word_position ASC`,
-            [surahNumber]
-          )
-        : Promise.resolve(null),
-    ]);
-
-    const mergedTransMap = new Map<
-      string,
-      { ayah_number: number; source_slug: string; language: "bn" | "en"; translation_text: string }
-    >();
-    for (const row of editedTransRows) {
-      mergedTransMap.set(`${row.ayah_number}:${row.source_slug}`, row);
-    }
-    for (const row of customRows) {
-      mergedTransMap.set(`${row.ayah_number}:${row.source_slug}`, row);
-    }
-
-    return {
-      surah,
-      translation_sources: translationSources,
-      custom_translations: Array.from(mergedTransMap.values()),
-      edited_ayahs: editedAyahs,
-      edited_words: editedWords && editedWords.length > 0 ? editedWords : null,
-      has_full_edits: hasFullEdits,
-    };
   }
 
   try {
@@ -1132,13 +1175,18 @@ export async function hybridLoadCustomTranslationsByVerseKeys(
   if (verseKeys.length === 0) return [];
   const pgDb = getPgDbIfHybrid(c);
   if (pgDb && (await ensureQuranOverlayPostgresReady(c.env.DB, pgDb))) {
-    const placeholders = verseKeys.map(() => "?").join(", ");
-    return pgDb.all<{ verse_key: string; source_slug: string; translation_text: string }>(
-      `SELECT verse_key, source_slug, translation_text
-       FROM quran_custom_translations
-       WHERE verse_key IN (${placeholders})`,
-      verseKeys
-    );
+    try {
+      const placeholders = verseKeys.map(() => "?").join(", ");
+      return await pgDb.all<{ verse_key: string; source_slug: string; translation_text: string }>(
+        `SELECT verse_key, source_slug, translation_text
+         FROM quran_custom_translations
+         WHERE verse_key IN (${placeholders})`,
+        verseKeys
+      );
+    } catch (err) {
+      if (!isPgAvailabilityError(err)) throw err;
+      markPgUnhealthy();
+    }
   }
 
   try {
@@ -1157,38 +1205,37 @@ export async function hybridLoadNotificationAyahUpdates(c: Context<AppEnv>): Pro
 }> {
   const pgDb = getPgDbIfHybrid(c);
   if (pgDb && (await ensureQuranOverlayPostgresReady(c.env.DB, pgDb))) {
-    const [customTransRows, recentTransRows, editedAyahRows, sources] = await Promise.all([
-      pgDb
-        .all<NotificationTransRow>(
+    try {
+      const [customTransRows, recentTransRows, editedAyahRows, sources] = await Promise.all([
+        pgDb.all<NotificationTransRow>(
           `SELECT surah_number, ayah_number, verse_key, source_slug, language, translation_text, updated_at
            FROM quran_custom_translations
            WHERE TRIM(translation_text) <> ''
            ORDER BY updated_at DESC
            LIMIT 80`
-        )
-        .catch(() => []),
-      pgDb
-        .all<NotificationTransRow>(
+        ),
+        pgDb.all<NotificationTransRow>(
           `SELECT surah_number, ayah_number, verse_key, source_slug, language, translation_text, updated_at
            FROM quran_edited_translations
            WHERE TRIM(translation_text) <> ''
            ORDER BY updated_at DESC
            LIMIT 80`
-        )
-        .catch(() => []),
-      pgDb
-        .all<NotificationAyahRow>(
+        ),
+        pgDb.all<NotificationAyahRow>(
           `SELECT surah_number, ayah_number, verse_key, translation_bn, translation_en,
                   tafsir_note_bn, tafsir_note_en, updated_at
            FROM quran_edited_ayahs
            ORDER BY updated_at DESC
            LIMIT 50`
-        )
-        .catch(() => []),
-      hybridLoadTranslationSources(c).catch(() => []),
-    ]);
+        ),
+        hybridLoadTranslationSources(c).catch(() => []),
+      ]);
 
-    return { customTransRows, recentTransRows, editedAyahRows, sources };
+      return { customTransRows, recentTransRows, editedAyahRows, sources };
+    } catch (err) {
+      if (!isPgAvailabilityError(err)) throw err;
+      markPgUnhealthy();
+    }
   }
 
   const d1 = c.env.DB;
@@ -1254,4 +1301,434 @@ export async function hybridLoadNotificationAyahUpdates(c: Context<AppEnv>): Pro
     .slice(0, 50);
 
   return { customTransRows, recentTransRows, editedAyahRows, sources };
+}
+
+async function ensurePgQuranSearchSchema(pgDb: HybridDb): Promise<void> {
+  await pgDb.run(
+    `CREATE TABLE IF NOT EXISTS quran_ayah_search (
+       ayah_id INTEGER PRIMARY KEY,
+       surah_number INTEGER NOT NULL,
+       ayah_number INTEGER NOT NULL,
+       verse_key TEXT NOT NULL UNIQUE,
+       arabic_text TEXT NOT NULL,
+       transliteration TEXT NOT NULL DEFAULT '',
+       transliteration_bn TEXT NOT NULL DEFAULT '',
+       translation_bn TEXT NOT NULL DEFAULT '',
+       translation_en TEXT NOT NULL DEFAULT '',
+       search_text TEXT NOT NULL DEFAULT '',
+       updated_at TEXT NOT NULL DEFAULT ''
+     )`
+  );
+  await pgDb.run(
+    `CREATE INDEX IF NOT EXISTS idx_pg_quran_search_surah ON quran_ayah_search(surah_number, ayah_number)`
+  );
+  await pgDb.run(`CREATE EXTENSION IF NOT EXISTS pg_trgm`).catch(() => {});
+  await pgDb
+    .run(
+      `CREATE INDEX IF NOT EXISTS idx_pg_quran_search_trgm ON quran_ayah_search USING gin (search_text gin_trgm_ops)`
+    )
+    .catch(() => {});
+  await pgDb.run(`ALTER TABLE quran_ayah_search ENABLE ROW LEVEL SECURITY`).catch(() => {});
+}
+
+export async function syncSurahSearchRowsToPostgres(
+  d1: D1Database,
+  pgDb: HybridDb,
+  surahNumber: number
+): Promise<number> {
+  if (!pgDb.isPostgres) return 0;
+  await ensurePgQuranSearchSchema(pgDb);
+
+  const { results } = await d1
+    .prepare(
+      `${AYAH_FTS_SOURCE_SELECT.replace("FROM ayahs a", "FROM ayahs a")} WHERE a.surah_number = ?`
+    )
+    .bind(surahNumber)
+    .all<AyahFtsSourceRow & { surah_number?: number; ayah_number?: number; updated_at?: string }>()
+    .catch(() => ({ results: [] }));
+
+  const { results: metaRows } = await d1
+    .prepare(
+      `SELECT id, surah_number, ayah_number, verse_key, arabic_text, transliteration, transliteration_bn,
+              translation_bn, translation_en, updated_at
+       FROM ayahs WHERE surah_number = ? ORDER BY ayah_number ASC`
+    )
+    .bind(surahNumber)
+    .all<{
+      id: number;
+      surah_number: number;
+      ayah_number: number;
+      verse_key: string;
+      arabic_text: string;
+      transliteration: string;
+      transliteration_bn: string;
+      translation_bn: string;
+      translation_en: string;
+      updated_at: string;
+    }>()
+    .catch(() => ({ results: [] }));
+
+  if (metaRows.length === 0) return 0;
+  const ftsById = new Map(results.map((r) => [r.id, r]));
+
+  const batchRows = metaRows.map((a) => {
+    const ftsRow = ftsById.get(a.id) ?? {
+      id: a.id,
+      verse_key: a.verse_key,
+      arabic_text: a.arabic_text,
+      transliteration: a.transliteration,
+      transliteration_bn: a.transliteration_bn,
+      translation_bn: a.translation_bn,
+      translation_en: a.translation_en,
+      extra_translations: "",
+      words_arabic: "",
+      words_text: "",
+    };
+    return [
+      a.id,
+      a.surah_number,
+      a.ayah_number,
+      a.verse_key,
+      a.arabic_text,
+      a.transliteration ?? "",
+      a.transliteration_bn ?? "",
+      a.translation_bn ?? "",
+      a.translation_en ?? "",
+      buildAyahFtsSearchText(ftsRow),
+      a.updated_at ?? "",
+    ];
+  });
+
+  await batchUpsertPostgres(
+    pgDb,
+    `INSERT INTO quran_ayah_search (
+       ayah_id, surah_number, ayah_number, verse_key, arabic_text,
+       transliteration, transliteration_bn, translation_bn, translation_en,
+       search_text, updated_at
+     )`,
+    `ON CONFLICT (ayah_id) DO UPDATE SET
+       surah_number = excluded.surah_number,
+       ayah_number = excluded.ayah_number,
+       verse_key = excluded.verse_key,
+       arabic_text = excluded.arabic_text,
+       transliteration = excluded.transliteration,
+       transliteration_bn = excluded.transliteration_bn,
+       translation_bn = excluded.translation_bn,
+       translation_en = excluded.translation_en,
+       search_text = excluded.search_text,
+       updated_at = excluded.updated_at`,
+    11,
+    batchRows,
+    60
+  );
+  return batchRows.length;
+}
+
+export async function seedPgQuranSearchFromAssets(
+  c: Context<AppEnv>,
+  pgDb: HybridDb
+): Promise<number> {
+  if (!pgDb.isPostgres || !c.env.ASSETS) return 0;
+  await ensurePgQuranSearchSchema(pgDb);
+
+  const [flagRows, sourceRows, editedSurahRows] = await Promise.all([
+    pgDb
+      .all<SurahOverlayFlagRow>(
+        `SELECT surah_number, has_custom_translations, has_edited_ayahs, has_full_edits
+         FROM quran_surah_overlay_flags`
+      )
+      .catch(() => []),
+    pgDb
+      .all<TranslationSource>(
+        `SELECT slug, external_resource_id, language, name_bn, name_en,
+                author_bn, author_en, is_default, is_active, sort_order
+         FROM translation_sources WHERE is_active = 1`
+      )
+      .catch(() => []),
+    pgDb
+      .all<Surah>(
+        `SELECT surah_number, name_arabic, name_simple, name_english, name_bengali,
+                revelation_place, revelation_order, bismillah_pre, ayah_count, summary_bn, summary_en, updated_at
+         FROM quran_edited_surahs`
+      )
+      .catch(() => []),
+  ]);
+
+  const flagsMap = new Map(flagRows.map((f) => [f.surah_number, f]));
+  const editedSurahMap = new Map(editedSurahRows.map((s) => [s.surah_number, { ...s, id: s.surah_number }]));
+
+  let totalUpserted = 0;
+  for (let surahNumber = 1; surahNumber <= 114; surahNumber++) {
+    const bundle = await fetchWorkerAssetJson<StaticSurahBundle>(
+      c,
+      `/data/surahs/${surahNumber}.json`
+    );
+    if (!bundle?.surah || !Array.isArray(bundle.ayahs)) continue;
+
+    const flag = flagsMap.get(surahNumber);
+    let ayahs = bundle.ayahs;
+    if (flag) {
+      const hasFullEdits = flag.has_full_edits === 1;
+      const [customRows, editedTransRows, editedAyahs, editedWords] = await Promise.all([
+        flag.has_custom_translations === 1
+          ? pgDb
+              .all<{
+                ayah_number: number;
+                source_slug: string;
+                language: "bn" | "en";
+                translation_text: string;
+              }>(
+                `SELECT ayah_number, source_slug, language, translation_text
+                 FROM quran_custom_translations WHERE surah_number = ?`,
+                [surahNumber]
+              )
+              .catch(() => [])
+          : Promise.resolve([]),
+        hasFullEdits
+          ? pgDb
+              .all<{
+                ayah_number: number;
+                source_slug: string;
+                language: "bn" | "en";
+                translation_text: string;
+              }>(
+                `SELECT ayah_number, source_slug, language, translation_text
+                 FROM quran_edited_translations WHERE surah_number = ?`,
+                [surahNumber]
+              )
+              .catch(() => [])
+          : Promise.resolve([]),
+        flag.has_edited_ayahs === 1 || hasFullEdits
+          ? pgDb
+              .all<EditedAyahOverlayRow>(
+                `SELECT id, ayah_number, arabic_text, transliteration, transliteration_bn,
+                        translation_bn, translation_en, tafsir_note_bn, tafsir_note_en, updated_at
+                 FROM quran_edited_ayahs WHERE surah_number = ?`,
+                [surahNumber]
+              )
+              .catch(() => [])
+          : Promise.resolve([]),
+        hasFullEdits
+          ? pgDb
+              .all<AyahWord>(
+                `SELECT id, ayah_id, surah_number, ayah_number, word_position,
+                        arabic_word, transliteration, transliteration_bn,
+                        meaning_bn, meaning_en, audio_url, updated_at
+                 FROM quran_edited_words WHERE surah_number = ?`,
+                [surahNumber]
+              )
+              .catch(() => [])
+          : Promise.resolve(null),
+      ]);
+
+      const mergedTrans = new Map<
+        string,
+        { ayah_number: number; source_slug: string; language: "bn" | "en"; translation_text: string }
+      >();
+      for (const r of editedTransRows) mergedTrans.set(`${r.ayah_number}:${r.source_slug}`, r);
+      for (const r of customRows) mergedTrans.set(`${r.ayah_number}:${r.source_slug}`, r);
+
+      ayahs = mergeSurahWithOverlay(bundle, {
+        surah: editedSurahMap.get(surahNumber) ?? bundle.surah,
+        translation_sources: sourceRows,
+        custom_translations: Array.from(mergedTrans.values()),
+        edited_ayahs: editedAyahs,
+        edited_words: editedWords && editedWords.length > 0 ? editedWords : null,
+        has_full_edits: hasFullEdits,
+      }).ayahs;
+    }
+
+    const rows = ayahs.map((a) => {
+      const words = Array.isArray(a.words) ? a.words : [];
+      const translations = Array.isArray(a.translations) ? a.translations : [];
+      const searchText = buildAyahFtsSearchText({
+        id: a.id,
+        verse_key: a.verse_key,
+        arabic_text: a.arabic_text,
+        transliteration: a.transliteration ?? "",
+        transliteration_bn: a.transliteration_bn ?? "",
+        translation_bn: a.translation_bn ?? "",
+        translation_en: a.translation_en ?? "",
+        extra_translations: translations.map((t) => t.translation_text).join(" "),
+        words_arabic: words.map((w) => w.arabic_word).join(" "),
+        words_text: words.map((w) => `${w.arabic_word} ${w.meaning_bn} ${w.meaning_en}`).join(" "),
+      });
+      return [
+        a.id,
+        a.surah_number,
+        a.ayah_number,
+        a.verse_key,
+        a.arabic_text,
+        a.transliteration ?? "",
+        a.transliteration_bn ?? "",
+        a.translation_bn ?? "",
+        a.translation_en ?? "",
+        searchText,
+        a.updated_at ?? "",
+      ];
+    });
+
+    await batchUpsertPostgres(
+      pgDb,
+      `INSERT INTO quran_ayah_search (
+         ayah_id, surah_number, ayah_number, verse_key, arabic_text,
+         transliteration, transliteration_bn, translation_bn, translation_en,
+         search_text, updated_at
+       )`,
+      `ON CONFLICT (ayah_id) DO UPDATE SET
+         surah_number = excluded.surah_number,
+         ayah_number = excluded.ayah_number,
+         verse_key = excluded.verse_key,
+         arabic_text = excluded.arabic_text,
+         transliteration = excluded.transliteration,
+         transliteration_bn = excluded.transliteration_bn,
+         translation_bn = excluded.translation_bn,
+         translation_en = excluded.translation_en,
+         search_text = excluded.search_text,
+         updated_at = excluded.updated_at`,
+      11,
+      rows,
+      80
+    );
+    totalUpserted += rows.length;
+  }
+
+  pgSearchVerifiedAt = Date.now();
+  return totalUpserted;
+}
+
+async function ensurePgQuranSearchReady(
+  c: Context<AppEnv>,
+  pgDb: HybridDb
+): Promise<boolean> {
+  if (Date.now() - pgSearchVerifiedAt < PG_SEARCH_VERIFY_TTL_MS) {
+    return true;
+  }
+  try {
+    const row = await pgDb
+      .first<{ ok: number }>(`SELECT 1 AS ok FROM quran_ayah_search LIMIT 1`)
+      .catch((err) => {
+        if (isPgMissingTableError(err)) return null;
+        throw err;
+      });
+    if (row?.ok === 1) {
+      pgSearchVerifiedAt = Date.now();
+      return true;
+    }
+
+    if (!pgSearchSeedPromise && c.env.ASSETS) {
+      try {
+        const ctx = c.executionCtx;
+        const { openHyperdrivePostgresDirect } = await import("./hybrid-db");
+        const directPg = openHyperdrivePostgresDirect(c.env);
+        if (directPg) {
+          pgSearchSeedPromise = seedPgQuranSearchFromAssets(c, directPg)
+            .then(() => undefined)
+            .catch(() => undefined)
+            .finally(async () => {
+              pgSearchSeedPromise = null;
+              await directPg.close().catch(() => {});
+            });
+          ctx.waitUntil(pgSearchSeedPromise);
+        }
+      } catch {
+        // Skip background seed outside Workers ExecutionContext
+      }
+    }
+    return false;
+  } catch (err) {
+    if (isPgAvailabilityError(err)) {
+      markPgUnhealthy();
+    }
+    return false;
+  }
+}
+
+export async function hybridSearchAyahs(
+  c: Context<AppEnv>,
+  opts: {
+    rawQuery: string;
+    isArabicQuery: boolean;
+    ftsTokens: string[];
+    shortTokens: string[];
+    ftsPhrase: string;
+  }
+): Promise<unknown[] | null> {
+  const pgDb = getPgDbIfHybrid(c);
+  if (!pgDb || !(await ensurePgQuranSearchReady(c, pgDb))) {
+    return null;
+  }
+
+  try {
+    const runPgSearchWhere = async (whereSql: string, binds: string[]) => {
+      const rows = await pgDb.all<{
+        ayah_id: number;
+        surah_number: number;
+        ayah_number: number;
+        verse_key: string;
+        arabic_text: string;
+        transliteration: string;
+        transliteration_bn: string;
+        translation_bn: string;
+        translation_en: string;
+        updated_at: string;
+      }>(
+        `SELECT ayah_id AS id, surah_number, ayah_number, verse_key, arabic_text,
+                transliteration, transliteration_bn, translation_bn, translation_en, updated_at
+         FROM quran_ayah_search
+         WHERE ${whereSql}
+         ORDER BY CASE WHEN verse_key = ? THEN 0 ELSE 1 END, surah_number ASC, ayah_number ASC
+         LIMIT 30`,
+        [...binds, opts.rawQuery]
+      );
+
+      const surahList = (await getStaticSurahIndex(c)) ?? [];
+      const surahByNum = new Map(surahList.map((s) => [s.surah_number, s]));
+      return rows.map((row) => {
+        const s = surahByNum.get(row.surah_number);
+        return {
+          ...row,
+          surah_name_simple: s?.name_simple ?? "",
+          surah_name_bengali: s?.name_bengali ?? "",
+          surah_name_arabic: s?.name_arabic ?? "",
+        };
+      });
+    };
+
+    if (opts.isArabicQuery) {
+      if (opts.ftsTokens.length > 0) {
+        const whereParts = [
+          ...opts.ftsTokens.map(() => "search_text ILIKE ?"),
+          ...opts.shortTokens.map(() => "(' ' || search_text || ' ') ILIKE ?"),
+        ];
+        const binds = [
+          ...opts.ftsTokens.map((t) => `%${t}%`),
+          ...opts.shortTokens.map((t) => `% ${t} %`),
+        ];
+        return await runPgSearchWhere(whereParts.join(" AND "), binds);
+      }
+      if (opts.shortTokens.length > 0) {
+        const exactRows = await runPgSearchWhere(
+          opts.shortTokens.map(() => "(' ' || search_text || ' ') ILIKE ?").join(" AND "),
+          opts.shortTokens.map((t) => `% ${t} %`)
+        );
+        if (exactRows.length > 0 || opts.shortTokens.length > 1) {
+          return exactRows;
+        }
+        return await runPgSearchWhere("search_text ILIKE ?", [
+          `%${opts.shortTokens[0].slice(0, 12)}%`,
+        ]);
+      }
+      return [];
+    }
+
+    if (opts.ftsPhrase.length < 3) {
+      return [];
+    }
+    return await runPgSearchWhere("search_text ILIKE ?", [`%${opts.ftsPhrase}%`]);
+  } catch (err) {
+    if (!isPgAvailabilityError(err)) throw err;
+    markPgUnhealthy();
+    return null;
+  }
 }

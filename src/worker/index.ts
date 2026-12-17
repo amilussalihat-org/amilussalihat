@@ -3,7 +3,7 @@ import { SECURITY_HEADERS } from "../shared/security-headers";
 import { type AppEnv, attachSessionMiddleware } from "./lib/auth";
 import { withEdgeCache } from "./lib/cache";
 import { isD1QuotaError } from "./lib/comments";
-import { closeRequestHybridDb, getCommunityDb } from "./lib/hybrid-db";
+import { closeRequestHybridDb, getCommunityDb, isHybridPostgresEnabled } from "./lib/hybrid-db";
 import { hybridLoadQuranStats } from "./lib/quran-overlay-hybrid";
 import { adminRoutes } from "./routes/admin";
 import { articleRoutes } from "./routes/articles";
@@ -92,8 +92,11 @@ app.get("/api/health", (c) =>
         app: c.env.APP_NAME,
         database: "connected",
         hybrid: {
+          primary: communityDb.isPostgres ? "supabase_postgres" : "d1",
+          secondary: "d1",
           d1: true,
           supabase_postgres: communityDb.isPostgres,
+          failover_active: isHybridPostgresEnabled(c.env) && !communityDb.isPostgres,
         },
         counts: {
           surahs: quranStats.total_surahs,

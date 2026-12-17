@@ -477,6 +477,7 @@ async function collectOverlayCounts(
     "quran_edited_ayahs",
     "quran_edited_translations",
     "quran_edited_words",
+    "quran_ayah_search",
   ] as const;
   const counts: Record<string, number> = {};
   for (const tbl of overlayTables) {

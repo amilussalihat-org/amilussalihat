@@ -327,6 +327,22 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     updated_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
   )`,
   `ALTER TABLE translation_cache ENABLE ROW LEVEL SECURITY`,
+
+  `CREATE TABLE IF NOT EXISTS quran_ayah_search (
+    ayah_id INTEGER PRIMARY KEY,
+    surah_number INTEGER NOT NULL,
+    ayah_number INTEGER NOT NULL,
+    verse_key TEXT NOT NULL UNIQUE,
+    arabic_text TEXT NOT NULL,
+    transliteration TEXT NOT NULL DEFAULT '',
+    transliteration_bn TEXT NOT NULL DEFAULT '',
+    translation_bn TEXT NOT NULL DEFAULT '',
+    translation_en TEXT NOT NULL DEFAULT '',
+    search_text TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_quran_search_surah ON quran_ayah_search(surah_number, ayah_number)`,
+  `ALTER TABLE quran_ayah_search ENABLE ROW LEVEL SECURITY`,
 ];
 
 export const SUPABASE_SEQUENCE_TABLES: readonly string[] = [

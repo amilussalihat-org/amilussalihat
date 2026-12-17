@@ -1180,7 +1180,7 @@ export async function loadSurahOverlayFromD1(
   };
 }
 
-interface AyahFtsSourceRow {
+export interface AyahFtsSourceRow {
   id: number;
   verse_key: string;
   arabic_text: string;
@@ -1193,7 +1193,7 @@ interface AyahFtsSourceRow {
   words_text: string;
 }
 
-const AYAH_FTS_SOURCE_SELECT = `
+export const AYAH_FTS_SOURCE_SELECT = `
   SELECT
     a.id,
     a.verse_key,
@@ -1208,7 +1208,7 @@ const AYAH_FTS_SOURCE_SELECT = `
   FROM ayahs a
 `;
 
-function buildAyahFtsSearchText(row: AyahFtsSourceRow): string {
+export function buildAyahFtsSearchText(row: AyahFtsSourceRow): string {
   const normalizedArabic = buildArabicSearchIndexForms(`${row.arabic_text} ${row.words_arabic}`);
   return [
     row.verse_key,

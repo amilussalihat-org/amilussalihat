@@ -13,6 +13,149 @@ export interface HybridDb {
   close(): Promise<void>;
 }
 
+const PG_CIRCUIT_COOLDOWN_MS = 30_000;
+let pgCircuitOpenUntil = 0;
+
+export function isPgCircuitOpen(): boolean {
+  return Date.now() < pgCircuitOpenUntil;
+}
+
+export function markPgUnhealthy(): void {
+  pgCircuitOpenUntil = Date.now() + PG_CIRCUIT_COOLDOWN_MS;
+}
+
+export function markPgHealthy(): void {
+  pgCircuitOpenUntil = 0;
+}
+
+export function resetPgCircuitForTests(): void {
+  pgCircuitOpenUntil = 0;
+}
+
+/**
+ * Distinguishes transient/infrastructure Postgres outages (fail over cleanly to D1 Secondary)
+ * from deterministic schema/data constraint errors (such as unique email/slug collisions).
+ */
+export function isPgAvailabilityError(err: unknown): boolean {
+  const errObj = err && typeof err === "object" ? (err as { code?: unknown; message?: unknown }) : null;
+  const code = typeof errObj?.code === "string" ? errObj.code.toUpperCase() : "";
+  // Deterministic application constraint / data errors must bubble up cleanly
+  if (
+    code === "23505" ||
+    code === "23502" ||
+    code === "23503" ||
+    code === "23514" ||
+    code === "22P02" ||
+    code === "22001"
+  ) {
+    return false;
+  }
+  if (
+    code.startsWith("08") || // Connection exception
+    code.startsWith("53") || // Insufficient resources (too many connections / disk / memory)
+    code.startsWith("57") || // Operator intervention / shutdown
+    code === "42P01" || // Undefined table during pre-bootstrap
+    code === "ECONNREFUSED" ||
+    code === "ECONNRESET" ||
+    code === "ETIMEDOUT" ||
+    code === "ENOTFOUND" ||
+    code === "CONNECTION_CLOSED" ||
+    code === "CONNECTION_ENDED" ||
+    code === "CONNECT_TIMEOUT"
+  ) {
+    return true;
+  }
+
+  const msg = (err instanceof Error ? err.message : String(err ?? "")).toLowerCase();
+  if (msg.includes("duplicate key") || msg.includes("unique constraint")) {
+    return false;
+  }
+  return (
+    msg.includes("econnrefused") ||
+    msg.includes("econnreset") ||
+    msg.includes("etimedout") ||
+    msg.includes("enotfound") ||
+    msg.includes("timeout") ||
+    msg.includes("timed out") ||
+    msg.includes("connection") ||
+    msg.includes("hyperdrive") ||
+    msg.includes("too many clients") ||
+    msg.includes("remaining connection slots") ||
+    msg.includes("terminating") ||
+    msg.includes("shutting down") ||
+    msg.includes("read-only") ||
+    msg.includes("does not exist") ||
+    msg.includes("42p01") ||
+    msg.includes("network") ||
+    msg.includes("fetch failed")
+  );
+}
+
+/**
+ * Translates PostgreSQL-flavored query fragments back into valid SQLite D1 SQL
+ * when failing over from Supabase Primary to D1 Secondary.
+ */
+export function normalizeSqlForD1(sql: string): string {
+  return sql
+    .replace(/\bILIKE\b/gi, "LIKE")
+    .replace(/\bGREATEST\s*\(/gi, "MAX(")
+    .replace(/\s+RETURNING\s+id\s*;?\s*$/i, "");
+}
+
+const MIRROR_SECONDARY_TABLES = new Set([
+  "members",
+  "member_bookmarks",
+  "subscribers",
+  "articles",
+  "article_taxonomies",
+  "article_comments",
+  "donation_funds",
+  "social_activities",
+  "donations",
+  "volunteers",
+  "site_settings",
+]);
+
+function extractSqlMutationTarget(sql: string): string | null {
+  const match = sql.match(
+    /^\s*(?:INSERT(?:\s+OR\s+(?:IGNORE|REPLACE))?\s+INTO|UPDATE|DELETE\s+FROM)\s+([a-zA-Z0-9_]+)/i
+  );
+  return match ? match[1].toLowerCase() : null;
+}
+
+function shouldMirrorMutationToSecondary(sql: string): boolean {
+  const table = extractSqlMutationTarget(sql);
+  return table !== null && MIRROR_SECONDARY_TABLES.has(table);
+}
+
+export function buildMirrorInsertWithId(
+  sql: string,
+  insertedId: number,
+  params: unknown[]
+): { sql: string; params: unknown[] } | null {
+  if (!Number.isInteger(insertedId) || insertedId <= 0) {
+    return { sql: normalizeSqlForD1(sql), params };
+  }
+  const cleanSql = normalizeSqlForD1(sql);
+  const match = cleanSql.match(
+    /^(\s*INSERT\s+INTO\s+[a-zA-Z0-9_]+\s*\()([^)]+)(\)\s*VALUES\s*\()([\s\S]*)$/i
+  );
+  if (!match) return { sql: cleanSql, params };
+
+  const [, prefix, colsRaw, valuesMid, rest] = match;
+  const colNames = colsRaw.split(",").map((c) => c.trim().toLowerCase());
+  if (colNames.includes("id")) {
+    return { sql: cleanSql, params };
+  }
+
+  const hasOnConflict = /\bON\s+CONFLICT\b/i.test(rest);
+  const insertPrefix = hasOnConflict ? prefix : prefix.replace(/INSERT\s+INTO/i, "INSERT OR IGNORE INTO");
+  return {
+    sql: `${insertPrefix}id, ${colsRaw}${valuesMid}?, ${rest}`,
+    params: [insertedId, ...params],
+  };
+}
+
 /**
  * Replaces unquoted SQLite `?` bind markers with PostgreSQL `$1`, `$2`, ... markers,
  * skipping any `?` inside single-quoted string literals (`'...'` with `''` escapes).
@@ -81,7 +224,7 @@ export function createPostgresClient(connectionString: string): Sql {
   }) as unknown as Sql;
 }
 
-class D1HybridDb implements HybridDb {
+export class D1HybridDb implements HybridDb {
   readonly isPostgres = false;
   readonly ilike = "LIKE" as const;
 
@@ -131,7 +274,7 @@ class D1HybridDb implements HybridDb {
   }
 }
 
-class PostgresHybridDb implements HybridDb {
+export class PostgresHybridDb implements HybridDb {
   readonly isPostgres = true;
   readonly ilike = "ILIKE" as const;
 
@@ -186,14 +329,183 @@ class PostgresHybridDb implements HybridDb {
 }
 
 /**
- * Returns a request-scoped HybridDb targeting Supabase PostgreSQL (via Hyperdrive)
- * in production, or D1 SQLite when running local/Vitest without Hyperdrive.
+ * Primary/Secondary HybridDb: routes all reads and writes to Supabase PostgreSQL Primary first,
+ * asynchronously replicates durable community mutations to D1 Secondary (in background waitUntil),
+ * and seamlessly fails over to D1 Secondary on transient Postgres connectivity/capacity errors.
+ */
+export class ResilientHybridDb implements HybridDb {
+  constructor(
+    private readonly primaryPg: HybridDb,
+    private readonly secondaryD1: HybridDb | null,
+    private readonly waitUntil?: (promise: Promise<unknown>) => void
+  ) {}
+
+  get isPostgres(): boolean {
+    return !isPgCircuitOpen();
+  }
+
+  get ilike(): "ILIKE" | "LIKE" {
+    return this.isPostgres ? "ILIKE" : "LIKE";
+  }
+
+  now(): string {
+    return new Date().toISOString();
+  }
+
+  maxExpr(a: string, b: string): string {
+    return this.isPostgres ? `GREATEST(${a}, ${b})` : `MAX(${a}, ${b})`;
+  }
+
+  private scheduleSecondaryMirror(taskFactory: () => Promise<unknown>): void {
+    if (!this.secondaryD1 || !this.waitUntil) return;
+    this.waitUntil(
+      taskFactory().catch(() => {
+        // Non-fatal: secondary replication never impacts primary Supabase response
+      })
+    );
+  }
+
+  async all<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+    if (!this.isPostgres && this.secondaryD1) {
+      return this.secondaryD1.all<T>(normalizeSqlForD1(sql), params);
+    }
+    try {
+      const res = await this.primaryPg.all<T>(sql, params);
+      markPgHealthy();
+      return res;
+    } catch (err) {
+      if (!this.secondaryD1 || !isPgAvailabilityError(err)) {
+        throw err;
+      }
+      markPgUnhealthy();
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          message: "supabase primary read failed; falling back to d1 secondary",
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      return this.secondaryD1.all<T>(normalizeSqlForD1(sql), params);
+    }
+  }
+
+  async first<T = Record<string, unknown>>(
+    sql: string,
+    params: unknown[] = []
+  ): Promise<T | null> {
+    if (!this.isPostgres && this.secondaryD1) {
+      return this.secondaryD1.first<T>(normalizeSqlForD1(sql), params);
+    }
+    try {
+      const res = await this.primaryPg.first<T>(sql, params);
+      markPgHealthy();
+      return res;
+    } catch (err) {
+      if (!this.secondaryD1 || !isPgAvailabilityError(err)) {
+        throw err;
+      }
+      markPgUnhealthy();
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          message: "supabase primary first() failed; falling back to d1 secondary",
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      return this.secondaryD1.first<T>(normalizeSqlForD1(sql), params);
+    }
+  }
+
+  async run(
+    sql: string,
+    params: unknown[] = []
+  ): Promise<{ changes: number; lastRowId: number | null }> {
+    if (!this.isPostgres && this.secondaryD1) {
+      return this.secondaryD1.run(normalizeSqlForD1(sql), params);
+    }
+    try {
+      const res = await this.primaryPg.run(sql, params);
+      markPgHealthy();
+      if (shouldMirrorMutationToSecondary(sql)) {
+        this.scheduleSecondaryMirror(() =>
+          this.secondaryD1!.run(normalizeSqlForD1(sql), params)
+        );
+      }
+      return res;
+    } catch (err) {
+      if (!this.secondaryD1 || !isPgAvailabilityError(err)) {
+        throw err;
+      }
+      markPgUnhealthy();
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          message: "supabase primary write failed; falling back to d1 secondary",
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      return this.secondaryD1.run(normalizeSqlForD1(sql), params);
+    }
+  }
+
+  async insertReturningId(sql: string, params: unknown[] = []): Promise<number> {
+    if (!this.isPostgres && this.secondaryD1) {
+      return this.secondaryD1.insertReturningId(normalizeSqlForD1(sql), params);
+    }
+    try {
+      const newId = await this.primaryPg.insertReturningId(sql, params);
+      markPgHealthy();
+      if (shouldMirrorMutationToSecondary(sql)) {
+        const mirrored = buildMirrorInsertWithId(sql, newId, params);
+        if (mirrored) {
+          this.scheduleSecondaryMirror(() =>
+            this.secondaryD1!.run(mirrored.sql, mirrored.params)
+          );
+        }
+      }
+      return newId;
+    } catch (err) {
+      if (!this.secondaryD1 || !isPgAvailabilityError(err)) {
+        throw err;
+      }
+      markPgUnhealthy();
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          message: "supabase primary insert failed; falling back to d1 secondary",
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      return this.secondaryD1.insertReturningId(normalizeSqlForD1(sql), params);
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.primaryPg.close();
+  }
+}
+
+function getSafeWaitUntil<E extends { Bindings: Env }>(
+  c: Context<E>
+): ((p: Promise<unknown>) => void) | undefined {
+  try {
+    const ctx = c.executionCtx;
+    return (p) => ctx.waitUntil(p.catch(() => {}));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Returns a request-scoped HybridDb with Supabase PostgreSQL as Primary (via Hyperdrive)
+ * and D1 SQLite as automatic Secondary failover + background replica, or D1 directly in local tests.
  */
 export function getCommunityDb<E extends { Bindings: Env; Variables: { hybridPgSql?: Sql | null } }>(
   c: Context<E>
 ): HybridDb {
+  const d1Db = new D1HybridDb(c.env.DB);
   if (!isHybridPostgresEnabled(c.env)) {
-    return new D1HybridDb(c.env.DB);
+    return d1Db;
   }
 
   let sqlClient = c.get("hybridPgSql");
@@ -201,17 +513,21 @@ export function getCommunityDb<E extends { Bindings: Env; Variables: { hybridPgS
     sqlClient = createPostgresClient(c.env.HYPERDRIVE.connectionString);
     c.set("hybridPgSql", sqlClient);
   }
-  return new PostgresHybridDb(sqlClient);
+  return new ResilientHybridDb(new PostgresHybridDb(sqlClient), d1Db, getSafeWaitUntil(c));
 }
 
 /**
  * Standalone HybridDb creator (caller must `await db.close()` in a `finally` block).
  */
 export function openStandaloneCommunityDb(env: Env): HybridDb {
+  const d1Db = new D1HybridDb(env.DB);
   if (!isHybridPostgresEnabled(env)) {
-    return new D1HybridDb(env.DB);
+    return d1Db;
   }
-  return new PostgresHybridDb(createPostgresClient(env.HYPERDRIVE.connectionString));
+  return new ResilientHybridDb(
+    new PostgresHybridDb(createPostgresClient(env.HYPERDRIVE.connectionString)),
+    d1Db
+  );
 }
 
 /**

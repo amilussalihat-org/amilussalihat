@@ -2594,4 +2594,148 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(shard2Xml).toContain("<loc>https://amilussalihat.org/surah/114?ayah=6</loc>");
     expect(shard2Xml).not.toContain("/surah/1?ayah=");
   });
+
+  it("uses Supabase Primary with non-blocking D1 Secondary write mirroring and automatic outage failover", async () => {
+    const {
+      ResilientHybridDb,
+      buildMirrorInsertWithId,
+      isPgAvailabilityError,
+      isPgCircuitOpen,
+      normalizeSqlForD1,
+      resetPgCircuitForTests,
+    } = await import("../src/worker/lib/hybrid-db");
+    const { SUPABASE_SCHEMA_STATEMENTS } = await import("../src/worker/lib/supabase-schema");
+
+    expect(
+      SUPABASE_SCHEMA_STATEMENTS.some((s) => s.includes("CREATE TABLE IF NOT EXISTS quran_ayah_search"))
+    ).toBe(true);
+
+    expect(
+      normalizeSqlForD1(
+        "UPDATE donation_funds SET raised_amount = GREATEST(0, raised_amount - ?) WHERE slug ILIKE ?"
+      )
+    ).toBe("UPDATE donation_funds SET raised_amount = MAX(0, raised_amount - ?) WHERE slug LIKE ?");
+
+    const mirroredInsert = buildMirrorInsertWithId(
+      "INSERT INTO articles (slug, title) VALUES (?, ?)",
+      77,
+      ["test-slug", "Test Title"]
+    );
+    expect(mirroredInsert?.sql).toBe("INSERT OR IGNORE INTO articles (id, slug, title) VALUES (?, ?, ?)");
+    expect(mirroredInsert?.params).toEqual([77, "test-slug", "Test Title"]);
+
+    expect(isPgAvailabilityError(Object.assign(new Error("duplicate key"), { code: "23505" }))).toBe(false);
+    expect(isPgAvailabilityError(Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }))).toBe(true);
+
+    resetPgCircuitForTests();
+
+    const pgCalls: string[] = [];
+    const d1Calls: string[] = [];
+    const pendingBg: Promise<unknown>[] = [];
+    let pgShouldFail = false;
+
+    const mockPg = {
+      isPostgres: true,
+      ilike: "ILIKE" as const,
+      now: () => new Date().toISOString(),
+      maxExpr: (a: string, b: string) => `GREATEST(${a}, ${b})`,
+      all: async <T = Record<string, unknown>>(sql: string) => {
+        pgCalls.push(sql);
+        if (pgShouldFail) {
+          throw Object.assign(new Error("Hyperdrive connection timeout"), { code: "ETIMEDOUT" });
+        }
+        return [{ source: "supabase" }] as unknown as T[];
+      },
+      first: async <T = Record<string, unknown>>(sql: string) => {
+        pgCalls.push(sql);
+        if (pgShouldFail) {
+          throw Object.assign(new Error("Hyperdrive connection timeout"), { code: "ETIMEDOUT" });
+        }
+        return { source: "supabase" } as unknown as T;
+      },
+      run: async (sql: string) => {
+        pgCalls.push(sql);
+        if (pgShouldFail) {
+          throw Object.assign(new Error("Hyperdrive connection timeout"), { code: "ETIMEDOUT" });
+        }
+        return { changes: 1, lastRowId: null };
+      },
+      insertReturningId: async (sql: string) => {
+        pgCalls.push(sql);
+        return 42;
+      },
+      close: async () => {},
+    };
+
+    const mockD1 = {
+      isPostgres: false,
+      ilike: "LIKE" as const,
+      now: () => new Date().toISOString(),
+      maxExpr: (a: string, b: string) => `MAX(${a}, ${b})`,
+      all: async <T = Record<string, unknown>>(sql: string) => {
+        d1Calls.push(sql);
+        return [{ source: "d1-secondary" }] as unknown as T[];
+      },
+      first: async <T = Record<string, unknown>>(sql: string) => {
+        d1Calls.push(sql);
+        return { source: "d1-secondary" } as unknown as T;
+      },
+      run: async (sql: string) => {
+        d1Calls.push(sql);
+        return { changes: 1, lastRowId: 42 };
+      },
+      insertReturningId: async (sql: string) => {
+        d1Calls.push(sql);
+        return 42;
+      },
+      close: async () => {},
+    };
+
+    const hybridDb = new ResilientHybridDb(mockPg, mockD1, (p) => pendingBg.push(p));
+
+    // 1. Healthy Primary serves reads without hitting D1 Secondary
+    const read1 = await hybridDb.all<{ source: string }>("SELECT * FROM articles WHERE title ILIKE ?", ["%x%"]);
+    expect(read1[0].source).toBe("supabase");
+    expect(d1Calls).toHaveLength(0);
+
+    // 2. Durable CMS write mirrors asynchronously to D1 Secondary with preserved ID, while cache-only writes stay off D1
+    const insertedId = await hybridDb.insertReturningId(
+      "INSERT INTO articles (slug, title) VALUES (?, ?)",
+      ["mirror-slug", "Mirror Title"]
+    );
+    expect(insertedId).toBe(42);
+    await hybridDb.run("INSERT INTO translation_cache (cache_key, translated_text) VALUES (?, ?)", ["k", "v"]);
+    await Promise.all(pendingBg);
+    expect(d1Calls.some((s) => s.includes("INSERT OR IGNORE INTO articles (id, slug, title)"))).toBe(true);
+    expect(d1Calls.some((s) => s.includes("translation_cache"))).toBe(false);
+
+    // 3. When Supabase Primary errors, ResilientHybridDb trips circuit breaker and serves seamlessly from D1 Secondary
+    pgShouldFail = true;
+    const d1FallbackRes = await hybridDb.all<{ source: string }>(
+      "SELECT * FROM articles WHERE title ILIKE ?",
+      ["%fallback%"]
+    );
+    expect(d1FallbackRes[0].source).toBe("d1-secondary");
+    expect(isPgCircuitOpen()).toBe(true);
+    expect(hybridDb.isPostgres).toBe(false);
+    expect(d1Calls[d1Calls.length - 1]).toContain("LIKE");
+
+    // 4. Deterministic unique constraint violation on Primary does NOT trip failover
+    resetPgCircuitForTests();
+    mockPg.run = async () => {
+      throw Object.assign(new Error("duplicate key value violates unique constraint"), { code: "23505" });
+    };
+    await expect(
+      hybridDb.run("INSERT INTO members (email) VALUES (?)", ["dup@example.com"])
+    ).rejects.toThrow("duplicate key");
+    expect(isPgCircuitOpen()).toBe(false);
+
+    const healthRes = await exports.default.fetch("http://example.com/api/health");
+    expect(healthRes.status).toBe(200);
+    const healthJson = (await healthRes.json()) as {
+      hybrid: { primary: string; secondary: string; d1: boolean; supabase_postgres: boolean };
+    };
+    expect(healthJson.hybrid.secondary).toBe("d1");
+    expect(healthJson.hybrid.d1).toBe(true);
+  });
 });

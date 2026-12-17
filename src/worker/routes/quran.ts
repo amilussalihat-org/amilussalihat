@@ -30,6 +30,7 @@ import {
   hybridLoadQuranStats,
   hybridLoadSurahOverlay,
   hybridLoadTranslationSources,
+  hybridSearchAyahs,
 } from "../lib/quran-overlay-hybrid";
 
 export const quranRoutes = new Hono<AppEnv>();
@@ -411,6 +412,19 @@ quranRoutes.get("/search", (c) =>
           .filter((tok) => tok.length >= 2 && tok.length < 3)
           .slice(0, 3);
 
+        // 1. Primary: Supabase PostgreSQL search (0 D1 reads)
+        const pgMatches = await hybridSearchAyahs(c, {
+          rawQuery: q,
+          isArabicQuery: true,
+          ftsTokens,
+          shortTokens,
+          ftsPhrase,
+        });
+        if (pgMatches !== null) {
+          return { results: pgMatches };
+        }
+
+        // 2. Secondary fallback: D1 FTS5 trigram index
         try {
           if (ftsTokens.length > 0) {
             const matchExpr = ftsTokens.map((tok) => `"${tok}"`).join(" ");
@@ -463,6 +477,19 @@ quranRoutes.get("/search", (c) =>
         return { results: [] };
       }
 
+      // 1. Primary: Supabase PostgreSQL search (0 D1 reads)
+      const pgMatches = await hybridSearchAyahs(c, {
+        rawQuery: q,
+        isArabicQuery: false,
+        ftsTokens: [],
+        shortTokens: [],
+        ftsPhrase,
+      });
+      if (pgMatches !== null) {
+        return { results: pgMatches };
+      }
+
+      // 2. Secondary fallback: D1 FTS5 trigram index
       try {
         const rows = await runFtsOrLikeSubquery("ayah_search_fts MATCH ?", [`"${ftsPhrase}"`]);
         return { results: rows };

@@ -62,6 +62,7 @@ import {
 } from "../lib/quran-hydrator";
 import {
   clearPostgresOverlayIsolateCache,
+  seedPgQuranSearchFromAssets,
   syncSurahOverlayToSupabaseIfEnabled,
 } from "../lib/quran-overlay-hybrid";
 import { warmArticleTranslations } from "../lib/translator";
@@ -262,23 +263,29 @@ adminRoutes.get("/overview", async (c) => {
 
 // GET /api/admin/hybrid/status - Compare D1 vs Supabase PostgreSQL table parity
 adminRoutes.get("/hybrid/status", async (c) => {
+  const activeDb = getCommunityDb(c);
   const directPg = openHyperdrivePostgresDirect(c.env);
   if (directPg) {
     try {
       const status = await getHybridParityStatus(c.env.DB, directPg);
       return c.json({
         ...status,
-        activeBackend: getCommunityDb(c).isPostgres ? "supabase_postgres" : "d1",
+        primary: activeDb.isPostgres ? "supabase_postgres" : "d1",
+        secondary: "d1",
+        failoverActive: !activeDb.isPostgres,
+        activeBackend: activeDb.isPostgres ? "supabase_postgres" : "d1",
       });
     } finally {
       await directPg.close();
     }
   }
-  const db = getCommunityDb(c);
-  const status = await getHybridParityStatus(c.env.DB, db);
+  const status = await getHybridParityStatus(c.env.DB, activeDb);
   return c.json({
     ...status,
-    activeBackend: db.isPostgres ? "supabase_postgres" : "d1",
+    primary: activeDb.isPostgres ? "supabase_postgres" : "d1",
+    secondary: "d1",
+    failoverActive: false,
+    activeBackend: activeDb.isPostgres ? "supabase_postgres" : "d1",
   });
 });
 
@@ -304,7 +311,8 @@ adminRoutes.post("/hybrid/migrate-from-d1", async (c) => {
   }
   try {
     const result = await syncDynamicTablesFromD1ToSupabase(c.env.DB, directPg);
-    return c.json({ ok: true, ...result });
+    const searchSeeded = await seedPgQuranSearchFromAssets(c, directPg).catch(() => 0);
+    return c.json({ ok: true, ...result, searchSeeded });
   } finally {
     await directPg.close();
   }
