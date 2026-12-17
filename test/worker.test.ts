@@ -2396,4 +2396,38 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(cachedHead.headers.get("X-Edge-Cache")).toBe("HIT");
     expect(await cachedHead.text()).toBe("");
   });
+
+  it("attaches ClickJacking, Content-Security-Policy, and hardening headers without unsafe-inline scripts", async () => {
+    const {
+      BOOT_SCRIPT_CSP_HASH,
+      SECURITY_HEADERS,
+      renderPublicHeadersFile,
+    } = await import("../src/shared/security-headers");
+
+    const csp = SECURITY_HEADERS["Content-Security-Policy"];
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain(BOOT_SCRIPT_CSP_HASH);
+    expect(csp).toContain("https://static.cloudflareinsights.com");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("base-uri 'self'");
+    expect(csp).toContain("frame-src 'none'");
+    expect(csp).toContain("frame-ancestors 'self'");
+    const scriptSrcClause = csp.split(";").find((d) => d.trim().startsWith("script-src")) ?? "";
+    expect(scriptSrcClause).not.toContain("'unsafe-inline'");
+
+    // Cloudflare _headers allows max 2000 characters per line
+    const headersText = renderPublicHeadersFile();
+    for (const line of headersText.split(/\r?\n/)) {
+      expect(line.length).toBeLessThanOrEqual(2000);
+    }
+
+    for (const path of ["/api/health", "/api/surahs/1", "/api/notifications", "/api/nonexistent"]) {
+      const res = await exports.default.fetch(`http://example.com${path}`);
+      expect(res.headers.get("X-Frame-Options")).toBe("SAMEORIGIN");
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(res.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
+      expect(res.headers.get("Permissions-Policy")).toContain("geolocation=()");
+      expect(res.headers.get("Content-Security-Policy")).toBe(csp);
+    }
+  });
 });

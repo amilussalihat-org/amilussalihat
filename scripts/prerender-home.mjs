@@ -1,8 +1,13 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import react from "@vitejs/plugin-react";
 import { build } from "vite";
+import {
+  BOOT_SCRIPT_CSP_HASH,
+  renderPublicHeadersFile,
+} from "../src/shared/security-headers.ts";
 
 const rootDir = process.cwd();
 const clientDistDir = path.join(rootDir, "dist", "client");
@@ -205,7 +210,7 @@ async function main() {
         : "";
       const asyncFullCss =
         `<link rel="preload" as="style" crossorigin href="${cssMatch[1]}">` +
-        `<link rel="stylesheet" crossorigin href="${cssMatch[1]}" media="print" data-amilus-css onload="this.media='all';this.dataset.loaded='1'">` +
+        `<link rel="stylesheet" crossorigin href="${cssMatch[1]}" media="print" data-amilus-css="1" data-amilus-async-css="main">` +
         `<noscript><link rel="stylesheet" crossorigin href="${cssMatch[1]}"></noscript>`;
 
       html = html.replace(
@@ -223,7 +228,28 @@ async function main() {
     `<div id="root" data-prerendered="1">${renderedHtml}</div>`
   );
 
+  // Compute exact inline script SHA-256 hashes from final built HTML and keep `_headers` locked in sync
+  const inlineScriptHashes = [];
+  const inlineScriptRe = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
+  let scriptMatchHash;
+  while ((scriptMatchHash = inlineScriptRe.exec(html)) !== null) {
+    const body = scriptMatchHash[1] ?? "";
+    if (body.length > 0) {
+      const digest = crypto.createHash("sha256").update(body, "utf8").digest("base64");
+      inlineScriptHashes.push(`sha256-${digest}`);
+    }
+  }
+  const activeHashes = inlineScriptHashes.length > 0 ? inlineScriptHashes : [BOOT_SCRIPT_CSP_HASH];
+  if (!activeHashes.includes(BOOT_SCRIPT_CSP_HASH)) {
+    throw new Error(
+      `Boot script CSP hash drift detected: expected ${BOOT_SCRIPT_CSP_HASH}, got ${activeHashes.join(", ")}`
+    );
+  }
+
   fs.writeFileSync(indexPath, html, "utf8");
+  const headersOut = renderPublicHeadersFile(activeHashes);
+  fs.writeFileSync(path.join(clientDistDir, "_headers"), headersOut, "utf8");
+  fs.writeFileSync(path.join(rootDir, "public", "_headers"), headersOut, "utf8");
   fs.rmSync(ssrOutDir, { recursive: true, force: true });
 
   const sizeKb = (Buffer.byteLength(html, "utf8") / 1024).toFixed(1);

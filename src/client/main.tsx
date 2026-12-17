@@ -26,6 +26,23 @@ const canHydrate = rootEl.dataset.prerendered === "1" && isHomePath && !isDark &
 
 document.documentElement.classList.remove("amilus-subroute", "amilus-en-reset");
 
+document
+  .querySelectorAll<HTMLLinkElement>("link[data-amilus-async-css], link[data-amilus-css]")
+  .forEach((linkEl) => {
+    const promote = () => {
+      linkEl.media = "all";
+      if (linkEl.hasAttribute("data-amilus-css")) {
+        linkEl.dataset.loaded = "1";
+      }
+      linkEl.dataset.amilusPromoted = "1";
+    };
+    if (linkEl.sheet || linkEl.media === "all") {
+      promote();
+    } else {
+      linkEl.addEventListener("load", promote, { once: true });
+    }
+  });
+
 if (canHydrate) {
   hydrateRoot(
     rootEl,

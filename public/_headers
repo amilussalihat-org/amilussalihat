@@ -1,6 +1,12 @@
+/*
+  X-Frame-Options: SAMEORIGIN
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-ApTM88rYZtXq+G/6k3GPSTT1tVd4BCplfjaYf4c+lYE=' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https://everyayah.com https://verses.quran.com https://audio.qurancdn.com https://download.quranicaudio.com; connect-src 'self' data: blob: https://api.qurancdn.com https://everyayah.com https://verses.quran.com https://audio.qurancdn.com https://download.quranicaudio.com https://fonts.googleapis.com https://fonts.gstatic.com https://cloudflareinsights.com https://static.cloudflareinsights.com; object-src 'none'; base-uri 'self'; frame-src 'none'; frame-ancestors 'self'; worker-src 'self'; form-action 'self'; upgrade-insecure-requests
+
 /logo-96.webp
   Cache-Control: public, max-age=31536000, immutable
 
 /sw.js
   Cache-Control: no-cache, no-store, must-revalidate
-

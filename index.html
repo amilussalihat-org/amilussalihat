@@ -42,7 +42,7 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Plus+Jakarta+Sans:wght@400;600;700&display=swap"
       media="print"
-      onload="this.media='all'"
+      data-amilus-async-css="fonts"
     />
     <noscript>
       <link
@@ -56,36 +56,7 @@
         visibility: hidden;
       }
     </style>
-    <script>
-      (function () {
-        try {
-          var saved = localStorage.getItem("amilus_theme_v3");
-          if (saved === "dark") {
-            document.documentElement.classList.add("dark");
-          }
-          var savedLang = localStorage.getItem("amilus_lang");
-          if (savedLang === "en" || savedLang === "bn") {
-            document.documentElement.lang = savedLang;
-            if (savedLang === "en") {
-              document.documentElement.classList.add("amilus-en-reset");
-            }
-          }
-          if (location.pathname !== "/") {
-            document.documentElement.classList.add("amilus-subroute");
-          } else {
-            window.__AMILUS_HOME_PROMISE__ = fetch("/api/home")
-              .then(function (r) {
-                return r.ok ? r.json() : null;
-              })
-              .catch(function () {
-                return null;
-              });
-          }
-        } catch (e) {
-          // Ignore storage or bootstrap fetch errors
-        }
-      })();
-    </script>
+    <script>(function(){try{var d=document.documentElement,s=localStorage.getItem("amilus_theme_v3");if(s==="dark")d.classList.add("dark");var l=localStorage.getItem("amilus_lang");if(l==="en"||l==="bn"){d.lang=l;if(l==="en")d.classList.add("amilus-en-reset");}if(location.pathname!=="/"){d.classList.add("amilus-subroute");}else{window.__AMILUS_HOME_PROMISE__=fetch("/api/home").then(function(r){return r.ok?r.json():null;}).catch(function(){return null;});}}catch(e){}try{var p=function(n){if(!n||n.dataset.amilusPromoted==="1")return;var a=function(){n.media="all";if(n.hasAttribute("data-amilus-css"))n.dataset.loaded="1";n.dataset.amilusPromoted="1";};if(n.sheet){a();}else{n.addEventListener("load",a,{once:true});}};var scan=function(){var els=document.querySelectorAll("link[data-amilus-async-css],link[data-amilus-css]");for(var i=0;i<els.length;i++)p(els[i]);};scan();if(typeof MutationObserver!=="undefined"&&document.head){var o=new MutationObserver(scan);o.observe(document.head,{childList:true});document.addEventListener("DOMContentLoaded",function(){o.disconnect();scan();},{once:true});}else{document.addEventListener("DOMContentLoaded",scan,{once:true});}window.addEventListener("load",scan,{once:true});}catch(e){}})();</script>
   </head>
   <body>
     <div id="root"></div>

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { SECURITY_HEADERS } from "../shared/security-headers";
 import { type AppEnv, attachSessionMiddleware } from "./lib/auth";
 import { withEdgeCache } from "./lib/cache";
 import { isD1QuotaError } from "./lib/comments";
@@ -11,6 +12,29 @@ import { quranRoutes } from "./routes/quran";
 import { welfareRoutes } from "./routes/welfare";
 
 const app = new Hono<AppEnv>();
+
+function applySecurityHeadersToResponse(res: Response): Response {
+  const headers = new Headers(res.headers);
+  for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+    if (!headers.has(key)) {
+      headers.set(key, value);
+    }
+  }
+  const isNullBodyStatus = res.status === 204 || res.status === 205 || res.status === 304;
+  return new Response(isNullBodyStatus ? null : res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
+// Apply universal ClickJacking, Content-Security-Policy & security hardening headers on all Worker responses
+app.use("*", async (c, next) => {
+  await next();
+  if (c.res) {
+    c.res = applySecurityHeadersToResponse(c.res);
+  }
+});
 
 // Structured JSON logging & request-scoped Hyperdrive cleanup middleware
 app.use("/api/*", async (c, next) => {
@@ -161,15 +185,17 @@ app.onError((err, c) => {
     })
   );
   if (isD1QuotaError(err)) {
-    return c.json(
-      {
-        error:
-          "ডাটাবেজের দৈনিক সীমা সাময়িকভাবে পূর্ণ হয়েছে। অনুগ্রহ করে ০৬:০০ (00:00 UTC)-র পর আবার চেষ্টা করুন।",
-      },
-      503
+    return applySecurityHeadersToResponse(
+      c.json(
+        {
+          error:
+            "ডাটাবেজের দৈনিক সীমা সাময়িকভাবে পূর্ণ হয়েছে। অনুগ্রহ করে ০৬:০০ (00:00 UTC)-র পর আবার চেষ্টা করুন।",
+        },
+        503
+      )
     );
   }
-  return c.json({ error: "Internal server error" }, 500);
+  return applySecurityHeadersToResponse(c.json({ error: "Internal server error" }, 500));
 });
 
 export default app satisfies ExportedHandler<Env>;
