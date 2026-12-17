@@ -2557,4 +2557,41 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(searchRes.status).toBe(200);
     expect(searchRes.headers.get("cache-control")).toContain("s-maxage=21600");
   });
+
+  it("serves root sitemap.xml index, sitemap-main.xml, and sharded Ayah sitemaps with valid XML", async () => {
+    const indexRes = await exports.default.fetch("http://example.com/sitemap.xml");
+    expect(indexRes.status).toBe(200);
+    expect(indexRes.headers.get("content-type")).toContain("application/xml");
+    const indexXml = await indexRes.text();
+    expect(indexXml).toContain("<sitemapindex");
+    expect(indexXml).toContain("https://amilussalihat.org/sitemap-main.xml");
+    expect(indexXml).toContain("https://amilussalihat.org/sitemap-ayahs-1.xml");
+    expect(indexXml).toContain("https://amilussalihat.org/sitemap-ayahs-2.xml");
+
+    const mainRes = await exports.default.fetch("http://example.com/sitemap-main.xml");
+    expect(mainRes.status).toBe(200);
+    expect(mainRes.headers.get("content-type")).toContain("application/xml");
+    const mainXml = await mainRes.text();
+    expect(mainXml).toContain("<urlset");
+    expect(mainXml).toContain("<loc>https://amilussalihat.org/</loc>");
+    expect(mainXml).toContain("<loc>https://amilussalihat.org/quran</loc>");
+    expect(mainXml).toContain("<loc>https://amilussalihat.org/articles</loc>");
+    expect(mainXml).toContain("<loc>https://amilussalihat.org/surah/1</loc>");
+    expect(mainXml).toContain("<loc>https://amilussalihat.org/surah/114</loc>");
+    expect(mainXml).toContain("/articles/meaning-of-amilus-salihat-in-the-quran</loc>");
+
+    const shard1Res = await exports.default.fetch("http://example.com/sitemap-ayahs-1.xml");
+    expect(shard1Res.status).toBe(200);
+    const shard1Xml = await shard1Res.text();
+    expect(shard1Xml).toContain("<loc>https://amilussalihat.org/surah/1?ayah=1</loc>");
+    expect(shard1Xml).toContain("<loc>https://amilussalihat.org/surah/30?ayah=60</loc>");
+    expect(shard1Xml).not.toContain("/surah/31?ayah=");
+
+    const shard2Res = await exports.default.fetch("http://example.com/sitemap-ayahs-2.xml");
+    expect(shard2Res.status).toBe(200);
+    const shard2Xml = await shard2Res.text();
+    expect(shard2Xml).toContain("<loc>https://amilussalihat.org/surah/31?ayah=1</loc>");
+    expect(shard2Xml).toContain("<loc>https://amilussalihat.org/surah/114?ayah=6</loc>");
+    expect(shard2Xml).not.toContain("/surah/1?ayah=");
+  });
 });

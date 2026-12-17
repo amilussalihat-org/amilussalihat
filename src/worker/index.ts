@@ -9,6 +9,7 @@ import { adminRoutes } from "./routes/admin";
 import { articleRoutes } from "./routes/articles";
 import { communityRoutes } from "./routes/community";
 import { quranRoutes } from "./routes/quran";
+import { sitemapRoutes } from "./routes/sitemap";
 import { welfareRoutes } from "./routes/welfare";
 
 const app = new Hono<AppEnv>();
@@ -107,7 +108,8 @@ app.get("/api/health", (c) =>
   )
 );
 
-// Register API route groups
+// Register API and XML sitemap routes
+app.route("/", sitemapRoutes);
 app.route("/api", quranRoutes);
 app.route("/api", articleRoutes);
 app.route("/api", communityRoutes);

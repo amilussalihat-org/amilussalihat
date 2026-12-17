@@ -1,3 +1,4 @@
 User-agent: *
 Allow: /
+Sitemap: https://amilussalihat.org/sitemap.xml
 Agentmap: https://amilussalihat.org/.well-known/ard.json
