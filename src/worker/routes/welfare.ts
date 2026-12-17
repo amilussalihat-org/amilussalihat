@@ -68,7 +68,7 @@ function generateReceiptNumber(): string {
 
 // GET /api/home - Single Edge-cached bootstrap payload for homepage sections & footer social links
 welfareRoutes.get("/home", (c) =>
-  withEdgeCache(c, 300, async () => {
+  withEdgeCache(c, 3600, async () => {
     const db = getCommunityDb(c);
     const [funds, summaryRow, activities, rawArticles, socialLinks] = await Promise.all([
       db.all<DonationFund>(
@@ -113,7 +113,7 @@ welfareRoutes.get("/home", (c) =>
 
 // GET /api/funds - List all active Quran-grounded donation funds + live totals
 welfareRoutes.get("/funds", (c) =>
-  withEdgeCache(c, 300, async () => {
+  withEdgeCache(c, 3600, async () => {
     const featured = c.req.query("featured") === "1";
     const category = c.req.query("category");
 
@@ -161,7 +161,7 @@ welfareRoutes.get("/funds", (c) =>
 
 // GET /api/funds/:slug - Fund details with related social activities
 welfareRoutes.get("/funds/:slug", (c) =>
-  withEdgeCache(c, 300, async () => {
+  withEdgeCache(c, 3600, async () => {
     const slug = c.req.param("slug");
     const db = getCommunityDb(c);
     const fund = await db.first<DonationFund>(
@@ -184,7 +184,7 @@ welfareRoutes.get("/funds/:slug", (c) =>
 
 // GET /api/activities - List Quran-guided social activities
 welfareRoutes.get("/activities", (c) =>
-  withEdgeCache(c, 300, async () => {
+  withEdgeCache(c, 3600, async () => {
     const pillar = c.req.query("pillar");
     const featured = c.req.query("featured") === "1";
 

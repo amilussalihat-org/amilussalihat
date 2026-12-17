@@ -9,7 +9,7 @@ interface MemoryCacheEntry {
   expiresAt: number;
 }
 
-const MAX_MEMORY_CACHE_ENTRIES = 160;
+const MAX_MEMORY_CACHE_ENTRIES = 250;
 const MAX_MEMORY_ENTRY_BYTES = 6_000_000;
 const MAX_MEMORY_TOTAL_BYTES = 45_000_000;
 const isolateCache = new Map<string, MemoryCacheEntry>();
@@ -67,10 +67,23 @@ function getEdgeCache(): Cache | null {
 
 const EDGE_CACHE_VERSION = "8";
 
+function isTrackingParam(key: string): boolean {
+  const lower = key.toLowerCase();
+  return (
+    lower.startsWith("utm_") ||
+    lower === "fbclid" ||
+    lower === "gclid" ||
+    lower === "msclkid" ||
+    lower === "mc_cid" ||
+    lower === "mc_eid"
+  );
+}
+
 function buildSortedSearch(url: URL): string {
   const params = new URLSearchParams(url.search);
   const sorted = new URLSearchParams();
   for (const key of Array.from(params.keys()).sort()) {
+    if (isTrackingParam(key)) continue;
     for (const value of params.getAll(key)) {
       sorted.append(key, value);
     }

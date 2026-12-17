@@ -326,11 +326,16 @@ communityRoutes.post("/auth/logout", async (c) => {
 
 // GET /api/site-settings/social-links - Public footer social links & contact email
 communityRoutes.get("/site-settings/social-links", (c) =>
-  withEdgeCache(c, 3600, async () => {
-    const db = getCommunityDb(c);
-    const socialLinks = await loadSocialLinks(db);
-    return c.json({ socialLinks });
-  })
+  withEdgeCache(
+    c,
+    21600,
+    async () => {
+      const db = getCommunityDb(c);
+      const socialLinks = await loadSocialLinks(db);
+      return c.json({ socialLinks });
+    },
+    { browserMaxAge: 120 }
+  )
 );
 
 // GET /api/auth/me - Return current authenticated member/admin or null
@@ -554,15 +559,6 @@ communityRoutes.delete("/member/bookmarks/:verseKey", requireAuth, async (c) => 
 
   return c.json({ ok: true });
 });
-
-// GET /api/site-settings/social-links - Public footer social links & contact email
-communityRoutes.get("/site-settings/social-links", (c) =>
-  withEdgeCache(c, 3600, async () => {
-    const db = getCommunityDb(c);
-    const socialLinks = await loadSocialLinks(db);
-    return c.json({ socialLinks });
-  })
-);
 
 function normalizeNotificationTimestamp(raw: unknown): string {
   if (raw instanceof Date) {
@@ -886,7 +882,7 @@ communityRoutes.get("/notifications", async (c) => {
   if (isFresh) {
     return compute();
   }
-  return withEdgeCache(c, 1800, compute, { browserMaxAge: 60 });
+  return withEdgeCache(c, 3600, compute, { browserMaxAge: 180 });
 });
 
 const translateBatchSchema = z.object({

@@ -55,7 +55,7 @@ interface OverlayMetaRow extends QuranStatsSnapshot {
   synced_at: string;
 }
 
-const PG_META_VERIFY_TTL_MS = 10 * 60 * 1000;
+const PG_META_VERIFY_TTL_MS = 6 * 60 * 60 * 1000;
 const PG_ISOLATE_CACHE_TTL_MS = 60 * 60 * 1000;
 const MAX_STATIC_MEMO_BYTES = 600_000;
 const staticAssetMemo = new Map<string, { data: unknown; expiresAt: number }>();

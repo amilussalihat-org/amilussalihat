@@ -262,7 +262,7 @@ quranRoutes.get("/surahs/:number", (c) =>
 
 // GET /api/search?q=... - Unified indexed search across Surahs (static-first), Ayahs (bounded FTS5 trigram), & Articles
 quranRoutes.get("/search", (c) =>
-  withEdgeCache(c, 3600, async () => {
+  withEdgeCache(c, 21600, async () => {
     const q = (c.req.query("q") ?? "").trim();
     const isSingleArabicSurahLetter = /^[\u0621-\u064A]$/.test(q);
     if (!q || (q.length < 2 && !/^\d+$/.test(q) && !isSingleArabicSurahLetter)) {
@@ -467,6 +467,10 @@ quranRoutes.get("/search", (c) =>
         const rows = await runFtsOrLikeSubquery("ayah_search_fts MATCH ?", [`"${ftsPhrase}"`]);
         return { results: rows };
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err ?? "");
+        if (/fts5:\s*syntax error/i.test(msg)) {
+          return { results: [] };
+        }
         if (!isMissingTableError(err)) throw err;
         return c.env.DB.prepare(
           `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic

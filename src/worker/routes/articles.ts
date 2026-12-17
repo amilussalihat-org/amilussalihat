@@ -52,7 +52,7 @@ function setNoStoreHeaders(c: { header: (name: string, val: string) => void }): 
 
 // GET /api/articles - List published articles (supports category, tag & query filtering)
 articleRoutes.get("/articles", (c) =>
-  withEdgeCache(c, 300, async () => {
+  withEdgeCache(c, 3600, async () => {
     const category = (c.req.query("category") ?? "").trim();
     const tag = (c.req.query("tag") ?? "").trim();
     const q = (c.req.query("q") ?? "").trim();
@@ -151,7 +151,7 @@ articleRoutes.get("/articles/:slug", async (c) => {
     setNoStoreHeaders(c);
     return loadArticle();
   }
-  return withEdgeCache(c, 300, loadArticle);
+  return withEdgeCache(c, 3600, loadArticle);
 });
 
 // GET /api/comments/challenge - Issue a stateless signed math puzzle (1..9 + 1..9)

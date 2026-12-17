@@ -54,10 +54,10 @@ function getClientCacheTtlMs(path: string): number {
     return 0;
   }
   if (/^\/api\/(?:surahs|translations)(?:\/|\?|$)/.test(path)) {
-    return 30 * 60 * 1000;
+    return 60 * 60 * 1000;
   }
   if (/^\/api\/(?:notifications|search|articles|funds|activities|health|home|ayahs\/by-keys)(?:\/|\?|$)/.test(path)) {
-    return 5 * 60 * 1000;
+    return 10 * 60 * 1000;
   }
   return 0;
 }

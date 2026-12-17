@@ -84,7 +84,7 @@ export function GlobalSearchModal({
           setSearching(false);
         }
       }
-    }, 220);
+    }, 380);
 
     return () => {
       controller.abort();

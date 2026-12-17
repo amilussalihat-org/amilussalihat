@@ -61,45 +61,50 @@ app.use("/api/*", attachSessionMiddleware);
 
 // Health & diagnostics endpoint
 app.get("/api/health", (c) =>
-  withEdgeCache(c, 3600, async () => {
-    const communityDb = getCommunityDb(c);
-    const [quranStats, dynamicCounts] = await Promise.all([
-      hybridLoadQuranStats(c).catch(() => ({
-        total_surahs: 114,
-        loaded_surahs: 114,
-        total_ayahs: 6236,
-        total_translations: 62360,
-        total_words: 77429,
-      })),
-      communityDb.first<{
-        published_articles: number;
-        active_funds: number;
-        social_activities: number;
-      }>(
-        `SELECT
-           (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
-           (SELECT COUNT(*) FROM donation_funds WHERE is_active = 1) AS active_funds,
-           (SELECT COUNT(*) FROM social_activities) AS social_activities`
-      ),
-    ]);
+  withEdgeCache(
+    c,
+    21600,
+    async () => {
+      const communityDb = getCommunityDb(c);
+      const [quranStats, dynamicCounts] = await Promise.all([
+        hybridLoadQuranStats(c).catch(() => ({
+          total_surahs: 114,
+          loaded_surahs: 114,
+          total_ayahs: 6236,
+          total_translations: 62360,
+          total_words: 77429,
+        })),
+        communityDb.first<{
+          published_articles: number;
+          active_funds: number;
+          social_activities: number;
+        }>(
+          `SELECT
+             (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
+             (SELECT COUNT(*) FROM donation_funds WHERE is_active = 1) AS active_funds,
+             (SELECT COUNT(*) FROM social_activities) AS social_activities`
+        ),
+      ]);
 
-    return c.json({
-      ok: true,
-      app: c.env.APP_NAME,
-      database: "connected",
-      hybrid: {
-        d1: true,
-        supabase_postgres: communityDb.isPostgres,
-      },
-      counts: {
-        surahs: quranStats.total_surahs,
-        ayahs: quranStats.total_ayahs,
-        published_articles: dynamicCounts?.published_articles ?? 0,
-        active_funds: dynamicCounts?.active_funds ?? 0,
-        social_activities: dynamicCounts?.social_activities ?? 0,
-      },
-    });
-  })
+      return c.json({
+        ok: true,
+        app: c.env.APP_NAME,
+        database: "connected",
+        hybrid: {
+          d1: true,
+          supabase_postgres: communityDb.isPostgres,
+        },
+        counts: {
+          surahs: quranStats.total_surahs,
+          ayahs: quranStats.total_ayahs,
+          published_articles: dynamicCounts?.published_articles ?? 0,
+          active_funds: dynamicCounts?.active_funds ?? 0,
+          social_activities: dynamicCounts?.social_activities ?? 0,
+        },
+      });
+    },
+    { browserMaxAge: 120 }
+  )
 );
 
 // Register API route groups

@@ -2531,4 +2531,30 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       fetchFailSpy.mockRestore();
     }
   });
+
+  it("canonicalizes tracking query parameters, serves extended Edge cache TTLs, and guards FTS5 syntax", async () => {
+    const homeBase = await exports.default.fetch("http://example.com/api/home");
+    expect(homeBase.status).toBe(200);
+    expect(homeBase.headers.get("cache-control")).toContain("s-maxage=3600");
+
+    const homeTracked = await exports.default.fetch(
+      "http://example.com/api/home?utm_source=facebook&fbclid=IwAR012345&gclid=abc"
+    );
+    expect(homeTracked.status).toBe(200);
+    expect(homeTracked.headers.get("x-edge-cache")).toBe("HIT");
+
+    const articlesRes = await exports.default.fetch("http://example.com/api/articles");
+    expect(articlesRes.status).toBe(200);
+    expect(articlesRes.headers.get("cache-control")).toContain("s-maxage=3600");
+
+    const socialRes = await exports.default.fetch("http://example.com/api/site-settings/social-links");
+    expect(socialRes.status).toBe(200);
+    expect(socialRes.headers.get("cache-control")).toContain("s-maxage=21600");
+
+    const searchRes = await exports.default.fetch(
+      `http://example.com/api/search?q=${encodeURIComponent("test*:(x)<>")}`
+    );
+    expect(searchRes.status).toBe(200);
+    expect(searchRes.headers.get("cache-control")).toContain("s-maxage=21600");
+  });
 });
