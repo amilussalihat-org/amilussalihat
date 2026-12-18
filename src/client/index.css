@@ -99,7 +99,24 @@ html[lang="en"] .font-bengali[lang="bn"] {
 
 /* Rich Post / Article Prose Styling & Card Box */
 .article-prose {
-  line-height: 1.75;
+  max-width: 100%;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.article-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.75rem;
+}
+
+.article-prose pre {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 0.85rem 1rem;
+  border-radius: 0.75rem;
+  background-color: var(--bg-subtle);
 }
 
 .article-prose h1 {
@@ -189,13 +206,20 @@ html[lang="en"] .font-bengali[lang="bn"] {
 }
 
 .article-prose .article-card-box {
-  margin: 1.25rem 0;
-  padding: 1.1rem 1.35rem;
+  margin: 1.1rem 0;
+  padding: 0.9rem 1rem;
   border-radius: 1rem;
   border: 1px solid var(--border-soft);
   border-left: 4px solid var(--accent-primary);
   background-color: var(--bg-subtle);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+}
+
+@media (min-width: 640px) {
+  .article-prose .article-card-box {
+    margin: 1.25rem 0;
+    padding: 1.1rem 1.35rem;
+  }
 }
 
 .article-prose .article-card-box h3:first-child {

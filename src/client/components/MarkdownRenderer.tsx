@@ -75,7 +75,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
     const renderedHtml = lang === "en" ? instantTranslateHtmlToEn(cleanHtml) : cleanHtml;
     return (
       <div
-        className="article-prose font-bengali text-base text-[var(--text-secondary)]"
+        className="article-prose font-bengali text-[15.5px] sm:text-[17px] leading-[1.8] text-[var(--text-secondary)]"
         onClick={(e) => {
           const anchor = e.target instanceof Element ? e.target.closest("a") : null;
           if (!anchor) return;
@@ -213,5 +213,5 @@ export function MarkdownRenderer({ content }: { content: string }) {
     i++;
   }
 
-  return <div className="space-y-1 text-base">{elements}</div>;
+  return <div className="max-w-full break-words space-y-1 text-[15.5px] sm:text-[17px] leading-[1.8]">{elements}</div>;
 }

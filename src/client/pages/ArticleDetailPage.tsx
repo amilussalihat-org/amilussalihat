@@ -201,14 +201,14 @@ export function ArticleDetailPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6 space-y-6 min-h-[85vh]">
+      <div className="mx-auto w-full max-w-7xl px-3 py-5 sm:px-6 sm:py-8 lg:px-8 space-y-6 min-h-[85vh]">
         <div className="h-5 w-40 animate-pulse rounded-lg bg-[var(--bg-surface)]" />
         <div className="space-y-3 border-b border-[var(--border-soft)] pb-6">
           <div className="h-6 w-32 animate-pulse rounded-full bg-[var(--bg-surface)]" />
           <div className="h-10 w-3/4 animate-pulse rounded-xl bg-[var(--bg-surface)]" />
           <div className="h-4 w-56 animate-pulse rounded-lg bg-[var(--bg-surface)]" />
         </div>
-        <div className="min-h-[420px] animate-pulse rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)]" />
+        <div className="min-h-[420px] animate-pulse rounded-2xl sm:rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)]" />
       </div>
     );
   }
@@ -232,8 +232,8 @@ export function ArticleDetailPage() {
   }
 
   return (
-    <article className="mx-auto max-w-3xl px-4 py-10 sm:px-6 space-y-8">
-      <div className="flex items-center justify-between gap-4">
+    <article className="mx-auto w-full max-w-7xl px-3 py-5 sm:px-6 sm:py-8 lg:px-8 space-y-6 sm:space-y-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to="/articles"
           className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700 hover:underline dark:text-[#E0CEBA]"
@@ -285,7 +285,7 @@ export function ArticleDetailPage() {
           const altTitle = lang === "en" ? "" : article.title;
           return (
             <>
-              <h1 className="font-bengali text-3xl sm:text-4xl font-bold leading-snug text-[var(--text-primary)]">
+              <h1 className="font-bengali text-2xl sm:text-3xl lg:text-4xl font-bold leading-snug text-[var(--text-primary)] break-words">
                 {primaryTitle}
               </h1>
               {altTitle && altTitle !== primaryTitle && (
@@ -320,7 +320,7 @@ export function ArticleDetailPage() {
         </div>
       </header>
 
-      <div className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 sm:p-10 shadow-sm">
+      <div className="min-w-0 rounded-2xl sm:rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-4 py-5 sm:p-8 lg:p-10 shadow-sm">
         <MarkdownRenderer content={article.content} />
       </div>
 
@@ -357,7 +357,7 @@ export function ArticleDetailPage() {
           <section
             aria-label={t("প্রবন্ধটি শেয়ার করুন", "Share this article")}
             data-testid="article-share-section"
-            className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-5 py-4 shadow-sm"
+            className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-4 py-3.5 sm:px-5 sm:py-4 shadow-sm"
           >
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
@@ -445,7 +445,7 @@ export function ArticleDetailPage() {
       <section
         aria-label={t("পাঠক মন্তব্য", "Visitor Comments")}
         data-testid="article-comments-section"
-        className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 sm:p-8 shadow-sm space-y-6"
+        className="rounded-2xl sm:rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-4 py-5 sm:p-8 shadow-sm space-y-5 sm:space-y-6"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-4">
           <div className="flex items-center gap-2.5">
@@ -615,7 +615,7 @@ export function ArticleDetailPage() {
               type="submit"
               disabled={commentSubmitting || !challenge}
               data-testid="comment-submit-btn"
-              className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-55 cursor-pointer"
+              className="btn-logo inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-55 cursor-pointer"
             >
               <Send className="h-3.5 w-3.5" />
               <span>
