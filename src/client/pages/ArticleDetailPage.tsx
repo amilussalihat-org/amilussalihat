@@ -201,14 +201,14 @@ export function ArticleDetailPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto w-full max-w-5xl px-1.5 py-4 sm:px-6 sm:py-8 space-y-5 min-h-[85vh]">
-        <div className="h-5 w-40 animate-pulse rounded-lg bg-[var(--bg-surface)]" />
-        <div className="space-y-3 border-b border-[var(--border-soft)] pb-6">
+      <div className="mx-auto w-full max-w-5xl px-0 py-3 sm:px-6 sm:py-8 space-y-4 sm:space-y-5 min-h-[85vh]">
+        <div className="mx-3 sm:mx-0 h-5 w-40 animate-pulse rounded-lg bg-[var(--bg-surface)]" />
+        <div className="space-y-3 border-b border-[var(--border-soft)] px-3 pb-5 sm:px-0 sm:pb-6">
           <div className="h-6 w-32 animate-pulse rounded-full bg-[var(--bg-surface)]" />
           <div className="h-10 w-3/4 animate-pulse rounded-xl bg-[var(--bg-surface)]" />
           <div className="h-4 w-56 animate-pulse rounded-lg bg-[var(--bg-surface)]" />
         </div>
-        <div className="min-h-[420px] animate-pulse rounded-2xl sm:rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)]" />
+        <div className="min-h-[420px] animate-pulse rounded-none border-y border-x-0 sm:rounded-3xl sm:border border-[var(--border-soft)] bg-[var(--bg-surface)]" />
       </div>
     );
   }
@@ -232,8 +232,8 @@ export function ArticleDetailPage() {
   }
 
   return (
-    <article className="mx-auto w-full max-w-5xl px-1.5 py-4 sm:px-6 sm:py-8 space-y-5 sm:space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <article className="mx-auto w-full max-w-5xl px-0 py-3 sm:px-6 sm:py-8 space-y-4 sm:space-y-8">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-3 sm:px-0">
         <Link
           to="/articles"
           className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700 hover:underline dark:text-[#E0CEBA]"
@@ -253,7 +253,7 @@ export function ArticleDetailPage() {
         )}
       </div>
 
-      <header className="space-y-4 border-b border-[var(--border-soft)] pb-6">
+      <header className="space-y-3.5 sm:space-y-4 border-b border-[var(--border-soft)] px-3 pb-5 sm:px-0 sm:pb-6">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Link
             to={`/articles?category=${encodeURIComponent(article.category)}`}
@@ -320,7 +320,7 @@ export function ArticleDetailPage() {
         </div>
       </header>
 
-      <div className="min-w-0 rounded-2xl sm:rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-4 sm:p-8 lg:p-10 shadow-sm">
+      <div className="min-w-0 rounded-none border-y border-x-0 sm:rounded-3xl sm:border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-4 sm:p-8 lg:p-10 shadow-sm">
         <MarkdownRenderer content={article.content} />
       </div>
 
@@ -357,7 +357,7 @@ export function ArticleDetailPage() {
           <section
             aria-label={t("প্রবন্ধটি শেয়ার করুন", "Share this article")}
             data-testid="article-share-section"
-            className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-3.5 sm:px-5 sm:py-4 shadow-sm"
+            className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 rounded-none border-y border-x-0 sm:rounded-2xl sm:border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-3.5 sm:px-5 sm:py-4 shadow-sm"
           >
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
@@ -445,7 +445,7 @@ export function ArticleDetailPage() {
       <section
         aria-label={t("পাঠক মন্তব্য", "Visitor Comments")}
         data-testid="article-comments-section"
-        className="rounded-2xl sm:rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3 py-4 sm:p-8 shadow-sm space-y-5 sm:space-y-6"
+        className="rounded-none border-y border-x-0 sm:rounded-3xl sm:border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-4 sm:p-8 shadow-sm space-y-5 sm:space-y-6"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-4">
           <div className="flex items-center gap-2.5">
@@ -475,7 +475,7 @@ export function ArticleDetailPage() {
           onSubmit={handleSubmitComment}
           toolname="post_article_comment"
           tooldescription="Submit a reader comment or reflection on this Islamic article after solving the anti-spam addition question."
-          className="space-y-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 p-3 sm:p-5"
+          className="space-y-4 rounded-xl sm:rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 p-2.5 sm:p-5"
         >
           {/* Honeypot field hidden from human visitors */}
           <input
