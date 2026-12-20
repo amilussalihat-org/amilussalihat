@@ -224,7 +224,10 @@ export async function renameArticleTaxonomyItem(
   const nowIso = db.now();
   await runWithTaxonomiesTable(db, async () => {
     await db.run(
-      "DELETE FROM article_taxonomies WHERE kind = ? AND lower(name) = lower(?)",
+      `DELETE FROM article_taxonomies
+       WHERE id IN (
+         SELECT id FROM article_taxonomies WHERE kind = ? AND lower(name) = lower(?)
+       )`,
       [kind, cleanOld]
     );
     await db.run(
@@ -274,10 +277,13 @@ export async function deleteArticleTaxonomyItem(
   const targetLower = clean.toLowerCase();
 
   await runWithTaxonomiesTable(db, () =>
-    db.run("DELETE FROM article_taxonomies WHERE kind = ? AND lower(name) = lower(?)", [
-      kind,
-      clean,
-    ])
+    db.run(
+      `DELETE FROM article_taxonomies
+       WHERE id IN (
+         SELECT id FROM article_taxonomies WHERE kind = ? AND lower(name) = lower(?)
+       )`,
+      [kind, clean]
+    )
   );
 
   const nowIso = db.now();

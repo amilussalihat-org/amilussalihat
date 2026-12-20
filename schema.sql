@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS surahs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_surahs_number ON surahs(surah_number);
+CREATE INDEX IF NOT EXISTS idx_surahs_updated ON surahs(updated_at DESC, surah_number ASC);
 
 -- 2. Ayahs (Verses with Arabic, Transliteration, Bengali & English translations)
 CREATE TABLE IF NOT EXISTS ayahs (
@@ -44,6 +45,14 @@ CREATE TABLE IF NOT EXISTS ayahs (
 
 CREATE INDEX IF NOT EXISTS idx_ayahs_surah_ayah ON ayahs(surah_number, ayah_number);
 CREATE INDEX IF NOT EXISTS idx_ayahs_verse_key ON ayahs(verse_key);
+CREATE INDEX IF NOT EXISTS idx_ayahs_updated ON ayahs(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ayahs_surah_updated ON ayahs(surah_number, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ayahs_tafsir_nonempty
+  ON ayahs(updated_at DESC)
+  WHERE TRIM(COALESCE(tafsir_note_bn, '')) <> '' OR TRIM(COALESCE(tafsir_note_en, '')) <> '';
+CREATE INDEX IF NOT EXISTS idx_ayahs_surah_tafsir_nonempty
+  ON ayahs(surah_number, ayah_number ASC)
+  WHERE TRIM(COALESCE(tafsir_note_bn, '')) <> '' OR TRIM(COALESCE(tafsir_note_en, '')) <> '';
 
 -- 3. Word-by-Word Breakdown (WBW)
 CREATE TABLE IF NOT EXISTS ayah_words (
@@ -65,6 +74,8 @@ CREATE TABLE IF NOT EXISTS ayah_words (
 
 CREATE INDEX IF NOT EXISTS idx_ayah_words_ayah ON ayah_words(ayah_id, word_position);
 CREATE INDEX IF NOT EXISTS idx_ayah_words_surah_ayah ON ayah_words(surah_number, ayah_number, word_position);
+CREATE INDEX IF NOT EXISTS idx_ayah_words_updated ON ayah_words(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ayah_words_surah_updated ON ayah_words(surah_number, updated_at DESC);
 
 -- 3b. Translation Sources & Multiple Translations per Ayah
 CREATE TABLE IF NOT EXISTS translation_sources (
@@ -83,6 +94,13 @@ CREATE TABLE IF NOT EXISTS translation_sources (
 
 CREATE INDEX IF NOT EXISTS idx_translation_sources_lang
   ON translation_sources(is_active, language, sort_order);
+
+CREATE INDEX IF NOT EXISTS idx_translation_sources_active_slug
+  ON translation_sources(is_active, language ASC, sort_order ASC, slug ASC);
+
+CREATE INDEX IF NOT EXISTS idx_translation_sources_custom
+  ON translation_sources(slug)
+  WHERE external_resource_id IS NULL;
 
 CREATE TABLE IF NOT EXISTS ayah_translations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,6 +123,23 @@ CREATE INDEX IF NOT EXISTS idx_ayah_translations_surah
 CREATE INDEX IF NOT EXISTS idx_ayah_translations_verse_key
   ON ayah_translations(verse_key, source_slug);
 
+CREATE INDEX IF NOT EXISTS idx_ayah_translations_source_slug
+  ON ayah_translations(source_slug);
+
+CREATE INDEX IF NOT EXISTS idx_ayah_translations_updated
+  ON ayah_translations(updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ayah_translations_surah_updated
+  ON ayah_translations(surah_number, updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ayah_translations_vk_amilus_nonempty
+  ON ayah_translations(verse_key, source_slug)
+  WHERE source_slug IN ('amilus_bn', 'amilus_en') AND TRIM(translation_text) <> '';
+
+CREATE INDEX IF NOT EXISTS idx_ayah_translations_amilus_updated
+  ON ayah_translations(updated_at DESC)
+  WHERE source_slug IN ('amilus_bn', 'amilus_en') AND TRIM(translation_text) <> '';
+
 -- 4. Articles / Blog
 CREATE TABLE IF NOT EXISTS articles (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -125,6 +160,11 @@ CREATE TABLE IF NOT EXISTS articles (
 
 CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(is_published, published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_articles_category ON articles(category);
+CREATE INDEX IF NOT EXISTS idx_articles_updated ON articles(updated_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_articles_pub_coalesce ON articles(is_published, COALESCE(published_at, created_at) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_articles_pub_cat_coalesce ON articles(is_published, category, COALESCE(published_at, created_at) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_articles_pub_notif_sort ON articles(is_published, COALESCE(updated_at, published_at, created_at) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_articles_category_lower ON articles(lower(category));
 
 -- 5. Newsletter / Email Subscribers
 CREATE TABLE IF NOT EXISTS subscribers (
@@ -139,6 +179,7 @@ CREATE TABLE IF NOT EXISTS subscribers (
 );
 
 CREATE INDEX IF NOT EXISTS idx_subscribers_status ON subscribers(status);
+CREATE INDEX IF NOT EXISTS idx_subscribers_created ON subscribers(created_at DESC, id DESC);
 
 -- 6. Members & Admin Accounts (Extensible for tiers / payment gateways)
 CREATE TABLE IF NOT EXISTS members (
@@ -160,6 +201,7 @@ CREATE TABLE IF NOT EXISTS members (
 
 CREATE INDEX IF NOT EXISTS idx_members_email ON members(email);
 CREATE INDEX IF NOT EXISTS idx_members_role ON members(role);
+CREATE INDEX IF NOT EXISTS idx_members_created ON members(created_at DESC, id DESC);
 
 -- 7. Server-Side Sessions (Hashed opaque session tokens)
 CREATE TABLE IF NOT EXISTS sessions (
@@ -174,6 +216,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_sessions_member ON sessions(member_id);
 
 -- 8. Member Bookmarks (Cloud-synced Ayah bookmarks for signed-in members)
 CREATE TABLE IF NOT EXISTS member_bookmarks (
@@ -189,3 +232,4 @@ CREATE TABLE IF NOT EXISTS member_bookmarks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_member_bookmarks_member ON member_bookmarks(member_id);
+CREATE INDEX IF NOT EXISTS idx_member_bookmarks_member_created ON member_bookmarks(member_id, created_at DESC, id DESC);

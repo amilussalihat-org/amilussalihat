@@ -18,6 +18,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_members_email ON members(email)`,
   `CREATE INDEX IF NOT EXISTS idx_members_role ON members(role)`,
+  `CREATE INDEX IF NOT EXISTS idx_members_created ON members(created_at DESC, id DESC)`,
 
   `CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -29,6 +30,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     created_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_member ON sessions(member_id)`,
 
   `CREATE TABLE IF NOT EXISTS member_bookmarks (
     id BIGSERIAL PRIMARY KEY,
@@ -41,6 +43,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     UNIQUE (member_id, verse_key)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_member_bookmarks_member ON member_bookmarks(member_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_member_bookmarks_member_created ON member_bookmarks(member_id, created_at DESC, id DESC)`,
 
   `CREATE TABLE IF NOT EXISTS subscribers (
     id BIGSERIAL PRIMARY KEY,
@@ -53,6 +56,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     updated_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_subscribers_status ON subscribers(status)`,
+  `CREATE INDEX IF NOT EXISTS idx_subscribers_created ON subscribers(created_at DESC, id DESC)`,
 
   `CREATE TABLE IF NOT EXISTS articles (
     id BIGSERIAL PRIMARY KEY,
@@ -74,6 +78,13 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE articles ADD COLUMN IF NOT EXISTS tags TEXT NOT NULL DEFAULT '[]'`,
   `CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(is_published, published_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_articles_category ON articles(category)`,
+  `CREATE INDEX IF NOT EXISTS idx_articles_updated ON articles(updated_at DESC, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_articles_pub_coalesce ON articles(is_published, COALESCE(published_at, created_at) DESC, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_articles_pub_cat_coalesce ON articles(is_published, category, COALESCE(published_at, created_at) DESC, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_articles_pub_notif_sort ON articles(is_published, COALESCE(updated_at, published_at, created_at) DESC, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_articles_pub_cat_tags ON articles(is_published, category, tags)`,
+  `CREATE INDEX IF NOT EXISTS idx_articles_all_cat_tags ON articles(category, tags)`,
+  `CREATE INDEX IF NOT EXISTS idx_articles_category_lower ON articles(lower(category))`,
   `CREATE TABLE IF NOT EXISTS site_settings (
     setting_key TEXT PRIMARY KEY,
     setting_value TEXT NOT NULL DEFAULT '{}',
@@ -87,6 +98,8 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     UNIQUE (kind, name)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_article_taxonomies_kind ON article_taxonomies(kind, name)`,
+  `CREATE INDEX IF NOT EXISTS idx_article_taxonomies_name_kind ON article_taxonomies(name ASC, kind)`,
+  `CREATE INDEX IF NOT EXISTS idx_article_taxonomies_kind_lower ON article_taxonomies(kind, lower(name))`,
 
   `CREATE TABLE IF NOT EXISTS article_comments (
     id BIGSERIAL PRIMARY KEY,
@@ -100,6 +113,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     created_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_article_comments_article_status ON article_comments(article_id, status, created_at DESC, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_article_comments_created ON article_comments(created_at DESC, id DESC)`,
 
   `CREATE TABLE IF NOT EXISTS donation_funds (
     id BIGSERIAL PRIMARY KEY,
@@ -122,6 +136,9 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     updated_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_donation_funds_active ON donation_funds(is_active, sort_order)`,
+  `CREATE INDEX IF NOT EXISTS idx_donation_funds_order ON donation_funds(sort_order ASC, id ASC)`,
+  `CREATE INDEX IF NOT EXISTS idx_donation_funds_active_featured ON donation_funds(is_active, is_featured, sort_order ASC, id ASC)`,
+  `CREATE INDEX IF NOT EXISTS idx_donation_funds_active_category ON donation_funds(is_active, category, sort_order ASC, id ASC)`,
 
   `CREATE TABLE IF NOT EXISTS social_activities (
     id BIGSERIAL PRIMARY KEY,
@@ -143,6 +160,11 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     updated_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_social_activities_pillar ON social_activities(pillar, sort_order)`,
+  `CREATE INDEX IF NOT EXISTS idx_social_activities_order ON social_activities(sort_order ASC, id ASC)`,
+  `CREATE INDEX IF NOT EXISTS idx_social_activities_featured ON social_activities(is_featured, sort_order ASC, id ASC)`,
+  `CREATE INDEX IF NOT EXISTS idx_social_activities_pillar_featured ON social_activities(pillar, is_featured, sort_order ASC, id ASC)`,
+  `CREATE INDEX IF NOT EXISTS idx_social_activities_fund_slug ON social_activities(fund_slug, sort_order ASC, id ASC)`,
+  `CREATE INDEX IF NOT EXISTS idx_social_activities_updated ON social_activities(COALESCE(updated_at, created_at) DESC, id DESC)`,
 
   `CREATE TABLE IF NOT EXISTS donations (
     id BIGSERIAL PRIMARY KEY,
@@ -168,6 +190,11 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_donations_contact ON donations(donor_contact)`,
   `CREATE INDEX IF NOT EXISTS idx_donations_status ON donations(payment_status, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_donations_fund ON donations(fund_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_donations_created ON donations(created_at DESC, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_donations_contact_lower ON donations(lower(donor_contact), created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_donations_email_lower ON donations(lower(donor_email), created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_donations_phone ON donations(donor_phone, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_donations_member ON donations(member_id)`,
   `ALTER TABLE donations DROP CONSTRAINT IF EXISTS donations_payment_method_check`,
   `ALTER TABLE donations ADD CONSTRAINT donations_payment_method_check CHECK (payment_method IN ('bkash', 'nagad', 'rocket', 'bangla_qr', 'bank', 'pledge'))`,
 
@@ -186,6 +213,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     updated_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_volunteers_status ON volunteers(status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_volunteers_created ON volunteers(created_at DESC, id DESC)`,
 
   `ALTER TABLE members ENABLE ROW LEVEL SECURITY`,
   `ALTER TABLE sessions ENABLE ROW LEVEL SECURITY`,
@@ -215,6 +243,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     created_at TEXT NOT NULL DEFAULT ''
   )`,
   `CREATE INDEX IF NOT EXISTS idx_translation_sources_active ON translation_sources(is_active, language, sort_order, slug)`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_translation_sources_custom ON translation_sources(slug) WHERE external_resource_id IS NULL`,
 
   `CREATE TABLE IF NOT EXISTS quran_surah_overlay_flags (
     surah_number INTEGER PRIMARY KEY,
@@ -238,6 +267,8 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_pg_quran_custom_trans_surah ON quran_custom_translations(surah_number, ayah_number)`,
   `CREATE INDEX IF NOT EXISTS idx_pg_quran_custom_trans_vk ON quran_custom_translations(verse_key)`,
   `CREATE INDEX IF NOT EXISTS idx_pg_quran_custom_trans_updated ON quran_custom_translations(updated_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_quran_custom_trans_vk_src ON quran_custom_translations(verse_key, source_slug)`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_quran_custom_trans_updated_nonempty ON quran_custom_translations(updated_at DESC) WHERE TRIM(translation_text) <> ''`,
 
   `CREATE TABLE IF NOT EXISTS quran_edited_surahs (
     surah_number INTEGER PRIMARY KEY,
@@ -284,6 +315,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_pg_quran_edited_trans_surah ON quran_edited_translations(surah_number, ayah_number)`,
   `CREATE INDEX IF NOT EXISTS idx_pg_quran_edited_trans_updated ON quran_edited_translations(updated_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_quran_edited_trans_updated_nonempty ON quran_edited_translations(updated_at DESC) WHERE TRIM(translation_text) <> ''`,
 
   `CREATE TABLE IF NOT EXISTS quran_edited_words (
     id BIGINT PRIMARY KEY,

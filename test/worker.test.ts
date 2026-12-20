@@ -2804,4 +2804,103 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(healthJson.hybrid.secondary).toBe("d1");
     expect(healthJson.hybrid.d1).toBe(true);
   });
+
+  it("uses covering, expression, and partial D1 indexes without TEMP B-TREE sorts", async () => {
+    const { SUPABASE_SCHEMA_STATEMENTS } = await import("../src/worker/lib/supabase-schema");
+    expect(
+      SUPABASE_SCHEMA_STATEMENTS.some((s) => s.includes("idx_articles_pub_coalesce"))
+    ).toBe(true);
+    expect(
+      SUPABASE_SCHEMA_STATEMENTS.some((s) => s.includes("idx_donations_contact_lower"))
+    ).toBe(true);
+
+    const explain = async (sql: string): Promise<string> => {
+      const res = await testEnv.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).all<{ detail: string }>();
+      return res.results.map((r) => r.detail).join(" | ");
+    };
+
+    const articlesAdminPlan = await explain("SELECT id FROM articles ORDER BY updated_at DESC, id DESC");
+    expect(articlesAdminPlan).toContain("idx_articles_updated");
+    expect(articlesAdminPlan).not.toContain("TEMP B-TREE");
+
+    const articlesPubPlan = await explain(
+      "SELECT id FROM articles WHERE is_published = 1 ORDER BY COALESCE(published_at, created_at) DESC LIMIT 20"
+    );
+    expect(articlesPubPlan).toContain("idx_articles_pub_coalesce");
+    expect(articlesPubPlan).not.toContain("TEMP B-TREE");
+
+    const articlesCatPlan = await explain(
+      "SELECT id FROM articles WHERE is_published = 1 AND category = 'Quranic Reflections' ORDER BY COALESCE(published_at, created_at) DESC LIMIT 20"
+    );
+    expect(articlesCatPlan).toContain("idx_articles_pub_cat_coalesce");
+    expect(articlesCatPlan).not.toContain("TEMP B-TREE");
+
+    const articlesTagsPlan = await explain(
+      "SELECT category, COALESCE(tags, '[]') AS tags FROM articles WHERE is_published = 1"
+    );
+    expect(articlesTagsPlan).toContain("COVERING INDEX idx_articles_pub_cat_tags");
+
+    const articlesCatLowerPlan = await explain(
+      "UPDATE articles SET category = 'x', updated_at = 'y' WHERE lower(category) = lower('z')"
+    );
+    expect(articlesCatLowerPlan).toContain("idx_articles_category_lower");
+
+    const taxonomiesListPlan = await explain("SELECT kind, name FROM article_taxonomies ORDER BY name ASC");
+    expect(taxonomiesListPlan).toContain("idx_article_taxonomies_name_kind");
+    expect(taxonomiesListPlan).not.toContain("TEMP B-TREE");
+
+    const taxonomiesDelPlan = await explain(
+      `DELETE FROM article_taxonomies
+       WHERE id IN (
+         SELECT id FROM article_taxonomies WHERE kind = 'tag' AND lower(name) = lower('test')
+       )`
+    );
+    expect(taxonomiesDelPlan).toContain("idx_article_taxonomies_kind_lower");
+
+    const commentsPlan = await explain(
+      "SELECT id FROM article_comments ORDER BY created_at DESC, id DESC LIMIT 100"
+    );
+    expect(commentsPlan).toContain("idx_article_comments_created");
+    expect(commentsPlan).not.toContain("TEMP B-TREE");
+
+    const socialFeaturedPlan = await explain(
+      "SELECT id FROM social_activities WHERE is_featured = 1 ORDER BY sort_order ASC, id ASC"
+    );
+    expect(socialFeaturedPlan).toContain("idx_social_activities_featured");
+    expect(socialFeaturedPlan).not.toContain("TEMP B-TREE");
+
+    const socialFundPlan = await explain(
+      "SELECT id FROM social_activities WHERE fund_slug = 'zakat' ORDER BY sort_order ASC, id ASC"
+    );
+    expect(socialFundPlan).toContain("idx_social_activities_fund_slug");
+    expect(socialFundPlan).not.toContain("TEMP B-TREE");
+
+    const donationsAdminPlan = await explain(
+      "SELECT id FROM donations ORDER BY created_at DESC, id DESC LIMIT 500"
+    );
+    expect(donationsAdminPlan).toContain("idx_donations_created");
+    expect(donationsAdminPlan).not.toContain("TEMP B-TREE");
+
+    const donationsLookupPlan = await explain(
+      "SELECT receipt_no FROM donations WHERE LOWER(donor_contact) = 'a' OR LOWER(donor_email) = 'a' OR donor_phone = 'a' ORDER BY created_at DESC LIMIT 50"
+    );
+    expect(donationsLookupPlan).toContain("MULTI-INDEX OR");
+
+    const bookmarksPlan = await explain(
+      "SELECT id FROM member_bookmarks WHERE member_id = 1 ORDER BY created_at DESC"
+    );
+    expect(bookmarksPlan).toContain("idx_member_bookmarks_member_created");
+    expect(bookmarksPlan).not.toContain("TEMP B-TREE");
+
+    const sourcesPlan = await explain(
+      "SELECT slug FROM translation_sources WHERE is_active = 1 ORDER BY language ASC, sort_order ASC, slug ASC"
+    );
+    expect(sourcesPlan).toContain("idx_translation_sources_active_slug");
+    expect(sourcesPlan).not.toContain("TEMP B-TREE");
+
+    const tafsirPartialPlan = await explain(
+      "SELECT 1 AS ok FROM ayahs WHERE surah_number = 2 AND (TRIM(COALESCE(tafsir_note_bn, '')) <> '' OR TRIM(COALESCE(tafsir_note_en, '')) <> '') LIMIT 1"
+    );
+    expect(tafsirPartialPlan).toContain("idx_ayahs_surah_tafsir_nonempty");
+  });
 });

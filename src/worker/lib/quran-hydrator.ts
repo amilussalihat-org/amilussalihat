@@ -747,7 +747,7 @@ export async function refreshSurahOverlayFlag(
         .prepare(
           `SELECT 1 AS ok FROM ayahs
            WHERE surah_number = ?
-             AND (TRIM(tafsir_note_bn) <> '' OR TRIM(tafsir_note_en) <> '')
+             AND (TRIM(COALESCE(tafsir_note_bn, '')) <> '' OR TRIM(COALESCE(tafsir_note_en, '')) <> '')
            LIMIT 1`
         )
         .bind(surahNumber)
