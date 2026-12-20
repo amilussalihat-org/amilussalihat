@@ -935,10 +935,13 @@ function getPgDbIfHybrid(c: Context<AppEnv>): HybridDb | null {
   return db.isPostgres ? db : null;
 }
 
-export async function hybridLoadTranslationSources(c: Context<AppEnv>): Promise<TranslationSource[]> {
+export async function hybridLoadTranslationSources(
+  c: Context<AppEnv>,
+  options: { bypassIsolateCache?: boolean } = {}
+): Promise<TranslationSource[]> {
   const pgDb = getPgDbIfHybrid(c);
   if (pgDb && (await ensureQuranOverlayPostgresReady(c.env.DB, pgDb))) {
-    if (pgIsolateSources && Date.now() < pgIsolateSources.expiresAt) {
+    if (!options.bypassIsolateCache && pgIsolateSources && Date.now() < pgIsolateSources.expiresAt) {
       return pgIsolateSources.sources;
     }
     try {
@@ -985,11 +988,12 @@ export async function hybridLoadQuranStats(c: Context<AppEnv>): Promise<QuranSta
 }
 
 export async function hybridLoadOverlayFlagsMap(
-  c: Context<AppEnv>
+  c: Context<AppEnv>,
+  options: { bypassIsolateCache?: boolean } = {}
 ): Promise<Map<number, SurahOverlayFlagRow> | null> {
   const pgDb = getPgDbIfHybrid(c);
   if (pgDb && (await ensureQuranOverlayPostgresReady(c.env.DB, pgDb))) {
-    if (pgIsolateFlags && Date.now() < pgIsolateFlags.expiresAt) {
+    if (!options.bypassIsolateCache && pgIsolateFlags && Date.now() < pgIsolateFlags.expiresAt) {
       return pgIsolateFlags.flags;
     }
     try {
@@ -1016,11 +1020,16 @@ export async function hybridLoadOverlayFlagsMap(
 }
 
 export async function hybridLoadEditedSurahMetaMap(
-  c: Context<AppEnv>
+  c: Context<AppEnv>,
+  options: { bypassIsolateCache?: boolean } = {}
 ): Promise<Map<number, Surah> | null> {
   const pgDb = getPgDbIfHybrid(c);
   if (pgDb && (await ensureQuranOverlayPostgresReady(c.env.DB, pgDb))) {
-    if (pgIsolateEditedSurahs && Date.now() < pgIsolateEditedSurahs.expiresAt) {
+    if (
+      !options.bypassIsolateCache &&
+      pgIsolateEditedSurahs &&
+      Date.now() < pgIsolateEditedSurahs.expiresAt
+    ) {
       return pgIsolateEditedSurahs.surahs;
     }
     try {
@@ -1047,15 +1056,16 @@ export async function hybridLoadEditedSurahMetaMap(
 export async function hybridLoadSurahOverlay(
   c: Context<AppEnv>,
   surahNumber: number,
-  options: { staticSurah?: Surah | null } = {}
+  options: { staticSurah?: Surah | null; bypassIsolateCache?: boolean } = {}
 ): Promise<SurahOverlayPayload> {
   const pgDb = getPgDbIfHybrid(c);
   if (pgDb && (await ensureQuranOverlayPostgresReady(c.env.DB, pgDb))) {
     try {
+      const bypass = Boolean(options.bypassIsolateCache);
       const [flagsMap, translationSources, editedSurahMap] = await Promise.all([
-        hybridLoadOverlayFlagsMap(c),
-        hybridLoadTranslationSources(c),
-        hybridLoadEditedSurahMetaMap(c),
+        hybridLoadOverlayFlagsMap(c, { bypassIsolateCache: bypass }),
+        hybridLoadTranslationSources(c, { bypassIsolateCache: bypass }),
+        hybridLoadEditedSurahMetaMap(c, { bypassIsolateCache: bypass }),
       ]);
 
       const flag = flagsMap?.get(surahNumber);
@@ -1194,6 +1204,49 @@ export async function hybridLoadCustomTranslationsByVerseKeys(
   } catch (err) {
     if (isD1QuotaError(err)) return [];
     throw err;
+  }
+}
+
+export async function hybridLoadEditedAyahsByVerseKeys(
+  c: Context<AppEnv>,
+  verseKeys: string[]
+): Promise<
+  Map<string, { arabic_text: string; translation_bn: string; translation_en: string }> | null
+> {
+  if (verseKeys.length === 0) return new Map();
+  const pgDb = getPgDbIfHybrid(c);
+  if (!pgDb || !(await ensureQuranOverlayPostgresReady(c.env.DB, pgDb))) {
+    return null;
+  }
+  try {
+    const placeholders = verseKeys.map(() => "?").join(", ");
+    const rows = await pgDb.all<{
+      verse_key: string;
+      arabic_text: string;
+      translation_bn: string;
+      translation_en: string;
+    }>(
+      `SELECT verse_key, arabic_text, translation_bn, translation_en
+       FROM quran_edited_ayahs
+       WHERE verse_key IN (${placeholders})`,
+      verseKeys
+    );
+    const map = new Map<
+      string,
+      { arabic_text: string; translation_bn: string; translation_en: string }
+    >();
+    for (const r of rows) {
+      map.set(r.verse_key, {
+        arabic_text: r.arabic_text,
+        translation_bn: r.translation_bn,
+        translation_en: r.translation_en,
+      });
+    }
+    return map;
+  } catch (err) {
+    if (!isPgAvailabilityError(err)) throw err;
+    markPgUnhealthy();
+    return null;
   }
 }
 

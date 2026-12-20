@@ -17,6 +17,8 @@ import { purgeEdgeCache } from "../lib/cache";
 import { isD1QuotaError, runWithCommentsTable } from "../lib/comments";
 import {
   getCommunityDb,
+  isHybridPostgresEnabled,
+  isPgCircuitOpen,
   openHyperdrivePostgresDirect,
 } from "../lib/hybrid-db";
 import {
@@ -51,7 +53,6 @@ import {
   hydrateSurahIntoDb,
   isMissingTableError,
   loadActiveTranslationSources,
-  loadQuranStats,
   loadSurahWithAyahs,
   refreshAyahSearchEntry,
   refreshQuranStatsCache,
@@ -60,8 +61,12 @@ import {
   resyncSurahCustomTranslationsFromDb,
   upsertCustomTranslationOverlayRows,
 } from "../lib/quran-hydrator";
+import { mergeSurahWithOverlay, type StaticSurahBundle } from "../../shared/quran-overlay";
 import {
   clearPostgresOverlayIsolateCache,
+  fetchWorkerAssetJson,
+  hybridLoadQuranStats,
+  hybridLoadSurahOverlay,
   seedPgQuranSearchFromAssets,
   syncSurahOverlayToSupabaseIfEnabled,
 } from "../lib/quran-overlay-hybrid";
@@ -74,13 +79,20 @@ function scheduleArticleTranslationWarmup(
   if (!article || article.is_published !== 1) return;
   try {
     const ctx = c.executionCtx;
-    const db = getCommunityDb(c);
+    const usePg = isHybridPostgresEnabled(c.env) && !isPgCircuitOpen();
     ctx.waitUntil(
-      warmArticleTranslations(article, {
-        env: c.env,
-        db,
-        waitUntil: (p) => ctx.waitUntil(p.catch(() => {})),
-      }).catch(() => {})
+      (async () => {
+        // Dedicated Postgres connection for background warmup so request cleanup never terminates it early
+        const bgDb = usePg ? openHyperdrivePostgresDirect(c.env) : null;
+        try {
+          await warmArticleTranslations(article, {
+            env: c.env,
+            db: bgDb,
+          });
+        } finally {
+          await bgDb?.close().catch(() => {});
+        }
+      })().catch(() => {})
     );
   } catch {
     // Outside Worker ExecutionContext (e.g., local test harness)
@@ -233,11 +245,11 @@ function cleanArticleBody(raw: string): string {
   return looksLikeHtml(raw) ? sanitizePostHtml(raw) : raw;
 }
 
-// GET /api/admin/overview - Dashboard summary stats (Quran snapshot from D1 + Dynamic community counts from Hybrid Postgres)
+// GET /api/admin/overview - Dashboard summary stats (Quran snapshot via Supabase/RAM cache + Dynamic counts from Supabase Primary)
 adminRoutes.get("/overview", async (c) => {
   const db = getCommunityDb(c);
   const [quranStats, dynamicRow] = await Promise.all([
-    loadQuranStats(c.env.DB),
+    hybridLoadQuranStats(c),
     db.first<Record<string, number>>(
       `SELECT
          (SELECT COUNT(*) FROM articles WHERE is_published = 1) AS published_articles,
@@ -318,12 +330,35 @@ adminRoutes.post("/hybrid/migrate-from-d1", async (c) => {
   }
 });
 
-// GET /api/admin/surahs/:number - Always load live fresh Surah + Ayahs + Translations straight from D1 (bypasses Edge cache)
+// GET /api/admin/surahs/:number - Serve fresh Surah via Static CDN + live Supabase overlay (fallback to D1 direct in local tests)
 adminRoutes.get("/surahs/:number", async (c) => {
   const surahNumber = Number.parseInt(c.req.param("number"), 10);
   if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
     return c.json({ error: "Invalid Surah number. Expected 1 to 114." }, 400);
   }
+
+  if (isHybridPostgresEnabled(c.env) && !isPgCircuitOpen() && c.env.ASSETS) {
+    const staticBundle = await fetchWorkerAssetJson<StaticSurahBundle>(
+      c,
+      `/data/surahs/${surahNumber}.json`
+    );
+    if (staticBundle?.surah && Array.isArray(staticBundle.ayahs)) {
+      const overlay = await hybridLoadSurahOverlay(c, surahNumber, {
+        staticSurah: staticBundle.surah,
+        bypassIsolateCache: true,
+      });
+      if (overlay.surah) {
+        const merged = mergeSurahWithOverlay(staticBundle, overlay);
+        return c.json({
+          surah: merged.surah,
+          ayahs: merged.ayahs,
+          translation_sources: merged.translation_sources,
+          source: "supabase-admin-hybrid",
+        });
+      }
+    }
+  }
+
   const { surah, ayahs, translation_sources } = await loadSurahWithAyahs(
     c.env.DB,
     surahNumber

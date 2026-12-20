@@ -21,6 +21,8 @@ export interface TranslationWorkerEnv {
 export interface TranslateBatchOptions {
   env?: TranslationWorkerEnv;
   db?: HybridDb | null;
+  /** Opens a dedicated Postgres connection for async `waitUntil` writes after request cleanup closes `db`. */
+  backgroundDbFactory?: () => HybridDb | null;
   waitUntil?: (promise: Promise<unknown>) => void;
 }
 
@@ -564,10 +566,13 @@ async function persistCleanTranslations(
       );
     }
 
-    if (options?.db?.isPostgres) {
+    const useAsyncBgDb = Boolean(options?.waitUntil && options?.backgroundDbFactory);
+    const targetDb = useAsyncBgDb ? options?.backgroundDbFactory?.() ?? null : (options?.db ?? null);
+
+    if (targetDb?.isPostgres) {
       try {
-        await ensurePgTranslationCacheTable(options.db);
-        const nowIso = options.db.now();
+        await ensurePgTranslationCacheTable(targetDb);
+        const nowIso = targetDb.now();
         const CHUNK_SIZE = 20;
         for (let i = 0; i < cleanWrites.length; i += CHUNK_SIZE) {
           const slice = cleanWrites.slice(i, i + CHUNK_SIZE);
@@ -576,7 +581,7 @@ async function persistCleanTranslations(
           for (const w of slice) {
             params.push(w.hash, w.translated, nowIso);
           }
-          await options.db.run(
+          await targetDb.run(
             `INSERT INTO translation_cache (cache_key, translated_text, updated_at)
              VALUES ${tuplesSql}
              ON CONFLICT (cache_key) DO UPDATE SET
@@ -587,6 +592,10 @@ async function persistCleanTranslations(
         }
       } catch {
         // Ignore non-fatal Postgres write errors
+      } finally {
+        if (useAsyncBgDb) {
+          await targetDb.close().catch(() => {});
+        }
       }
     }
   })();

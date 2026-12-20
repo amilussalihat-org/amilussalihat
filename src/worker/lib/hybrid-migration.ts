@@ -9,11 +9,13 @@ const HYBRID_TABLES = [
   "member_bookmarks",
   "subscribers",
   "articles",
+  "article_taxonomies",
   "article_comments",
   "donation_funds",
   "social_activities",
   "donations",
   "volunteers",
+  "site_settings",
 ] as const;
 
 export async function bootstrapSupabaseSchema(pgDb: HybridDb): Promise<void> {
@@ -448,6 +450,38 @@ export async function syncDynamicTablesFromD1ToSupabase(
     );
   }
   migrated.volunteers = volunteerRows.length;
+
+  // 11. article_taxonomies (keyed naturally by unique (kind, name))
+  const taxonomyRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT kind, name, created_at FROM article_taxonomies ORDER BY id ASC`
+  );
+  for (const r of taxonomyRows) {
+    await pgDb.run(
+      `INSERT INTO article_taxonomies (kind, name, created_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT (kind, name) DO NOTHING`,
+      [r.kind, r.name, r.created_at ?? ""]
+    );
+  }
+  migrated.article_taxonomies = taxonomyRows.length;
+
+  // 12. site_settings
+  const settingRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT setting_key, setting_value, updated_at FROM site_settings`
+  );
+  for (const r of settingRows) {
+    await pgDb.run(
+      `INSERT INTO site_settings (setting_key, setting_value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT (setting_key) DO UPDATE SET
+         setting_value = excluded.setting_value,
+         updated_at = excluded.updated_at`,
+      [r.setting_key, r.setting_value ?? "{}", r.updated_at ?? ""]
+    );
+  }
+  migrated.site_settings = settingRows.length;
 
   // Advance every BIGSERIAL sequence past the imported MAX(id)
   for (const tbl of SUPABASE_SEQUENCE_TABLES) {

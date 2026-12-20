@@ -24,7 +24,13 @@ import {
 } from "../lib/auth";
 import { hashPassword, timingSafeStringEqual, verifyPassword } from "../lib/crypto";
 import { withEdgeCache } from "../lib/cache";
-import { getCommunityDb, type HybridDb } from "../lib/hybrid-db";
+import {
+  getCommunityDb,
+  type HybridDb,
+  isHybridPostgresEnabled,
+  isPgCircuitOpen,
+  openHyperdrivePostgresDirect,
+} from "../lib/hybrid-db";
 import { STATIC_SURAH_CUTOFF } from "../lib/quran-hydrator";
 import {
   getStaticSurahIndex,
@@ -918,9 +924,11 @@ communityRoutes.post("/translate", async (c) => {
     waitUntil = undefined;
   }
 
+  const useBackgroundPg = isHybridPostgresEnabled(c.env) && !isPgCircuitOpen();
   const translations = await translateBatchBnToEn(parsed.data.items, {
     env: c.env,
     db: getCommunityDb(c),
+    backgroundDbFactory: useBackgroundPg ? () => openHyperdrivePostgresDirect(c.env) : undefined,
     waitUntil,
   });
   return c.json({ translations });

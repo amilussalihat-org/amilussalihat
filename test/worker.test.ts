@@ -1650,13 +1650,15 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(statusRes.status).toBe(200);
     const statusData = (await statusRes.json()) as {
       mode: string;
-      d1Counts: { articles: number; donation_funds: number };
-      communityCounts: { articles: number; donation_funds: number };
+      d1Counts: { articles: number; donation_funds: number; article_taxonomies: number; site_settings: number };
+      communityCounts: { articles: number; donation_funds: number; article_taxonomies: number; site_settings: number };
     };
     expect(statusData.mode).toBe("d1-only");
     expect(statusData.d1Counts.articles).toBeGreaterThanOrEqual(5);
     expect(statusData.d1Counts.donation_funds).toBeGreaterThanOrEqual(5);
     expect(statusData.communityCounts.articles).toBe(statusData.d1Counts.articles);
+    expect(statusData.communityCounts.article_taxonomies).toBe(statusData.d1Counts.article_taxonomies);
+    expect(statusData.communityCounts.site_settings).toBe(statusData.d1Counts.site_settings);
   });
 
   it("validates Bangla QR EMVCo payload and records bangla_qr donations with transaction ID in D1", async () => {
@@ -2625,7 +2627,16 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(mirroredInsert?.params).toEqual([77, "test-slug", "Test Title"]);
 
     expect(isPgAvailabilityError(Object.assign(new Error("duplicate key"), { code: "23505" }))).toBe(false);
+    expect(
+      isPgAvailabilityError(
+        Object.assign(new Error('relation "site_settings" does not exist'), { code: "42P01" })
+      )
+    ).toBe(false);
+    expect(
+      isPgAvailabilityError(Object.assign(new Error('column "tags" does not exist'), { code: "42703" }))
+    ).toBe(false);
     expect(isPgAvailabilityError(Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }))).toBe(true);
+    expect(isPgAvailabilityError(Object.assign(new Error("write CONNECTION_ENDED"), { code: "CONNECTION_ENDED" }))).toBe(true);
 
     resetPgCircuitForTests();
 
@@ -2729,6 +2740,61 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       hybridDb.run("INSERT INTO members (email) VALUES (?)", ["dup@example.com"])
     ).rejects.toThrow("duplicate key");
     expect(isPgCircuitOpen()).toBe(false);
+
+    // 5. Async background cache persistence uses standalone backgroundDbFactory instead of request-scoped DB
+    const { translateBatchBnToEn } = await import("../src/worker/lib/translator");
+    let bgFactoryCalls = 0;
+    let bgClosed = false;
+    const bgWrites: string[] = [];
+    const bgPromises: Promise<unknown>[] = [];
+    const originalFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      if (url.includes("clients5.google.com/translate_a/t")) {
+        return new Response(JSON.stringify({ sentences: [{ trans: "Clean Background Translation" }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return originalFetch(input as RequestInfo);
+    });
+    try {
+      const mockBgPg = {
+        ...mockPg,
+        run: async (sql: string) => {
+          bgWrites.push(sql);
+          return { changes: 1, lastRowId: null };
+        },
+        close: async () => {
+          bgClosed = true;
+        },
+      };
+      const requestPgStub = {
+        ...mockPg,
+        all: async <T = Record<string, unknown>>() => [] as T[],
+        run: async () => {
+          throw Object.assign(new Error("request client already closed"), { code: "CONNECTION_ENDED" });
+        },
+      };
+      const txOut = await translateBatchBnToEn(
+        [{ text: "পৃথক ব্যাকগ্রাউন্ড কানেকশন পরীক্ষা", format: "text" }],
+        {
+          db: requestPgStub,
+          backgroundDbFactory: () => {
+            bgFactoryCalls++;
+            return mockBgPg;
+          },
+          waitUntil: (p) => bgPromises.push(p),
+        }
+      );
+      expect(txOut[0]).toBe("Clean Background Translation");
+      await Promise.all(bgPromises);
+      expect(bgFactoryCalls).toBe(1);
+      expect(bgClosed).toBe(true);
+      expect(bgWrites.some((s) => s.includes("INSERT INTO translation_cache"))).toBe(true);
+    } finally {
+      fetchSpy.mockRestore();
+    }
 
     const healthRes = await exports.default.fetch("http://example.com/api/health");
     expect(healthRes.status).toBe(200);

@@ -25,6 +25,7 @@ import {
   fetchWorkerAssetJson,
   getStaticSurahIndex,
   hybridLoadCustomTranslationsByVerseKeys,
+  hybridLoadEditedAyahsByVerseKeys,
   hybridLoadEditedSurahMetaMap,
   hybridLoadOverlayFlagsMap,
   hybridLoadQuranStats,
@@ -612,20 +613,31 @@ quranRoutes.get("/ayahs/by-keys", (c) =>
         ayahNumber: Number.parseInt(aStr, 10),
       };
     });
-    const anyFullEditSurah =
-      flagsMap !== null &&
-      keyMeta.some((m) => flagsMap.get(m.surahNumber)?.has_full_edits === 1);
+    const fullEditKeys =
+      flagsMap === null
+        ? []
+        : keyMeta
+            .filter((m) => {
+              const flag = flagsMap.get(m.surahNumber);
+              return flag?.has_full_edits === 1 || flag?.has_edited_ayahs === 1;
+            })
+            .map((m) => m.verseKey);
 
-    if (!anyFullEditSurah && c.env.ASSETS) {
+    if (c.env.ASSETS) {
       const bucketIds = Array.from(
         new Set(keyMeta.map((m) => getPreviewBucketForSurah(m.surahNumber)))
       );
-      const shardResults = await Promise.all(
-        bucketIds.map((bId) =>
-          fetchWorkerAssetJson<StaticAyahPreviewMap>(c, `/data/previews/${bId}.json`, true)
-        )
-      );
-      if (shardResults.every((s) => s !== null)) {
+      const [shardResults, editedAyahMap] = await Promise.all([
+        Promise.all(
+          bucketIds.map((bId) =>
+            fetchWorkerAssetJson<StaticAyahPreviewMap>(c, `/data/previews/${bId}.json`, true)
+          )
+        ),
+        fullEditKeys.length > 0
+          ? hybridLoadEditedAyahsByVerseKeys(c, fullEditKeys)
+          : Promise.resolve(new Map()),
+      ]);
+      if (shardResults.every((s) => s !== null) && editedAyahMap !== null) {
         const mergedPreviews: StaticAyahPreviewMap = Object.assign({}, ...shardResults);
         const flaggedKeys =
           flagsMap === null
@@ -651,13 +663,14 @@ quranRoutes.get("/ayahs/by-keys", (c) =>
             const p = mergedPreviews[m.verseKey];
             if (!p) return null;
             const liveCustom = customByKey.get(m.verseKey);
+            const liveEdited = editedAyahMap.get(m.verseKey);
             return {
               verse_key: m.verseKey,
               surah_number: m.surahNumber,
               ayah_number: m.ayahNumber,
-              arabic_text: p.a,
-              translation_bn: p.b,
-              translation_en: p.e,
+              arabic_text: liveEdited?.arabic_text ?? p.a,
+              translation_bn: liveEdited?.translation_bn ?? p.b,
+              translation_en: liveEdited?.translation_en ?? p.e,
               amilus_bn: liveCustom?.amilus_bn ?? p.cb ?? "",
               amilus_en: liveCustom?.amilus_en ?? p.ce ?? "",
             };

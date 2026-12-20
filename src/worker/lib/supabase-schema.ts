@@ -350,6 +350,7 @@ export const SUPABASE_SEQUENCE_TABLES: readonly string[] = [
   "member_bookmarks",
   "subscribers",
   "articles",
+  "article_taxonomies",
   "article_comments",
   "donation_funds",
   "social_activities",

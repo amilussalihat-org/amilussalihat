@@ -39,14 +39,12 @@ export function resetPgCircuitForTests(): void {
 export function isPgAvailabilityError(err: unknown): boolean {
   const errObj = err && typeof err === "object" ? (err as { code?: unknown; message?: unknown }) : null;
   const code = typeof errObj?.code === "string" ? errObj.code.toUpperCase() : "";
-  // Deterministic application constraint / data errors must bubble up cleanly
+  // Deterministic application constraint, data, and schema/DDL errors must bubble up cleanly
+  // (never poison the 30s circuit breaker or bypass table auto-bootstrap handlers).
   if (
-    code === "23505" ||
-    code === "23502" ||
-    code === "23503" ||
-    code === "23514" ||
-    code === "22P02" ||
-    code === "22001"
+    code.startsWith("22") ||
+    code.startsWith("23") ||
+    code.startsWith("42")
   ) {
     return false;
   }
@@ -54,7 +52,6 @@ export function isPgAvailabilityError(err: unknown): boolean {
     code.startsWith("08") || // Connection exception
     code.startsWith("53") || // Insufficient resources (too many connections / disk / memory)
     code.startsWith("57") || // Operator intervention / shutdown
-    code === "42P01" || // Undefined table during pre-bootstrap
     code === "ECONNREFUSED" ||
     code === "ECONNRESET" ||
     code === "ETIMEDOUT" ||
@@ -67,7 +64,12 @@ export function isPgAvailabilityError(err: unknown): boolean {
   }
 
   const msg = (err instanceof Error ? err.message : String(err ?? "")).toLowerCase();
-  if (msg.includes("duplicate key") || msg.includes("unique constraint")) {
+  if (
+    msg.includes("duplicate key") ||
+    msg.includes("unique constraint") ||
+    msg.includes("does not exist") ||
+    msg.includes("syntax error")
+  ) {
     return false;
   }
   return (
@@ -84,8 +86,6 @@ export function isPgAvailabilityError(err: unknown): boolean {
     msg.includes("terminating") ||
     msg.includes("shutting down") ||
     msg.includes("read-only") ||
-    msg.includes("does not exist") ||
-    msg.includes("42p01") ||
     msg.includes("network") ||
     msg.includes("fetch failed")
   );
@@ -206,7 +206,8 @@ export function createPostgresClient(connectionString: string): Sql {
   return postgres(connectionString, {
     max: 5,
     fetch_types: false,
-    prepare: false,
+    connect_timeout: 8,
+    idle_timeout: 20,
     types: {
       int8: {
         to: 20,

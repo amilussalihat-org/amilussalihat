@@ -149,23 +149,35 @@ export async function upsertArticleTaxonomies(
   tags: string[]
 ): Promise<void> {
   const nowIso = db.now();
+  const seen = new Set<string>();
   const entries: Array<{ kind: "category" | "tag"; name: string }> = [];
-  const cleanCat = category.replace(/\s+/g, " ").trim().slice(0, 80);
-  if (cleanCat) entries.push({ kind: "category", name: cleanCat });
+  const pushUnique = (kind: "category" | "tag", raw: string, maxLen: number) => {
+    const clean = raw.replace(/\s+/g, " ").trim().slice(0, maxLen);
+    if (!clean) return;
+    const dedupeKey = `${kind}:${clean.toLowerCase()}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    entries.push({ kind, name: clean });
+  };
+
+  pushUnique("category", category, 80);
   for (const tg of parseArticleTags(tags)) {
-    entries.push({ kind: "tag", name: tg });
+    pushUnique("tag", tg, 50);
   }
   if (entries.length === 0) return;
 
   await runWithTaxonomiesTable(db, async () => {
+    const placeholders = entries.map(() => "(?, ?, ?)").join(", ");
+    const params: string[] = [];
     for (const item of entries) {
-      await db.run(
-        `INSERT INTO article_taxonomies (kind, name, created_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(kind, name) DO NOTHING`,
-        [item.kind, item.name, nowIso]
-      );
+      params.push(item.kind, item.name, nowIso);
     }
+    await db.run(
+      `INSERT INTO article_taxonomies (kind, name, created_at)
+       VALUES ${placeholders}
+       ON CONFLICT(kind, name) DO NOTHING`,
+      params
+    );
   });
 }
 
