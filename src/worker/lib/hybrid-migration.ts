@@ -538,6 +538,34 @@ async function collectTableCountsPg(db: HybridDb): Promise<Record<string, number
   return counts;
 }
 
+async function collectFullQuranCountsD1(d1: D1Database): Promise<Record<string, number>> {
+  const fullTables = ["surahs", "ayahs", "ayah_translations", "ayah_words"] as const;
+  const counts: Record<string, number> = {};
+  for (const tbl of fullTables) {
+    try {
+      const row = await d1.prepare(`SELECT COUNT(*) AS cnt FROM ${tbl}`).first<{ cnt: number }>();
+      counts[tbl] = Number(row?.cnt ?? 0);
+    } catch {
+      counts[tbl] = -1;
+    }
+  }
+  return counts;
+}
+
+async function collectFullQuranCountsPg(pgDb: HybridDb): Promise<Record<string, number>> {
+  const fullTables = ["surahs", "ayahs", "ayah_translations", "ayah_words"] as const;
+  const counts: Record<string, number> = {};
+  for (const tbl of fullTables) {
+    try {
+      const row = await pgDb.first<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${tbl}`);
+      counts[tbl] = Number(row?.cnt ?? 0);
+    } catch {
+      counts[tbl] = -1;
+    }
+  }
+  return counts;
+}
+
 export async function getHybridParityStatus(
   d1: D1Database,
   communityDb: HybridDb
@@ -546,6 +574,10 @@ export async function getHybridParityStatus(
   d1Counts: Record<string, number>;
   communityCounts: Record<string, number>;
   quranOverlayCounts: Record<string, number>;
+  quranFullCounts: {
+    d1: Record<string, number>;
+    supabase: Record<string, number>;
+  };
 }> {
   const d1Counts: Record<string, number> = {};
   for (const tbl of HYBRID_TABLES) {
@@ -557,10 +589,14 @@ export async function getHybridParityStatus(
     }
   }
 
-  const [communityCounts, quranOverlayCounts] = await Promise.all([
+  const [communityCounts, quranOverlayCounts, quranFullD1, quranFullPg] = await Promise.all([
     collectTableCountsPg(communityDb),
     communityDb.isPostgres
       ? collectOverlayCounts(communityDb)
+      : Promise.resolve({} as Record<string, number>),
+    collectFullQuranCountsD1(d1),
+    communityDb.isPostgres
+      ? collectFullQuranCountsPg(communityDb)
       : Promise.resolve({} as Record<string, number>),
   ]);
   return {
@@ -568,5 +604,9 @@ export async function getHybridParityStatus(
     d1Counts,
     communityCounts,
     quranOverlayCounts,
+    quranFullCounts: {
+      d1: quranFullD1,
+      supabase: quranFullPg,
+    },
   };
 }

@@ -68,6 +68,7 @@ import {
   fetchWorkerAssetJson,
   hybridLoadQuranStats,
   hybridLoadSurahOverlay,
+  seedPgFullQuranFromD1,
   seedPgQuranSearchFromAssets,
   syncSurahOverlayToSupabaseIfEnabled,
 } from "../lib/quran-overlay-hybrid";
@@ -360,6 +361,30 @@ adminRoutes.post("/hybrid/seed-search", async (c) => {
       .first<{ cnt: number }>("SELECT COUNT(*)::int AS cnt FROM quran_ayah_search")
       .catch(() => null);
     return c.json({ ok: true, startSurah, endSurah, seeded, totalIndexed: countRow?.cnt ?? seeded });
+  } finally {
+    await directPg.close();
+  }
+});
+
+// POST /api/admin/hybrid/seed-quran-full - Permanently pull & sync full Surahs, Ayahs, Translations, and Word-by-Word from D1 into Supabase
+adminRoutes.post("/hybrid/seed-quran-full", async (c) => {
+  const directPg = openHyperdrivePostgresDirect(c.env);
+  if (!directPg) {
+    return c.json({ error: "Supabase Hyperdrive PostgreSQL is not configured in this environment." }, 400);
+  }
+  const body = (await c.req.json().catch(() => ({}))) as {
+    startSurah?: number;
+    endSurah?: number;
+  };
+  const startSurah = Number.isInteger(Number(body?.startSurah))
+    ? Math.max(1, Math.min(114, Number(body.startSurah)))
+    : 1;
+  const endSurah = Number.isInteger(Number(body?.endSurah))
+    ? Math.max(startSurah, Math.min(114, Number(body.endSurah)))
+    : 114;
+  try {
+    const synced = await seedPgFullQuranFromD1(c.env.DB, directPg, { startSurah, endSurah });
+    return c.json({ ok: true, startSurah, endSurah, ...synced });
   } finally {
     await directPg.close();
   }

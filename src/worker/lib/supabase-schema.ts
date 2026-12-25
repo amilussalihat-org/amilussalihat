@@ -375,6 +375,73 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_pg_quran_search_surah ON quran_ayah_search(surah_number, ayah_number)`,
   `ALTER TABLE quran_ayah_search ENABLE ROW LEVEL SECURITY`,
+
+  // Canonical Full Quran Tables in Supabase (permanent hybrid mirror of D1 + static bundles)
+  `CREATE TABLE IF NOT EXISTS surahs (
+    id BIGINT,
+    surah_number INTEGER PRIMARY KEY,
+    name_arabic TEXT NOT NULL,
+    name_simple TEXT NOT NULL,
+    name_english TEXT NOT NULL,
+    name_bengali TEXT NOT NULL,
+    revelation_place TEXT NOT NULL CHECK (revelation_place IN ('makkah', 'madinah')),
+    revelation_order INTEGER NOT NULL DEFAULT 1,
+    bismillah_pre INTEGER NOT NULL DEFAULT 1,
+    ayah_count INTEGER NOT NULL DEFAULT 0,
+    summary_bn TEXT NOT NULL DEFAULT '',
+    summary_en TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE TABLE IF NOT EXISTS ayahs (
+    id BIGINT PRIMARY KEY,
+    surah_number INTEGER NOT NULL,
+    ayah_number INTEGER NOT NULL,
+    verse_key TEXT NOT NULL UNIQUE,
+    juz_number INTEGER NOT NULL DEFAULT 1,
+    page_number INTEGER NOT NULL DEFAULT 1,
+    arabic_text TEXT NOT NULL,
+    transliteration TEXT NOT NULL DEFAULT '',
+    transliteration_bn TEXT NOT NULL DEFAULT '',
+    translation_bn TEXT NOT NULL DEFAULT '',
+    translation_en TEXT NOT NULL DEFAULT '',
+    tafsir_note_bn TEXT NOT NULL DEFAULT '',
+    tafsir_note_en TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    UNIQUE (surah_number, ayah_number)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_ayahs_surah ON ayahs(surah_number, ayah_number)`,
+  `CREATE TABLE IF NOT EXISTS ayah_translations (
+    ayah_id BIGINT NOT NULL,
+    surah_number INTEGER NOT NULL,
+    ayah_number INTEGER NOT NULL,
+    verse_key TEXT NOT NULL,
+    source_slug TEXT NOT NULL,
+    language TEXT NOT NULL CHECK (language IN ('bn', 'en')),
+    translation_text TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (ayah_id, source_slug)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_ayah_trans_surah ON ayah_translations(surah_number, ayah_number)`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_ayah_trans_vk ON ayah_translations(verse_key, source_slug)`,
+  `CREATE TABLE IF NOT EXISTS ayah_words (
+    ayah_id BIGINT NOT NULL,
+    surah_number INTEGER NOT NULL,
+    ayah_number INTEGER NOT NULL,
+    word_position INTEGER NOT NULL,
+    arabic_word TEXT NOT NULL,
+    transliteration TEXT NOT NULL DEFAULT '',
+    transliteration_bn TEXT NOT NULL DEFAULT '',
+    meaning_bn TEXT NOT NULL DEFAULT '',
+    meaning_en TEXT NOT NULL DEFAULT '',
+    audio_url TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (ayah_id, word_position)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_ayah_words_surah ON ayah_words(surah_number, ayah_number, word_position)`,
+  `ALTER TABLE surahs ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE ayahs ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE ayah_translations ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE ayah_words ENABLE ROW LEVEL SECURITY`,
 ];
 
 export const SUPABASE_SEQUENCE_TABLES: readonly string[] = [

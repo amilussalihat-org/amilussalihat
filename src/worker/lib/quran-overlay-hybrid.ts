@@ -846,6 +846,8 @@ export async function syncQuranOverlaysFromD1ToPostgres(
   clearPostgresOverlayIsolateCache();
   pgOverlayMetaVerifiedAt = Date.now();
 
+  await syncSurahFullTablesToPostgres(d1, pgDb, surahNumber).catch(() => {});
+
   return {
     surahNumber,
     sources: 0,
@@ -1702,6 +1704,321 @@ export async function seedPgQuranSearchFromAssets(
 
   pgSearchVerifiedAt = Date.now();
   return totalUpserted;
+}
+
+const PG_FULL_QURAN_TABLES_SQL: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS surahs (
+    id BIGINT,
+    surah_number INTEGER PRIMARY KEY,
+    name_arabic TEXT NOT NULL,
+    name_simple TEXT NOT NULL,
+    name_english TEXT NOT NULL,
+    name_bengali TEXT NOT NULL,
+    revelation_place TEXT NOT NULL CHECK (revelation_place IN ('makkah', 'madinah')),
+    revelation_order INTEGER NOT NULL DEFAULT 1,
+    bismillah_pre INTEGER NOT NULL DEFAULT 1,
+    ayah_count INTEGER NOT NULL DEFAULT 0,
+    summary_bn TEXT NOT NULL DEFAULT '',
+    summary_en TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE TABLE IF NOT EXISTS ayahs (
+    id BIGINT PRIMARY KEY,
+    surah_number INTEGER NOT NULL,
+    ayah_number INTEGER NOT NULL,
+    verse_key TEXT NOT NULL UNIQUE,
+    juz_number INTEGER NOT NULL DEFAULT 1,
+    page_number INTEGER NOT NULL DEFAULT 1,
+    arabic_text TEXT NOT NULL,
+    transliteration TEXT NOT NULL DEFAULT '',
+    transliteration_bn TEXT NOT NULL DEFAULT '',
+    translation_bn TEXT NOT NULL DEFAULT '',
+    translation_en TEXT NOT NULL DEFAULT '',
+    tafsir_note_bn TEXT NOT NULL DEFAULT '',
+    tafsir_note_en TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    UNIQUE (surah_number, ayah_number)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_ayahs_surah ON ayahs(surah_number, ayah_number)`,
+  `CREATE TABLE IF NOT EXISTS ayah_translations (
+    ayah_id BIGINT NOT NULL,
+    surah_number INTEGER NOT NULL,
+    ayah_number INTEGER NOT NULL,
+    verse_key TEXT NOT NULL,
+    source_slug TEXT NOT NULL,
+    language TEXT NOT NULL CHECK (language IN ('bn', 'en')),
+    translation_text TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (ayah_id, source_slug)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_ayah_trans_surah ON ayah_translations(surah_number, ayah_number)`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_ayah_trans_vk ON ayah_translations(verse_key, source_slug)`,
+  `CREATE TABLE IF NOT EXISTS ayah_words (
+    ayah_id BIGINT NOT NULL,
+    surah_number INTEGER NOT NULL,
+    ayah_number INTEGER NOT NULL,
+    word_position INTEGER NOT NULL,
+    arabic_word TEXT NOT NULL,
+    transliteration TEXT NOT NULL DEFAULT '',
+    transliteration_bn TEXT NOT NULL DEFAULT '',
+    meaning_bn TEXT NOT NULL DEFAULT '',
+    meaning_en TEXT NOT NULL DEFAULT '',
+    audio_url TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (ayah_id, word_position)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pg_ayah_words_surah ON ayah_words(surah_number, ayah_number, word_position)`,
+  `ALTER TABLE surahs ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE ayahs ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE ayah_translations ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE ayah_words ENABLE ROW LEVEL SECURITY`,
+];
+
+let pgFullQuranSchemaReady = false;
+async function ensurePgFullQuranSchema(pgDb: HybridDb): Promise<void> {
+  if (!pgDb.isPostgres || pgFullQuranSchemaReady) return;
+  for (const stmt of PG_FULL_QURAN_TABLES_SQL) {
+    await pgDb.run(stmt).catch(() => {});
+  }
+  pgFullQuranSchemaReady = true;
+}
+
+/**
+ * Mirrors canonical Surah, Ayahs, all Translations (classic + editorial), and all Word-by-Word
+ * meanings for a single Surah from D1 into Supabase PostgreSQL permanently.
+ */
+export async function syncSurahFullTablesToPostgres(
+  d1: D1Database,
+  pgDb: HybridDb,
+  surahNumber: number,
+  options: { ensureSchema?: boolean } = {}
+): Promise<{ ayahs: number; translations: number; words: number }> {
+  if (!pgDb.isPostgres) return { ayahs: 0, translations: 0, words: 0 };
+  if (options.ensureSchema !== false) {
+    await ensurePgFullQuranSchema(pgDb);
+  }
+
+  const [surahRow, ayahRows, transRows, wordRows] = await Promise.all([
+    d1
+      .prepare(
+        `SELECT id, surah_number, name_arabic, name_simple, name_english, name_bengali,
+                revelation_place, revelation_order, bismillah_pre, ayah_count, summary_bn, summary_en, updated_at
+         FROM surahs WHERE surah_number = ?`
+      )
+      .bind(surahNumber)
+      .first<Surah & { updated_at?: string }>(),
+    readD1Safe<{
+      id: number;
+      surah_number: number;
+      ayah_number: number;
+      verse_key: string;
+      juz_number: number;
+      page_number: number;
+      arabic_text: string;
+      transliteration: string;
+      transliteration_bn: string;
+      translation_bn: string;
+      translation_en: string;
+      tafsir_note_bn: string;
+      tafsir_note_en: string;
+      updated_at: string;
+    }>(
+      d1,
+      `SELECT id, surah_number, ayah_number, verse_key, juz_number, page_number,
+              arabic_text, transliteration, transliteration_bn, translation_bn, translation_en,
+              tafsir_note_bn, tafsir_note_en, updated_at
+       FROM ayahs WHERE surah_number = ? ORDER BY ayah_number ASC`,
+      [surahNumber]
+    ),
+    readD1Safe<{
+      ayah_id: number;
+      surah_number: number;
+      ayah_number: number;
+      verse_key: string;
+      source_slug: string;
+      language: string;
+      translation_text: string;
+      updated_at: string;
+    }>(
+      d1,
+      `SELECT ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text, updated_at
+       FROM ayah_translations WHERE surah_number = ?`,
+      [surahNumber]
+    ),
+    readD1Safe<AyahWord & { updated_at?: string }>(
+      d1,
+      `SELECT ayah_id, surah_number, ayah_number, word_position,
+              arabic_word, transliteration, transliteration_bn, meaning_bn, meaning_en, audio_url, updated_at
+       FROM ayah_words WHERE surah_number = ? ORDER BY ayah_number ASC, word_position ASC`,
+      [surahNumber]
+    ),
+  ]);
+
+  if (surahRow) {
+    await pgDb.run(
+      `INSERT INTO surahs (
+         id, surah_number, name_arabic, name_simple, name_english, name_bengali,
+         revelation_place, revelation_order, bismillah_pre, ayah_count, summary_bn, summary_en, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (surah_number) DO UPDATE SET
+         id = excluded.id,
+         name_arabic = excluded.name_arabic,
+         name_simple = excluded.name_simple,
+         name_english = excluded.name_english,
+         name_bengali = excluded.name_bengali,
+         revelation_place = excluded.revelation_place,
+         revelation_order = excluded.revelation_order,
+         bismillah_pre = excluded.bismillah_pre,
+         ayah_count = excluded.ayah_count,
+         summary_bn = excluded.summary_bn,
+         summary_en = excluded.summary_en,
+         updated_at = excluded.updated_at`,
+      [
+        surahRow.id ?? surahRow.surah_number,
+        surahRow.surah_number,
+        surahRow.name_arabic,
+        surahRow.name_simple,
+        surahRow.name_english,
+        surahRow.name_bengali,
+        surahRow.revelation_place,
+        surahRow.revelation_order ?? 1,
+        surahRow.bismillah_pre ?? 1,
+        surahRow.ayah_count,
+        surahRow.summary_bn ?? "",
+        surahRow.summary_en ?? "",
+        surahRow.updated_at ?? "",
+      ]
+    );
+  }
+
+  await batchUpsertPostgres(
+    pgDb,
+    `INSERT INTO ayahs (
+       id, surah_number, ayah_number, verse_key, juz_number, page_number,
+       arabic_text, transliteration, transliteration_bn, translation_bn, translation_en,
+       tafsir_note_bn, tafsir_note_en, updated_at
+     )`,
+    `ON CONFLICT (id) DO UPDATE SET
+       surah_number = excluded.surah_number,
+       ayah_number = excluded.ayah_number,
+       verse_key = excluded.verse_key,
+       juz_number = excluded.juz_number,
+       page_number = excluded.page_number,
+       arabic_text = excluded.arabic_text,
+       transliteration = excluded.transliteration,
+       transliteration_bn = excluded.transliteration_bn,
+       translation_bn = excluded.translation_bn,
+       translation_en = excluded.translation_en,
+       tafsir_note_bn = excluded.tafsir_note_bn,
+       tafsir_note_en = excluded.tafsir_note_en,
+       updated_at = excluded.updated_at`,
+    14,
+    ayahRows.map((a) => [
+      a.id,
+      a.surah_number,
+      a.ayah_number,
+      a.verse_key,
+      a.juz_number ?? 1,
+      a.page_number ?? 1,
+      a.arabic_text,
+      a.transliteration ?? "",
+      a.transliteration_bn ?? "",
+      a.translation_bn ?? "",
+      a.translation_en ?? "",
+      a.tafsir_note_bn ?? "",
+      a.tafsir_note_en ?? "",
+      a.updated_at ?? "",
+    ]),
+    100
+  );
+
+  await batchUpsertPostgres(
+    pgDb,
+    `INSERT INTO ayah_translations (
+       ayah_id, surah_number, ayah_number, verse_key, source_slug, language, translation_text, updated_at
+     )`,
+    `ON CONFLICT (ayah_id, source_slug) DO UPDATE SET
+       surah_number = excluded.surah_number,
+       ayah_number = excluded.ayah_number,
+       verse_key = excluded.verse_key,
+       language = excluded.language,
+       translation_text = excluded.translation_text,
+       updated_at = excluded.updated_at`,
+    8,
+    transRows.map((t) => [
+      t.ayah_id,
+      t.surah_number,
+      t.ayah_number,
+      t.verse_key,
+      t.source_slug,
+      t.language === "en" ? "en" : "bn",
+      t.translation_text ?? "",
+      t.updated_at ?? "",
+    ]),
+    160
+  );
+
+  await pgDb.run("DELETE FROM ayah_words WHERE surah_number = ?", [surahNumber]);
+  await batchUpsertPostgres(
+    pgDb,
+    `INSERT INTO ayah_words (
+       ayah_id, surah_number, ayah_number, word_position,
+       arabic_word, transliteration, transliteration_bn, meaning_bn, meaning_en, audio_url, updated_at
+     )`,
+    `ON CONFLICT (ayah_id, word_position) DO UPDATE SET
+       arabic_word = excluded.arabic_word,
+       transliteration = excluded.transliteration,
+       transliteration_bn = excluded.transliteration_bn,
+       meaning_bn = excluded.meaning_bn,
+       meaning_en = excluded.meaning_en,
+       audio_url = excluded.audio_url,
+       updated_at = excluded.updated_at`,
+    11,
+    wordRows.map((w) => [
+      w.ayah_id,
+      w.surah_number,
+      w.ayah_number,
+      w.word_position,
+      w.arabic_word,
+      w.transliteration ?? "",
+      w.transliteration_bn ?? "",
+      w.meaning_bn ?? "",
+      w.meaning_en ?? "",
+      w.audio_url ?? "",
+      w.updated_at ?? "",
+    ]),
+    140
+  );
+
+  return {
+    ayahs: ayahRows.length,
+    translations: transRows.length,
+    words: wordRows.length,
+  };
+}
+
+export async function seedPgFullQuranFromD1(
+  d1: D1Database,
+  pgDb: HybridDb,
+  options: { startSurah?: number; endSurah?: number } = {}
+): Promise<{ surahs: number; ayahs: number; translations: number; words: number }> {
+  if (!pgDb.isPostgres) return { surahs: 0, ayahs: 0, translations: 0, words: 0 };
+  await ensurePgFullQuranSchema(pgDb);
+
+  const startSurah = Math.max(1, Math.min(114, options.startSurah ?? 1));
+  const endSurah = Math.max(startSurah, Math.min(114, options.endSurah ?? 114));
+
+  let ayahs = 0;
+  let translations = 0;
+  let words = 0;
+  for (let s = startSurah; s <= endSurah; s++) {
+    const res = await syncSurahFullTablesToPostgres(d1, pgDb, s, { ensureSchema: false });
+    ayahs += res.ayahs;
+    translations += res.translations;
+    words += res.words;
+  }
+
+  return { surahs: endSurah - startSurah + 1, ayahs, translations, words };
 }
 
 async function ensurePgQuranSearchReady(
