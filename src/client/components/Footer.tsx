@@ -315,7 +315,7 @@ export function Footer() {
             </span>
             <span className="hidden sm:inline mx-2 opacity-40">•</span>
             <span className="block sm:inline mt-1 sm:mt-0">
-              Designed by{" "}
+              Designed &amp; Developed by{" "}
               <a
                 href="https://www.upwork.com/freelancers/~01e6f18d96f1c7294f"
                 target="_blank"
