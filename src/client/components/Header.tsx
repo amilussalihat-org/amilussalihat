@@ -674,18 +674,25 @@ export function Header() {
             <span className="font-bengali">{t("প্রবন্ধ", "Articles")}</span>
           </Link>
 
-          <button
-            type="button"
-            onTouchStart={prefetchSearchModal}
-            onClick={() => setSearchOpen(true)}
-            aria-label={t("অনুসন্ধান", "Search")}
-            title={t("অনুসন্ধান (কুরআন ও প্রবন্ধ)", "Search Quran and Articles")}
-            data-testid="mobile-search-btn"
-            className="inline-flex h-8 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          <Link
+            to="/donate"
+            onClick={() => {
+              setMobileOpen(false);
+              setMobileSettingsOpen(false);
+            }}
+            aria-label={t("দান করুন", "Donate")}
+            title={t("দান করুন ও তহবিল", "Donate & Funds")}
+            aria-current={location.pathname.startsWith("/donate") ? "page" : undefined}
+            data-testid="mobile-donate-link"
+            className={`inline-flex h-8 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold transition-colors ${
+              location.pathname.startsWith("/donate")
+                ? "bg-emerald-700/15 text-emerald-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+                : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
+            }`}
           >
-            <Search className="h-3.5 w-3.5 shrink-0" />
-            <span className="font-bengali">{t("খুঁজুন", "Search")}</span>
-          </button>
+            <HeartHandshake className="h-3.5 w-3.5 shrink-0" />
+            <span className="font-bengali">{t("দান", "Donate")}</span>
+          </Link>
 
           <button
             type="button"
@@ -779,27 +786,28 @@ export function Header() {
             </span>
           </Link>
 
-          <Link
-            to="/donate"
+          <button
+            type="button"
+            onTouchStart={prefetchSearchModal}
             onClick={() => {
               setMobileOpen(false);
               setMobileSettingsOpen(false);
+              setSearchOpen(true);
             }}
-            aria-label={t("দান করুন", "Donate")}
-            title={t("দান করুন ও তহবিল", "Donate & Funds")}
-            aria-current={location.pathname.startsWith("/donate") ? "page" : undefined}
-            data-testid="mobile-bottom-donate"
-            className={`flex h-12 min-w-[58px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-all active:scale-95 ${
-              location.pathname.startsWith("/donate") && !mobileOpen && !mobileSettingsOpen
+            aria-label={t("অনুসন্ধান", "Search")}
+            title={t("অনুসন্ধান (কুরআন ও প্রবন্ধ)", "Search Quran and Articles")}
+            data-testid="mobile-bottom-search"
+            className={`flex h-12 min-w-[58px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-all active:scale-95 cursor-pointer ${
+              searchOpen && !mobileOpen && !mobileSettingsOpen
                 ? "btn-logo shadow-sm"
                 : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
             }`}
           >
-            <HeartHandshake className="h-[18px] w-[18px]" />
+            <Search className="h-[18px] w-[18px]" />
             <span className="font-bengali text-[10px] font-semibold leading-none">
-              {t("দান", "Donate")}
+              {t("খুঁজুন", "Search")}
             </span>
-          </Link>
+          </button>
 
           <button
             type="button"
