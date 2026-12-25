@@ -294,13 +294,13 @@ export function Header() {
             }}
           >
             <img
-              src="/logo-96.webp"
+              src="/logo-96.webp?v=2"
               alt="আমিলুস সালিহাত — Amilus Salihat"
               width={44}
               height={44}
               fetchPriority="high"
               decoding="async"
-              className="h-9 w-9 lg:h-11 lg:w-11 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-white/30 transition-transform duration-200 group-hover:scale-105"
+              className="h-9 w-9 lg:h-11 lg:w-11 shrink-0 object-contain drop-shadow-sm transition-transform duration-200 group-hover:scale-105"
             />
             <div className="leading-tight whitespace-nowrap shrink-0 notranslate" translate="no">
               <div

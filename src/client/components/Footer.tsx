@@ -94,13 +94,13 @@ export function Footer() {
           <div className="sm:col-span-2 lg:col-span-4 space-y-3">
             <div className="flex items-center gap-3">
               <img
-                src="/logo-96.webp"
+                src="/logo-96.webp?v=2"
                 alt="আমিলুস সালিহাত — Amilus Salihat"
                 width={44}
                 height={44}
                 loading="lazy"
                 decoding="async"
-                className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-white/30"
+                className="h-10 w-10 shrink-0 object-contain drop-shadow-sm"
               />
               <div className="notranslate" translate="no">
                 <h3 lang="bn" className="font-bengali text-lg font-bold text-[var(--text-primary)]">

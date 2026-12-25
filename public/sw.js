@@ -1,7 +1,7 @@
 // Amilus Salihat Offline Service Worker (App Shell + Static Quran Data + Cached Recitation Audio)
 
-const SHELL_CACHE = "amilus-shell-v1";
-const APP_CACHE = "amilus-app-v1";
+const SHELL_CACHE = "amilus-shell-v2";
+const APP_CACHE = "amilus-app-v2";
 const DATA_CACHE = "amilus-quran-data-v1";
 const AUDIO_CACHE = "amilus-quran-audio-v1";
 
@@ -9,7 +9,7 @@ const VALID_CACHES = new Set([SHELL_CACHE, APP_CACHE, DATA_CACHE, AUDIO_CACHE]);
 
 const PRECACHE_SHELL = ["/"];
 const PRECACHE_APP = [
-  "/logo-96.webp",
+  "/logo-96.webp?v=2",
   "/site.webmanifest",
   "/fonts/Bornomala-Regular.woff2",
   "/fonts/Bornomala-Bold.woff2",
