@@ -11,7 +11,7 @@ import {
   parseQuranVerseKeyQuery,
   parseSurahNumberQuery,
 } from "../../shared/quran-search";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import { apiFetch, fetchStaticJson } from "../lib/api";
 import { instantTranslateBnToEnCached, useTranslationVersion } from "../lib/translate-runtime";
 
@@ -23,7 +23,8 @@ export function GlobalSearchModal({
   onClose: () => void;
 }) {
   useTranslationVersion();
-  const { lang, t } = useApp();
+  const { lang } = useApp();
+  const t = usePageCopy("modals");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResult, setSearchResult] = useState<QuranSearchResult | null>(null);
   const [searching, setSearching] = useState(false);

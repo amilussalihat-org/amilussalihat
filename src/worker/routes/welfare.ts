@@ -6,7 +6,7 @@ import { normalizeArticleRecord } from "../../shared/site-settings";
 import type { AppEnv } from "../lib/auth";
 import { withEdgeCache } from "../lib/cache";
 import { getCommunityDb } from "../lib/hybrid-db";
-import { loadSocialLinks } from "../lib/site-store";
+import { loadPublicSiteSettings } from "../lib/site-store";
 
 export const welfareRoutes = new Hono<AppEnv>();
 
@@ -70,7 +70,7 @@ function generateReceiptNumber(): string {
 welfareRoutes.get("/home", (c) =>
   withEdgeCache(c, 3600, async () => {
     const db = getCommunityDb(c);
-    const [funds, summaryRow, activities, rawArticles, socialLinks] = await Promise.all([
+    const [funds, summaryRow, activities, rawArticles, publicSettings] = await Promise.all([
       db.all<DonationFund>(
         "SELECT * FROM donation_funds WHERE is_active = 1 ORDER BY sort_order ASC, id ASC"
       ),
@@ -88,7 +88,7 @@ welfareRoutes.get("/home", (c) =>
          ORDER BY COALESCE(published_at, created_at) DESC
          LIMIT 3`
       ),
-      loadSocialLinks(db),
+      loadPublicSiteSettings(db),
     ]);
 
     const articles = rawArticles.map((raw) => {
@@ -106,7 +106,8 @@ welfareRoutes.get("/home", (c) =>
       total_raised: summaryRow?.total_raised ?? 0,
       activities,
       articles,
-      socialLinks,
+      socialLinks: publicSettings.socialLinks,
+      pageCopy: publicSettings.pageCopy,
     });
   })
 );

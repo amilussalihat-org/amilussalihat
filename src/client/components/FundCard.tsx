@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { ArrowRight, BookOpen, HeartHandshake } from "lucide-react";
 import type { DonationFund } from "../../shared/types";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import { instantTranslateBnToEnCached, localizeDigits } from "../lib/translate-runtime";
 import {
   formatBdt,
@@ -18,7 +18,8 @@ export function FundCard({
   selected?: boolean;
   onSelect?: (fund: DonationFund) => void;
 }) {
-  const { lang, t } = useApp();
+  const { lang } = useApp();
+  const t = usePageCopy("donate");
   const pct =
     fund.target_amount > 0
       ? Math.min(100, Math.round((fund.raised_amount / fund.target_amount) * 100))

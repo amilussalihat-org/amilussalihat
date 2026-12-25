@@ -44,6 +44,7 @@ import { buildAutoExcerpt, ensureEditorHtml, stripHtmlToText } from "../../share
 import { isEditorialTranslationSlug } from "../../shared/quran-search";
 import { DEFAULT_SOCIAL_LINKS, parseArticleTags } from "../../shared/site-settings";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
+import { AdminPageCopyEditor } from "../components/AdminPageCopyEditor";
 import { RichTextEditor } from "../components/RichTextEditor";
 import { useApp } from "../context/AppContext";
 import { apiFetch, clearClientApiCache } from "../lib/api";
@@ -83,7 +84,7 @@ interface AdminStats {
   total_volunteers?: number;
 }
 
-type AdminTab = "overview" | "welfare" | "quran" | "articles" | "community";
+type AdminTab = "overview" | "welfare" | "quran" | "articles" | "page-copy" | "community";
 
 function triggerCsvDownload(filename: string, header: string, matrix: unknown[][]) {
   const rows = matrix.map((cols) =>
@@ -104,7 +105,7 @@ export function AdminPage() {
 
   const initialTab = (searchParams.get("tab") as AdminTab) || "overview";
   const [tab, setTab] = useState<AdminTab>(
-    ["overview", "welfare", "quran", "articles", "community"].includes(initialTab)
+    ["overview", "welfare", "quran", "articles", "page-copy", "community"].includes(initialTab)
       ? initialTab
       : "overview"
   );
@@ -1175,6 +1176,7 @@ export function AdminPage() {
             { id: "welfare", labelBn: "অনুদান ও কার্যক্রম", labelEn: "Donations & Welfare", icon: HeartHandshake },
             { id: "quran", labelBn: "কুরআন ও শব্দার্থ", labelEn: "Quran & WBW Editor", icon: BookOpen },
             { id: "articles", labelBn: "প্রবন্ধ / ব্লগ", labelEn: "Articles / Blog", icon: FileText },
+            { id: "page-copy", labelBn: "পেইজ টেক্সট ও বাটন", labelEn: "Page Texts & Buttons", icon: Pencil },
             { id: "community", labelBn: "সাবস্ক্রাইবার ও সদস্য", labelEn: "Subscribers & Members", icon: Users },
           ].map((item) => {
             const Icon = item.icon;
@@ -1404,6 +1406,9 @@ export function AdminPage() {
           </div>
         </div>
       )}
+
+      {/* TAB: Live Page Texts & Buttons Editor */}
+      {tab === "page-copy" && <AdminPageCopyEditor />}
 
       {/* TAB 2: Quran & Word-by-Word Live Editor */}
       {tab === "quran" && (

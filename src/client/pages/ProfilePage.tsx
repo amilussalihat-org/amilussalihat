@@ -28,7 +28,7 @@ import type {
   TafsirSourceKey,
 } from "../../shared/types";
 import { DEFAULT_READING_PREFS, clampFontScale } from "../../shared/personal-settings";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
 import { localizeDigits } from "../lib/translate-runtime";
 import { QURAN_RECITERS } from "../lib/quran-audio";
@@ -72,7 +72,6 @@ export function ProfilePage() {
     setTheme,
     lang,
     setLang,
-    t,
     reciterId,
     setReciterId,
     readingPrefs,
@@ -81,6 +80,7 @@ export function ProfilePage() {
     resetPersonalSettings,
     settingsSyncStatus,
   } = useApp();
+  const t = usePageCopy("profile");
 
   const [bookmarks, setBookmarks] = useState<MemberBookmark[]>([]);
   const [bookmarksLoading, setBookmarksLoading] = useState(false);

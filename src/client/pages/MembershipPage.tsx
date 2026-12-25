@@ -19,7 +19,7 @@ import type {
   MembershipTier,
   VolunteerRole,
 } from "../../shared/types";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
 import {
   instantTranslateBnToEnCached as instantTranslateBnToEn,
@@ -89,7 +89,8 @@ const TIERS: Array<{
 ];
 
 export function MembershipPage() {
-  const { user, lang, t, setUser, refreshAuth, logout } = useApp();
+  const { user, lang, setUser, refreshAuth, logout } = useApp();
+  const t = usePageCopy("membership");
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeSection = searchParams.get("tab") === "volunteer" ? "volunteer" : "member";
@@ -985,10 +986,12 @@ export function MembershipPage() {
                 {lang === "en" ? tier.titleBn : tier.titleEn}
               </p>
               <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
-                {(lang === "en" ? tier.featuresEn : tier.featuresBn).map((f) => (
-                  <li key={f} className="flex items-start gap-2">
+                {tier.featuresBn.map((featureBn, idx) => (
+                  <li key={featureBn} className="flex items-start gap-2">
                     <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-[#E0CEBA] shrink-0 mt-0.5" />
-                    <span className="font-bengali text-xs">{f}</span>
+                    <span className="font-bengali text-xs">
+                      {t(featureBn, tier.featuresEn[idx] ?? featureBn)}
+                    </span>
                   </li>
                 ))}
               </ul>

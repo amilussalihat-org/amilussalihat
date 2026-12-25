@@ -19,7 +19,7 @@ import {
 import type { Article, ArticleComment, CommentMathChallenge } from "../../shared/types";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { FacebookIcon, TelegramIcon, WhatsAppIcon } from "../components/SocialIcons";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
 import {
   instantTranslateBnToEnCached as instantTranslateBnToEn,
@@ -30,7 +30,8 @@ import {
 export function ArticleDetailPage() {
   useTranslationVersion();
   const { slug } = useParams();
-  const { user, lang, t } = useApp();
+  const { user, lang } = useApp();
+  const t = usePageCopy("articles");
   const [article, setArticle] = useState<Article | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

@@ -45,7 +45,7 @@ import {
 } from "../../shared/quran-overlay";
 import { matchesSurahSearch } from "../../shared/arabic-normalize";
 import { toArabicIndicDigits } from "../../shared/transliteration";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import {
   apiFetch,
   clearClientApiCache,
@@ -132,7 +132,8 @@ export function SurahPage() {
   const embedThemeParam = searchParams.get("theme") === "dark" ? "dark" : "light";
   const embedWbwParam = searchParams.get("wbw") !== "0";
 
-  const { user, lang, t, readingPrefs, updateReadingPrefs, reciterId, setReciterId } = useApp();
+  const { user, lang, readingPrefs, updateReadingPrefs, reciterId, setReciterId } = useApp();
+  const t = usePageCopy("surah");
 
   const [allSurahs, setAllSurahs] = useState<Surah[]>([]);
   const [surah, setSurah] = useState<Surah | null>(null);

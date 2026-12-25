@@ -1,4 +1,5 @@
 import type { Article, DonationFund, SocialActivity } from "../../shared/types";
+import type { PageCopySettings } from "../../shared/page-copy";
 import type { SocialLinksSettings } from "../../shared/site-settings";
 import { apiFetch } from "./api";
 
@@ -8,6 +9,12 @@ export interface HomeBootstrapResponse {
   activities: SocialActivity[];
   articles: Article[];
   socialLinks: SocialLinksSettings;
+  pageCopy?: PageCopySettings;
+}
+
+export interface PublicSiteSettingsResponse {
+  socialLinks: SocialLinksSettings;
+  pageCopy: PageCopySettings;
 }
 
 declare global {
@@ -17,6 +24,7 @@ declare global {
 }
 
 let cachedHomePromise: Promise<HomeBootstrapResponse | null> | null = null;
+let cachedPublicSettingsPromise: Promise<PublicSiteSettingsResponse | null> | null = null;
 
 /**
  * Reads the early T=0 preloaded `/api/home` response if started in index.html,
@@ -39,6 +47,34 @@ export function getHomeBootstrapData(): Promise<HomeBootstrapResponse | null> {
   return cachedHomePromise;
 }
 
+/**
+ * Loads `{ socialLinks, pageCopy }` once per session: reuses `/api/home` when on Home
+ * or already fetched, otherwise shares a single Edge-cached `/api/site-settings/public` request.
+ */
+export function getPublicSiteSettings(): Promise<PublicSiteSettingsResponse | null> {
+  const isHome = typeof window !== "undefined" && window.location?.pathname === "/";
+  if (isHome || cachedHomePromise) {
+    return getHomeBootstrapData().then(async (boot) => {
+      if (boot?.socialLinks && boot.pageCopy !== undefined) {
+        return {
+          socialLinks: boot.socialLinks,
+          pageCopy: boot.pageCopy,
+        };
+      }
+      return await fetchPublicSiteSettingsDirect();
+    });
+  }
+  return fetchPublicSiteSettingsDirect();
+}
+
+function fetchPublicSiteSettingsDirect(): Promise<PublicSiteSettingsResponse | null> {
+  if (!cachedPublicSettingsPromise) {
+    cachedPublicSettingsPromise = apiFetch<PublicSiteSettingsResponse>("/api/site-settings/public")
+      .catch(() => null);
+  }
+  return cachedPublicSettingsPromise;
+}
+
 async function fetchHomeFallback(): Promise<HomeBootstrapResponse | null> {
   try {
     return await apiFetch<HomeBootstrapResponse>("/api/home");
@@ -49,4 +85,5 @@ async function fetchHomeFallback(): Promise<HomeBootstrapResponse | null> {
 
 export function clearHomeBootstrapCache(): void {
   cachedHomePromise = null;
+  cachedPublicSettingsPromise = null;
 }

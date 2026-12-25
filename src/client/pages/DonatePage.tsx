@@ -22,7 +22,7 @@ import type {
   PaymentMethod,
 } from "../../shared/types";
 import { FundCard } from "../components/FundCard";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
 import {
   instantTranslateBnToEnCached as instantTranslateBnToEn,
@@ -70,7 +70,8 @@ export function DonatePage() {
   useTranslationVersion();
   const { slug } = useParams<{ slug?: string }>();
   const [searchParams] = useSearchParams();
-  const { lang, t } = useApp();
+  const { lang } = useApp();
+  const t = usePageCopy("donate");
 
   const [funds, setFunds] = useState<DonationFund[]>([]);
   const [totalRaised, setTotalRaised] = useState(0);

@@ -20,7 +20,14 @@ import {
   sanitizeUserPersonalSettings,
 } from "../../shared/personal-settings";
 import { DEFAULT_RECITER_ID, QURAN_RECITERS } from "../../shared/reciters";
+import {
+  type PageCopySettings,
+  type PageId,
+  resolvePageText,
+  sanitizePageCopySettings,
+} from "../../shared/page-copy";
 import { apiFetch } from "../lib/api";
+import { getPublicSiteSettings } from "../lib/home-bootstrap";
 import {
   isAutoTranslatorLoaded,
   preloadAutoTranslator,
@@ -201,6 +208,8 @@ interface AppContextValue {
   savePersonalSettings: (patch: UserPersonalSettings) => Promise<UserPersonalSettings | null>;
   resetPersonalSettings: () => Promise<void>;
   settingsSyncStatus: SettingsSyncStatus;
+  pageCopy: PageCopySettings;
+  setPageCopy: (next: PageCopySettings) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -220,7 +229,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUserState] = useState<MemberProfile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [settingsSyncStatus, setSettingsSyncStatus] = useState<SettingsSyncStatus>("idle");
+  const [pageCopy, setPageCopyState] = useState<PageCopySettings>({});
   const [, setTranslatorTick] = useState(0);
+
+  const setPageCopy = useCallback((next: PageCopySettings) => {
+    setPageCopyState(sanitizePageCopySettings(next));
+  }, []);
 
   const userRef = useRef<MemberProfile | null>(null);
   const appliedUserEmailRef = useRef<string | null>(null);
@@ -493,6 +507,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [flushPendingSync, setUser]);
 
   useEffect(() => {
+    let cancelled = false;
+    getPublicSiteSettings()
+      .then((res) => {
+        if (!cancelled && res?.pageCopy) {
+          setPageCopyState(sanitizePageCopySettings(res.pageCopy));
+        }
+      })
+      .catch(() => {});
+
+    const onPageCopyUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<PageCopySettings>).detail;
+      if (detail) {
+        setPageCopyState(sanitizePageCopySettings(detail));
+      }
+    };
+    window.addEventListener("amilus:page-copy-updated", onPageCopyUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("amilus:page-copy-updated", onPageCopyUpdated);
+    };
+  }, []);
+
+  useEffect(() => {
     return subscribeAutoTranslator(() => {
       setTranslatorTick((n) => n + 1);
     });
@@ -577,6 +614,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         savePersonalSettings,
         resetPersonalSettings,
         settingsSyncStatus,
+        pageCopy,
+        setPageCopy,
       }}
     >
       {children}
@@ -590,4 +629,19 @@ export function useApp(): AppContextValue {
     throw new Error("useApp must be used inside AppProvider");
   }
   return ctx;
+}
+
+/**
+ * Returns a page-scoped `t(bn, en, explicitKey?)` resolver that applies saved
+ * Admin Page Copy overrides while preserving exact default fallback strings.
+ */
+export function usePageCopy(
+  pageId: PageId
+): (bn: string, en: string, explicitKey?: string) => string {
+  const { lang, pageCopy } = useApp();
+  return useCallback(
+    (bn: string, en: string, explicitKey?: string) =>
+      resolvePageText(pageCopy, pageId, lang, bn, en, explicitKey),
+    [pageCopy, pageId, lang]
+  );
 }

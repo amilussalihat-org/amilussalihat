@@ -41,11 +41,14 @@ import {
   createArticleTaxonomyItem,
   deleteArticleTaxonomyItem,
   listArticleTaxonomies,
+  loadPageCopy,
   loadSocialLinks,
   renameArticleTaxonomyItem,
+  savePageCopy,
   saveSocialLinks,
   upsertArticleTaxonomies,
 } from "../lib/site-store";
+import { sanitizePageCopySettings } from "../../shared/page-copy";
 import {
   buildFallbackTranslationsForAyah,
   clearIsolateStatsCache,
@@ -2089,8 +2092,49 @@ adminRoutes.put("/site-settings/social-links", async (c) => {
   const socialLinks = await saveSocialLinks(db, parsed.data);
   await purgeEdgeCache(
     c,
-    ["/api/site-settings/social-links", "/api/home"],
+    ["/api/site-settings/social-links", "/api/site-settings/public", "/api/home"],
     ["/api/site-settings", "/api/home"]
   );
   return c.json({ ok: true, socialLinks });
+});
+
+// ==================== Site Settings: Page Texts & Buttons Copy Editor ====================
+
+const pageCopySchema = z.object({
+  pageCopy: z.record(
+    z.string(),
+    z.record(
+      z.string(),
+      z.object({
+        bn: z.string().max(1500).optional(),
+        en: z.string().max(1500).optional(),
+      })
+    )
+  ),
+});
+
+adminRoutes.get("/site-settings/page-copy", async (c) => {
+  const db = getCommunityDb(c);
+  const pageCopy = await loadPageCopy(db);
+  return c.json({ pageCopy });
+});
+
+adminRoutes.put("/site-settings/page-copy", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = pageCopySchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid page copy payload." },
+      400
+    );
+  }
+
+  const db = getCommunityDb(c);
+  const pageCopy = await savePageCopy(db, sanitizePageCopySettings(parsed.data.pageCopy));
+  await purgeEdgeCache(
+    c,
+    ["/api/site-settings/page-copy", "/api/site-settings/public", "/api/home"],
+    ["/api/site-settings", "/api/home"]
+  );
+  return c.json({ ok: true, pageCopy });
 });

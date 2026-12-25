@@ -3,12 +3,12 @@ import { Link } from "react-router-dom";
 import { BookOpen, Compass, HeartHandshake } from "lucide-react";
 import type { ActivityPillar, SocialActivity } from "../../shared/types";
 import { ActivityCard } from "../components/ActivityCard";
-import { useApp } from "../context/AppContext";
+import { usePageCopy } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
-import { getPillarLabel } from "../lib/format";
+import { PILLAR_LABELS, PILLAR_LABELS_EN } from "../lib/format";
 
 export function ActivitiesPage() {
-  const { lang, t } = useApp();
+  const t = usePageCopy("activities");
   const [activities, setActivities] = useState<SocialActivity[]>([]);
   const [loading, setLoading] = useState(true);
   const [pillar, setPillar] = useState<"all" | ActivityPillar>("all");
@@ -72,7 +72,7 @@ export function ActivitiesPage() {
               pillar === p ? "btn-logo" : "btn-logo-outline"
             }`}
           >
-            {getPillarLabel(p, lang)}
+            {t(PILLAR_LABELS[p], PILLAR_LABELS_EN[p])}
           </button>
         ))}
       </div>

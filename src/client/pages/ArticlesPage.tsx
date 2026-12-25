@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Calendar, Clock, FileText, Hash, Search, User } from "lucide-react";
 import type { Article } from "../../shared/types";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import {
   instantTranslateBnToEnCached as instantTranslateBnToEn,
   localizeDigits,
@@ -12,7 +12,8 @@ import { apiFetch } from "../lib/api";
 
 export function ArticlesPage() {
   useTranslationVersion();
-  const { lang, t } = useApp();
+  const { lang } = useApp();
+  const t = usePageCopy("articles");
   const [searchParams, setSearchParams] = useSearchParams();
   const [articles, setArticles] = useState<Article[]>([]);
   const [categories, setCategories] = useState<string[]>([]);

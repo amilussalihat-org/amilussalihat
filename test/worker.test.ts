@@ -3017,4 +3017,161 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     );
     expect(tafsirPartialPlan).toContain("idx_ayahs_surah_tafsir_nonempty");
   });
+
+  it("persists admin page text & button overrides in D1/public endpoints and resolves fallbacks cleanly", async () => {
+    const {
+      resolvePageText,
+      sanitizePageCopySettings,
+    } = await import("../src/shared/page-copy");
+    const { PAGE_COPY_CATALOG } = await import("../src/shared/page-copy-catalog");
+
+    expect(PAGE_COPY_CATALOG.length).toBe(11);
+    expect(PAGE_COPY_CATALOG.every((sec) => sec.entries.length > 0)).toBe(true);
+
+    const sanitized = sanitizePageCopySettings({
+      home: {
+        hero_btn_donate: { bn: "সহায়তা করুন", en: "Support Now" },
+        empty_key: { bn: "   ", en: "" },
+      },
+      invalid_page: { foo: { bn: "bad" } },
+    });
+    expect(sanitized.home?.hero_btn_donate).toEqual({
+      bn: "সহায়তা করুন",
+      en: "Support Now",
+    });
+    expect(sanitized.home?.empty_key).toBeUndefined();
+    expect((sanitized as Record<string, unknown>).invalid_page).toBeUndefined();
+
+    expect(
+      resolvePageText(sanitized, "home", "bn", "এখনই দান করুন", "Donate Now", "hero_btn_donate")
+    ).toBe("সহায়তা করুন");
+    expect(
+      resolvePageText(sanitized, "home", "en", "এখনই দান করুন", "Donate Now", "hero_btn_donate")
+    ).toBe("Support Now");
+    expect(
+      resolvePageText(sanitized, "home", "bn", "এখনই দান করুন", "Donate Now", "closing_btn_donate")
+    ).toBe("এখনই দান করুন");
+
+    // 1. Unauthenticated access must fail with 401
+    const unauthGet = await exports.default.fetch(
+      "http://example.com/api/admin/site-settings/page-copy"
+    );
+    expect(unauthGet.status).toBe(401);
+
+    const unauthPut = await exports.default.fetch(
+      "http://example.com/api/admin/site-settings/page-copy",
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pageCopy: sanitized }),
+      }
+    );
+    expect(unauthPut.status).toBe(401);
+
+    // 2. Non-admin member cannot mutate page copy (403)
+    const memberEmail = `copymember-${Date.now()}@example.com`;
+    const memberReg = await exports.default.fetch("http://example.com/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: memberEmail,
+        full_name: "Copy Test Member",
+        password: "Password123!",
+      }),
+    });
+    expect(memberReg.status).toBe(201);
+    const memberCookie = extractSessionCookie(memberReg);
+
+    const memberPut = await exports.default.fetch(
+      "http://example.com/api/admin/site-settings/page-copy",
+      {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: memberCookie,
+        },
+        body: JSON.stringify({ pageCopy: sanitized }),
+      }
+    );
+    expect(memberPut.status).toBe(403);
+
+    // 3. Admin can save & read overrides across admin, public, and /api/home endpoints
+    const loginRes = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    expect(loginRes.status).toBe(200);
+    const adminCookie = extractSessionCookie(loginRes);
+
+    const savePayload = {
+      home: {
+        hero_btn_donate: { bn: "সদকায়ে জারিয়াহ দিন", en: "Give Sadaqah Now" },
+      },
+      footer: {
+        footer_motto: { bn: "ঈমান ও সৎকর্ম", en: "Faith & Righteous Action (Updated)" },
+      },
+    };
+
+    const putRes = await exports.default.fetch(
+      "http://example.com/api/admin/site-settings/page-copy",
+      {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: adminCookie,
+        },
+        body: JSON.stringify({ pageCopy: savePayload }),
+      }
+    );
+    expect(putRes.status).toBe(200);
+    const putJson = (await putRes.json()) as {
+      ok: boolean;
+      pageCopy: Record<string, Record<string, { bn?: string; en?: string }>>;
+    };
+    expect(putJson.ok).toBe(true);
+    expect(putJson.pageCopy.home?.hero_btn_donate?.bn).toBe("সদকায়ে জারিয়াহ দিন");
+
+    const publicRes = await exports.default.fetch(
+      "http://example.com/api/site-settings/public"
+    );
+    expect(publicRes.status).toBe(200);
+    const publicJson = (await publicRes.json()) as {
+      pageCopy: Record<string, Record<string, { bn?: string; en?: string }>>;
+    };
+    expect(publicJson.pageCopy.footer?.footer_motto?.en).toBe(
+      "Faith & Righteous Action (Updated)"
+    );
+
+    const homeRes = await exports.default.fetch("http://example.com/api/home");
+    expect(homeRes.status).toBe(200);
+    const homeJson = (await homeRes.json()) as {
+      pageCopy: Record<string, Record<string, { bn?: string; en?: string }>>;
+    };
+    expect(homeJson.pageCopy.home?.hero_btn_donate?.bn).toBe("সদকায়ে জারিয়াহ দিন");
+
+    // 4. Reset back to empty cleanly
+    const resetRes = await exports.default.fetch(
+      "http://example.com/api/admin/site-settings/page-copy",
+      {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: adminCookie,
+        },
+        body: JSON.stringify({ pageCopy: {} }),
+      }
+    );
+    expect(resetRes.status).toBe(200);
+    const afterReset = await exports.default.fetch(
+      "http://example.com/api/site-settings/page-copy"
+    );
+    const afterResetJson = (await afterReset.json()) as {
+      pageCopy: Record<string, unknown>;
+    };
+    expect(afterResetJson.pageCopy).toEqual({});
+  });
 });

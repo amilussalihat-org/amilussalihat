@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, Download, QrCode, ShieldCheck } from "lucide-react";
 import type { SiteLanguage } from "../../shared/types";
 import { toBengaliDigits } from "../../shared/transliteration";
+import { usePageCopy } from "../context/AppContext";
 import {
   buildBanglaQrDownloadPngDataUrl,
   buildBanglaQrPayload,
@@ -33,7 +34,6 @@ export function formatInlineBdtCompact(amount: number, lang: SiteLanguage): stri
 
 export function BanglaQrPaymentCard({
   lang,
-  t,
   fundSlug,
   fundTitle,
   amount,
@@ -42,6 +42,7 @@ export function BanglaQrPaymentCard({
   onTransactionRefChange,
   txRequired = true,
 }: BanglaQrPaymentCardProps) {
+  const t = usePageCopy("donate");
   const txInputId = useId();
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [downloading, setDownloading] = useState(false);

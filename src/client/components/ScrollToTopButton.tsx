@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { ArrowUp } from "lucide-react";
-import { useApp } from "../context/AppContext";
+import { usePageCopy } from "../context/AppContext";
 
 export function ScrollToTopButton() {
-  const { t } = useApp();
+  const t = usePageCopy("footer");
   const { pathname } = useLocation();
   const [visible, setVisible] = useState(false);
 

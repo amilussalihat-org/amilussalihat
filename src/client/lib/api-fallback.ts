@@ -128,7 +128,20 @@ export async function resolveStaticFallbackFor503(input: string): Promise<unknow
         activities: fallback.activities.filter((a) => a.is_featured === 1),
         articles: fallback.articles.slice(0, 3),
         socialLinks: DEFAULT_SOCIAL_LINKS,
+        pageCopy: {},
       };
+    }
+
+    if (path === "/api/site-settings/public") {
+      return { socialLinks: DEFAULT_SOCIAL_LINKS, pageCopy: {} };
+    }
+
+    if (path === "/api/site-settings/page-copy") {
+      return { pageCopy: {} };
+    }
+
+    if (path === "/api/site-settings/social-links") {
+      return { socialLinks: DEFAULT_SOCIAL_LINKS };
     }
 
     if (path === "/api/funds") {

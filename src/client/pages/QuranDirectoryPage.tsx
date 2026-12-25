@@ -18,7 +18,7 @@ import {
 } from "../../shared/arabic-normalize";
 import { parseQuranVerseKeyQuery } from "../../shared/quran-search";
 import { WordConcordanceModal } from "../components/WordConcordanceModal";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import {
   localizeDigits,
   translateSurahNameBnToEnCached as translateSurahNameBnToEn,
@@ -40,7 +40,8 @@ const QUICK_SURAHS = [
 ];
 
 export function QuranDirectoryPage() {
-  const { lang, t } = useApp();
+  const { lang } = useApp();
+  const t = usePageCopy("quran");
   const [surahs, setSurahs] = useState<SurahWithCount[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");

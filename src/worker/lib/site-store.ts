@@ -7,6 +7,12 @@ import {
   sanitizeSocialLinks,
   serializeArticleTags,
 } from "../../shared/site-settings";
+import {
+  PAGE_COPY_SETTING_KEY,
+  type PageCopySettings,
+  parsePageCopyJson,
+  sanitizePageCopySettings,
+} from "../../shared/page-copy";
 import type { HybridDb } from "./hybrid-db";
 import { isMissingTableError } from "./quran-hydrator";
 
@@ -88,6 +94,68 @@ export async function saveSocialLinks(
     )
   );
   return sanitized;
+}
+
+export async function loadPageCopy(db: HybridDb): Promise<PageCopySettings> {
+  try {
+    const row = await runWithSiteSettingsTable(db, () =>
+      db.first<{ setting_value: string }>(
+        "SELECT setting_value FROM site_settings WHERE setting_key = ?",
+        [PAGE_COPY_SETTING_KEY]
+      )
+    );
+    if (!row) return {};
+    return parsePageCopyJson(row.setting_value);
+  } catch {
+    return {};
+  }
+}
+
+export async function savePageCopy(
+  db: HybridDb,
+  input: unknown
+): Promise<PageCopySettings> {
+  const sanitized = sanitizePageCopySettings(input);
+  const nowIso = db.now();
+  await runWithSiteSettingsTable(db, () =>
+    db.run(
+      `INSERT INTO site_settings (setting_key, setting_value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(setting_key) DO UPDATE SET
+         setting_value = excluded.setting_value,
+         updated_at = excluded.updated_at`,
+      [PAGE_COPY_SETTING_KEY, JSON.stringify(sanitized), nowIso]
+    )
+  );
+  return sanitized;
+}
+
+/**
+ * Loads public site settings (`socialLinks` + `pageCopy`) in a single DB query.
+ */
+export async function loadPublicSiteSettings(
+  db: HybridDb
+): Promise<{ socialLinks: SocialLinksSettings; pageCopy: PageCopySettings }> {
+  try {
+    const rows = await runWithSiteSettingsTable(db, () =>
+      db.all<{ setting_key: string; setting_value: string }>(
+        "SELECT setting_key, setting_value FROM site_settings WHERE setting_key IN (?, ?)",
+        [SOCIAL_LINKS_SETTING_KEY, PAGE_COPY_SETTING_KEY]
+      )
+    );
+    let socialLinks: SocialLinksSettings = { ...DEFAULT_SOCIAL_LINKS };
+    let pageCopy: PageCopySettings = {};
+    for (const row of rows) {
+      if (row.setting_key === SOCIAL_LINKS_SETTING_KEY) {
+        socialLinks = parseSocialLinksJson(row.setting_value);
+      } else if (row.setting_key === PAGE_COPY_SETTING_KEY) {
+        pageCopy = parsePageCopyJson(row.setting_value);
+      }
+    }
+    return { socialLinks, pageCopy };
+  } catch {
+    return { socialLinks: { ...DEFAULT_SOCIAL_LINKS }, pageCopy: {} };
+  }
 }
 
 export async function listArticleTaxonomies(

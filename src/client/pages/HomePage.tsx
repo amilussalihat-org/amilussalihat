@@ -15,7 +15,7 @@ import type {
   PaymentMethod,
   SocialActivity,
 } from "../../shared/types";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
 import { getHomeBootstrapData } from "../lib/home-bootstrap";
 import { instantTranslateBnToEnCached, localizeDigits } from "../lib/translate-runtime";
@@ -34,7 +34,8 @@ const HomeBelowFold = lazy(() =>
 );
 
 export function HomePage() {
-  const { lang, t } = useApp();
+  const { lang } = useApp();
+  const t = usePageCopy("home");
   const [funds, setFunds] = useState<DonationFund[]>([]);
   const [totalRaised, setTotalRaised] = useState(0);
   const [activities, setActivities] = useState<SocialActivity[]>([]);
@@ -254,7 +255,7 @@ export function HomePage() {
                 className="btn-cta inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-bold"
               >
                 <HeartHandshake className="h-4 w-4" />
-                <span>{t("এখনই দান করুন", "Donate Now")}</span>
+                <span>{t("এখনই দান করুন", "Donate Now", "hero_btn_donate")}</span>
               </Link>
               <Link
                 to="/quran"
@@ -431,8 +432,8 @@ export function HomePage() {
                 {quickSubmitting
                   ? t("সংরক্ষণ...", "Saving...")
                   : quickMethod === "bangla_qr"
-                    ? t("অনুদান নিশ্চিত করুন", "Confirm Donation")
-                    : t("দান করুন", "Donate")}
+                    ? t("অনুদান নিশ্চিত করুন", "Confirm Donation", "quick_donate_confirm")
+                    : t("দান করুন", "Donate", "quick_donate_submit")}
               </button>
             </div>
           </form>

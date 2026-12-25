@@ -36,7 +36,11 @@ import {
   getStaticSurahIndex,
   hybridLoadNotificationAyahUpdates,
 } from "../lib/quran-overlay-hybrid";
-import { loadSocialLinks } from "../lib/site-store";
+import {
+  loadPageCopy,
+  loadPublicSiteSettings,
+  loadSocialLinks,
+} from "../lib/site-store";
 import { translateBatchBnToEn } from "../lib/translator";
 
 export const communityRoutes = new Hono<AppEnv>();
@@ -339,6 +343,34 @@ communityRoutes.get("/site-settings/social-links", (c) =>
       const db = getCommunityDb(c);
       const socialLinks = await loadSocialLinks(db);
       return c.json({ socialLinks });
+    },
+    { browserMaxAge: 120 }
+  )
+);
+
+// GET /api/site-settings/page-copy - Public custom page text & button overrides
+communityRoutes.get("/site-settings/page-copy", (c) =>
+  withEdgeCache(
+    c,
+    21600,
+    async () => {
+      const db = getCommunityDb(c);
+      const pageCopy = await loadPageCopy(db);
+      return c.json({ pageCopy });
+    },
+    { browserMaxAge: 120 }
+  )
+);
+
+// GET /api/site-settings/public - Combined Edge-cached socialLinks + pageCopy in 1 query
+communityRoutes.get("/site-settings/public", (c) =>
+  withEdgeCache(
+    c,
+    21600,
+    async () => {
+      const db = getCommunityDb(c);
+      const settings = await loadPublicSiteSettings(db);
+      return c.json(settings);
     },
     { browserMaxAge: 120 }
   )

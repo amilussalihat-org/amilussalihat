@@ -88,7 +88,7 @@ export function HomeBelowFold({
   lastRead,
 }: {
   lang: SiteLanguage;
-  t: (bn: string, en: string) => string;
+  t: (bn: string, en: string, explicitKey?: string) => string;
   loading: boolean;
   activities: SocialActivity[];
   funds: DonationFund[];
@@ -333,7 +333,7 @@ export function HomeBelowFold({
               ))}
             </div>
             <div className="rounded-xl bg-[var(--bg-subtle)]/75 p-3 text-center text-xs sm:text-sm font-bengali">
-              {t("প্রতিদিন", "Giving")}{" "}
+              {t("প্রতিদিন", "Giving", "calc_daily_word")}{" "}
               <strong>{formatBdt(dailyAmount, lang)}</strong>{" "}
               {t("দিলে মাসে হয়", "daily reaches")}{" "}
               <strong className="text-emerald-800 dark:text-[#E0CEBA]">
@@ -348,7 +348,7 @@ export function HomeBelowFold({
               className="btn-cta w-full inline-flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold"
             >
               <span>
-                {t("প্রতিদিন", "Start Giving")} {formatBdt(dailyAmount, lang)}{" "}
+                {t("প্রতিদিন", "Start Giving", "calc_btn_prefix")} {formatBdt(dailyAmount, lang)}{" "}
                 {t("চালু করুন", "Daily")}
               </span>
               <ArrowRight className="h-4 w-4" />
@@ -639,7 +639,7 @@ export function HomeBelowFold({
               className="btn-cta inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm"
             >
               <HeartHandshake className="h-4 w-4" />
-              <span>{t("এখনই দান করুন", "Donate Now")}</span>
+              <span>{t("এখনই দান করুন", "Donate Now", "closing_btn_donate")}</span>
             </Link>
             <Link
               to="/get-involved?tab=volunteer"

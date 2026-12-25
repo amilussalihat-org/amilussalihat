@@ -6,9 +6,9 @@ import {
   displayEmailAddress,
   type SocialLinksSettings,
 } from "../../shared/site-settings";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
-import { getHomeBootstrapData } from "../lib/home-bootstrap";
+import { getPublicSiteSettings } from "../lib/home-bootstrap";
 import { instantTranslateBnToEnCached } from "../lib/translate-runtime";
 import {
   FacebookIcon,
@@ -18,7 +18,8 @@ import {
 } from "./SocialIcons";
 
 export function Footer() {
-  const { lang, t, user } = useApp();
+  const { lang, user } = useApp();
+  const t = usePageCopy("footer");
   const [email, setEmail] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,29 +28,13 @@ export function Footer() {
 
   useEffect(() => {
     let cancelled = false;
-    const isHome = typeof window !== "undefined" && window.location?.pathname === "/";
-    if (isHome) {
-      getHomeBootstrapData()
-        .then((boot) => {
-          if (!cancelled && boot?.socialLinks) {
-            setSocialLinks(boot.socialLinks);
-            return;
-          }
-          return apiFetch<{ socialLinks: SocialLinksSettings }>("/api/site-settings/social-links")
-            .then((res) => {
-              if (!cancelled && res.socialLinks) setSocialLinks(res.socialLinks);
-            });
-        })
-        .catch(() => {});
-    } else {
-      apiFetch<{ socialLinks: SocialLinksSettings }>("/api/site-settings/social-links")
-        .then((res) => {
-          if (!cancelled && res.socialLinks) {
-            setSocialLinks(res.socialLinks);
-          }
-        })
-        .catch(() => {});
-    }
+    getPublicSiteSettings()
+      .then((res) => {
+        if (!cancelled && res?.socialLinks) {
+          setSocialLinks(res.socialLinks);
+        }
+      })
+      .catch(() => {});
 
     const onUpdated = (ev: Event) => {
       const detail = (ev as CustomEvent<SocialLinksSettings>).detail;
@@ -311,7 +296,8 @@ export function Footer() {
         <div className="mt-10 flex flex-col items-center justify-between gap-2.5 border-t border-[var(--border-soft)] pt-6 text-xs text-[var(--text-secondary)] lg:flex-row lg:pr-16">
           <p className="text-center lg:text-left leading-relaxed">
             <span>
-              © {new Date().getFullYear()} {t("আমিলুস সালিহাত (Amilus Salihat)", "Amilus Salihat")}. All rights reserved.
+              © {new Date().getFullYear()} {t("আমিলুস সালিহাত (Amilus Salihat)", "Amilus Salihat")}.{" "}
+              {t("All rights reserved.", "All rights reserved.", "copyright_suffix")}
             </span>
             <span className="hidden sm:inline mx-2 opacity-40">•</span>
             <span className="block sm:inline mt-1 sm:mt-0">
@@ -331,7 +317,7 @@ export function Footer() {
               إِنَّ ٱلَّذِينَ ءَامَنُوا۟ وَعَمِلُوا۟ ٱلصَّـٰلِحَـٰتِ
             </span>
             <span className="mx-1.5 opacity-45">—</span>
-            <span>Faith &amp; Righteous Action</span>
+            <span>{t("Faith & Righteous Action", "Faith & Righteous Action", "footer_motto")}</span>
           </p>
         </div>
       </div>

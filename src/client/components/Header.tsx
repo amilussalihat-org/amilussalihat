@@ -23,7 +23,7 @@ import {
   X,
 } from "lucide-react";
 import type { NotificationsFeedResponse } from "../../shared/types";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import { apiFetch, clearClientApiCache } from "../lib/api";
 import { preloadAutoTranslator } from "../lib/translate-runtime";
 import { bengaliDigitsToAscii, toBengaliDigits } from "../../shared/transliteration";
@@ -91,11 +91,11 @@ export function Header() {
     toggleTheme,
     lang,
     toggleLang,
-    t,
     user,
     refreshAuth,
     logout,
   } = useApp();
+  const t = usePageCopy("header");
   const prefetchTranslator = () => {
     void preloadAutoTranslator();
   };

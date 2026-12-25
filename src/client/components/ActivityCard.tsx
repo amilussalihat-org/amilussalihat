@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, BookOpen, MapPin, Users } from "lucide-react";
 import type { SocialActivity } from "../../shared/types";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import { instantTranslateBnToEnCached, localizeDigits } from "../lib/translate-runtime";
 import { getPillarLabel, toQuranVersePath } from "../lib/format";
 
@@ -13,7 +13,8 @@ export function ActivityCard({
   activity: SocialActivity;
   expandable?: boolean;
 }) {
-  const { lang, t } = useApp();
+  const { lang } = useApp();
+  const t = usePageCopy("activities");
   const [expanded, setExpanded] = useState(false);
 
   const title =

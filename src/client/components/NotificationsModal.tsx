@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import type { NotificationsFeedResponse, SiteNotificationItem } from "../../shared/types";
 import { bengaliDigitsToAscii, toBengaliDigits } from "../../shared/transliteration";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 import {
   instantTranslateBnToEnCached,
   instantTranslateDelimitedBnToEnCached,
@@ -132,7 +132,8 @@ export function NotificationsModal({
   onMarkAllRead: () => void;
 }) {
   useTranslationVersion();
-  const { lang, t } = useApp();
+  const { lang } = useApp();
+  const t = usePageCopy("modals");
   const [filter, setFilter] = useState<NotificationFilter>("all");
 
   useEffect(() => {

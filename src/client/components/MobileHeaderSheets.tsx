@@ -16,7 +16,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useApp } from "../context/AppContext";
+import { useApp, usePageCopy } from "../context/AppContext";
 
 export function MobileHeaderSheets({
   mobileOpen,
@@ -36,12 +36,12 @@ export function MobileHeaderSheets({
     toggleTheme,
     lang,
     toggleLang,
-    t,
     user,
     logout,
     readingPrefs,
     updateReadingPrefs,
   } = useApp();
+  const t = usePageCopy("header");
 
   return (
     <>
