@@ -14,7 +14,6 @@ import {
   Layers,
   List,
   Loader2,
-  Minimize2,
   Minus,
   Music,
   Pause,
@@ -159,8 +158,6 @@ export function SurahPage() {
     targetAyahParam > 0 ? targetAyahParam : 1
   );
   const [readerToast, setReaderToast] = useState<string | null>(null);
-  const [globalCollapseSignal, setGlobalCollapseSignal] = useState(0);
-  const [globalCollapsed, setGlobalCollapsed] = useState(false);
   const [showQuickScroll, setShowQuickScroll] = useState(false);
   const [shareModalAyah, setShareModalAyah] = useState<number | null>(null);
   const [embedModalAyah, setEmbedModalAyah] = useState<Ayah | null>(null);
@@ -1998,8 +1995,6 @@ export function SurahPage() {
               isCopied={copiedKey === embedAyah.verse_key}
               isAudioCached={cachedSurahAyahs.has(embedAyah.ayah_number)}
               personalNote=""
-              globalCollapseSignal={0}
-              globalCollapsed={false}
               showArabicText
               showWordByWord={embedWbwParam}
               showTransliteration={readingPrefs.showTransliteration}
@@ -3064,33 +3059,6 @@ export function SurahPage() {
 
                       <button
                         type="button"
-                        onClick={() => {
-                          const next = !globalCollapsed;
-                          setGlobalCollapsed(next);
-                          setGlobalCollapseSignal((s) => s + 1);
-                          showToast(
-                            next
-                              ? t("সব আয়াত সংক্ষিপ্ত করা হয়েছে", "Collapsed all Ayah sections")
-                              : t("সব আয়াত বিস্তারিত খোলা হয়েছে", "Expanded all Ayah sections")
-                          );
-                        }}
-                        data-testid="collapse-all-ayahs-btn"
-                        className={`font-bengali inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                          globalCollapsed
-                            ? "btn-logo"
-                            : "border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-                        }`}
-                      >
-                        <Minimize2 className="h-3 w-3" />
-                        <span>
-                          {globalCollapsed
-                            ? t("সব খুলুন", "Expand All")
-                            : t("গুটিয়ে", "Collapse")}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
                         onClick={() => setShareModalAyah(playingAyahNum ?? 1)}
                         data-testid="toolbar-share-btn"
                         className="font-bengali inline-flex items-center gap-1 rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
@@ -3343,8 +3311,6 @@ export function SurahPage() {
                     isCopied={copiedKey === ayah.verse_key}
                     isAudioCached={cachedSurahAyahs.has(ayah.ayah_number)}
                     personalNote={personalNotes[ayah.verse_key] ?? ""}
-                    globalCollapseSignal={globalCollapseSignal}
-                    globalCollapsed={globalCollapsed}
                     showArabicText={showArabicText}
                     showWordByWord={readingPrefs.showWordByWord}
                     showTransliteration={readingPrefs.showTransliteration}
