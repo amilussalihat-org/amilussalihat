@@ -87,7 +87,7 @@ export function Footer() {
   }
 
   return (
-    <footer className="below-fold-section mt-16 border-t-2 border-[#E0CEBA]/30 bg-[#000000] text-white">
+    <footer className="below-fold-section mt-16 border-t-2 border-emerald-700/15 dark:border-[#E0CEBA]/20 bg-[var(--bg-surface)]">
       <div className="mx-auto max-w-7xl px-4 pt-10 pb-20 sm:px-6 sm:pb-16 lg:px-8 lg:py-12 lg:pb-8">
         <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-12">
           {/* Brand */}
@@ -100,18 +100,18 @@ export function Footer() {
                 height={44}
                 loading="lazy"
                 decoding="async"
-                className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-[#E0CEBA]/45"
+                className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-white/30"
               />
               <div className="notranslate" translate="no">
-                <h3 lang="bn" className="font-bengali text-lg font-bold text-white">
+                <h3 lang="bn" className="font-bengali text-lg font-bold text-[var(--text-primary)]">
                   আমিলুস সালিহাত
                 </h3>
-                <p lang="en" className="text-xs uppercase tracking-wider text-[#E0CEBA]">
+                <p lang="en" className="text-xs uppercase tracking-wider text-amber-700 dark:text-[#E0CEBA]">
                   Amilus Salihat
                 </p>
               </div>
             </div>
-            <p className="font-bengali text-sm leading-relaxed text-white/75">
+            <p className="font-bengali text-sm leading-relaxed text-[var(--text-secondary)]">
               {t(
                 "পবিত্র কুরআনের আলোকে নৈতিক ও কল্যাণমুখী আদর্শ সমাজ বিনির্মাণ, শব্দে শব্দে কুরআন অধ্যয়ন এবং এতিম-অসহায় ও মানবকল্যাণমূলক সামাজিক কার্যক্রম পরিচালনার একটি অলাভজনক ডিজিটাল প্ল্যাটফর্ম।",
                 "A non-profit digital platform dedicated to building an ethical and compassionate society guided by the Noble Quran through word-by-word Quran literacy, orphan care, and humanitarian social welfare."
@@ -130,7 +130,7 @@ export function Footer() {
                   aria-label="Facebook"
                   title="Facebook"
                   data-testid="footer-social-facebook"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-white/[0.07] text-white/85 transition-all hover:-translate-y-0.5 hover:border-[#E0CEBA]/70 hover:bg-white/15 hover:text-[#E0CEBA]"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 hover:text-emerald-700 dark:hover:border-[#E0CEBA]/60 dark:hover:text-[#E0CEBA]"
                 >
                   <FacebookIcon />
                 </a>
@@ -143,7 +143,7 @@ export function Footer() {
                   aria-label="YouTube"
                   title="YouTube"
                   data-testid="footer-social-youtube"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-white/[0.07] text-white/85 transition-all hover:-translate-y-0.5 hover:border-[#E0CEBA]/70 hover:bg-white/15 hover:text-[#E0CEBA]"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 hover:text-emerald-700 dark:hover:border-[#E0CEBA]/60 dark:hover:text-[#E0CEBA]"
                 >
                   <YouTubeIcon />
                 </a>
@@ -156,7 +156,7 @@ export function Footer() {
                   aria-label="WhatsApp"
                   title="WhatsApp"
                   data-testid="footer-social-whatsapp"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-white/[0.07] text-white/85 transition-all hover:-translate-y-0.5 hover:border-[#E0CEBA]/70 hover:bg-white/15 hover:text-[#E0CEBA]"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 hover:text-emerald-700 dark:hover:border-[#E0CEBA]/60 dark:hover:text-[#E0CEBA]"
                 >
                   <WhatsAppIcon />
                 </a>
@@ -169,7 +169,7 @@ export function Footer() {
                   aria-label="Telegram"
                   title="Telegram"
                   data-testid="footer-social-telegram"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-white/[0.07] text-white/85 transition-all hover:-translate-y-0.5 hover:border-[#E0CEBA]/70 hover:bg-white/15 hover:text-[#E0CEBA]"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 hover:text-emerald-700 dark:hover:border-[#E0CEBA]/60 dark:hover:text-[#E0CEBA]"
                 >
                   <TelegramIcon />
                 </a>
@@ -180,7 +180,7 @@ export function Footer() {
                   aria-label={`Email (${displayEmailAddress(socialLinks.email)})`}
                   title={displayEmailAddress(socialLinks.email) || "Email"}
                   data-testid="footer-social-email"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-white/[0.07] text-white/85 transition-all hover:-translate-y-0.5 hover:border-[#E0CEBA]/70 hover:bg-white/15 hover:text-[#E0CEBA]"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 hover:text-emerald-700 dark:hover:border-[#E0CEBA]/60 dark:hover:text-[#E0CEBA]"
                 >
                   <Mail className="h-4 w-4" />
                 </a>
@@ -190,32 +190,32 @@ export function Footer() {
 
           {/* Welfare & Society Links */}
           <div className="lg:col-span-2 space-y-3">
-            <h4 className="font-bengali text-xs font-bold uppercase tracking-wider text-[#E0CEBA]">
+            <h4 className="font-bengali text-xs font-bold uppercase tracking-wider text-emerald-900 dark:text-[#E0CEBA]">
               {t("সমাজকল্যাণ ও কার্যক্রম", "Social Welfare")}
             </h4>
-            <ul className="space-y-2 text-sm text-white/80 font-bengali">
+            <ul className="space-y-2 text-sm text-[var(--text-secondary)] font-bengali">
               <li>
-                <Link to="/activities" className="hover:text-[#E0CEBA] transition-colors">
+                <Link to="/activities" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   {t("সামাজিক কার্যক্রম", "Social Activities")}
                 </Link>
               </li>
               <li>
-                <Link to="/donate" className="hover:text-[#E0CEBA] transition-colors">
+                <Link to="/donate" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   {t("অনুদান তহবিলসমূহ", "Donation Funds")}
                 </Link>
               </li>
               <li>
-                <Link to="/donate/general?frequency=daily" className="hover:text-[#E0CEBA] transition-colors">
+                <Link to="/donate/general?frequency=daily" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   {t("নিয়মিত সাদাকা", "Daily Sadaqah")}
                 </Link>
               </li>
               <li>
-                <Link to="/articles" className="hover:text-[#E0CEBA] transition-colors">
+                <Link to="/articles" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   {t("কুরআনিক সমাজ চিন্তা", "Quranic Reflections")}
                 </Link>
               </li>
               <li>
-                <Link to="/get-involved?tab=volunteer" className="hover:text-[#E0CEBA] transition-colors">
+                <Link to="/get-involved?tab=volunteer" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   {t("স্বেচ্ছাসেবক আবেদন", "Volunteer Application")}
                 </Link>
               </li>
@@ -224,33 +224,33 @@ export function Footer() {
 
           {/* Quran & Links */}
           <div className="lg:col-span-2 space-y-3">
-            <h4 className="font-bengali text-xs font-bold uppercase tracking-wider text-[#E0CEBA]">
+            <h4 className="font-bengali text-xs font-bold uppercase tracking-wider text-emerald-900 dark:text-[#E0CEBA]">
               {t("কুরআন ও প্ল্যাটফর্ম", "Quran & Platform")}
             </h4>
-            <ul className="space-y-2 text-sm text-white/80 font-bengali">
+            <ul className="space-y-2 text-sm text-[var(--text-secondary)] font-bengali">
               <li>
-                <Link to="/quran" className="hover:text-[#E0CEBA] transition-colors">
+                <Link to="/quran" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   {t("সকল ১১৪ সূরা", "All 114 Surahs")}
                 </Link>
               </li>
               <li>
-                <Link to="/surah/1" className="hover:text-[#E0CEBA] transition-colors">
+                <Link to="/surah/1" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   {t("সূরা আল-ফাতিহা (১)", "Surah Al-Fatihah (1)")}
                 </Link>
               </li>
               <li>
-                <Link to="/surah/16?ayah=90" className="hover:text-[#E0CEBA] transition-colors">
+                <Link to="/surah/16?ayah=90" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   {t("সূরা আন-নাহল (১৬:৯০)", "Surah An-Nahl (16:90)")}
                 </Link>
               </li>
               <li>
-                <Link to="/get-involved" className="hover:text-[#E0CEBA] transition-colors">
+                <Link to="/get-involved" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                   {t("সদস্যপদ ও যুক্ত হোন", "Membership & Get Involved")}
                 </Link>
               </li>
               {user?.role === "admin" && (
                 <li>
-                  <Link to="/admin" className="hover:text-[#E0CEBA] transition-colors">
+                  <Link to="/admin" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">
                     {t("অ্যাডমিন ড্যাশবোর্ড", "Admin Dashboard")}
                   </Link>
                 </li>
@@ -259,11 +259,11 @@ export function Footer() {
           </div>
 
           {/* Newsletter Form */}
-          <div className="sm:col-span-2 lg:col-span-4 rounded-2xl border border-white/15 bg-white/[0.06] p-4 space-y-3">
-            <h4 className="font-bengali text-xs font-bold uppercase tracking-wider text-[#E0CEBA]">
+          <div className="sm:col-span-2 lg:col-span-4 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/65 p-4 space-y-3">
+            <h4 className="font-bengali text-xs font-bold uppercase tracking-wider text-emerald-900 dark:text-[#E0CEBA]">
               {t("নিউজলেটার সাবস্ক্রিপশন", "Newsletter Subscription")}
             </h4>
-            <p className="font-bengali text-xs leading-relaxed text-white/75">
+            <p className="font-bengali text-xs leading-relaxed text-[var(--text-secondary)]">
               {t(
                 "সাপ্তাহিক কুরআনিক রিফ্লেকশন ও নতুন প্রবন্ধের আপডেট সরাসরি ইনবক্সে পেতে ইমেইল দিন।",
                 "Enter your email to receive weekly Quranic reflections and updates directly in your inbox."
@@ -276,7 +276,7 @@ export function Footer() {
               className="flex gap-2"
             >
               <div className="relative flex-1">
-                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/50" />
+                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-secondary)]" />
                 <input
                   name="email"
                   type="email"
@@ -286,29 +286,29 @@ export function Footer() {
                   placeholder={t("আপনার ইমেইল দিন...", "your@email.com")}
                   aria-label={t("নিউজলেটার ইমেইল", "Newsletter email address")}
                   toolparamdescription="Subscriber email address."
-                  className="font-bengali w-full rounded-xl border border-white/20 bg-white/[0.08] py-2 pl-9 pr-3 text-sm text-white placeholder:text-white/50 focus:border-[#E0CEBA] focus:outline-none"
+                  className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] py-2 pl-9 pr-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:border-emerald-600 dark:focus:border-white/50 focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#E0CEBA] hover:bg-[#ebd9c6] text-[#000000] font-bold px-4 py-2 text-sm shadow-sm transition-all active:scale-95 disabled:opacity-60 cursor-pointer"
+                className="btn-logo inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-sm disabled:opacity-60 cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>{submitting ? "..." : t("যুক্ত হোন", "Subscribe")}</span>
               </button>
             </form>
             {statusMessage && (
-              <p className="flex items-center gap-1.5 text-xs text-emerald-300">
+              <p className="flex items-center gap-1.5 text-xs text-emerald-700 dark:text-[#E0CEBA]">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                 <span>{lang === "en" ? instantTranslateBnToEnCached(statusMessage) : statusMessage}</span>
               </p>
             )}
-            {error && <p className="text-xs text-rose-300">{error}</p>}
+            {error && <p className="text-xs text-rose-600 dark:text-[#E0CEBA]">{error}</p>}
           </div>
         </div>
 
-        <div className="mt-10 flex flex-col items-center justify-between gap-2.5 border-t border-white/15 pt-6 text-xs text-white/75 lg:flex-row lg:pr-16">
+        <div className="mt-10 flex flex-col items-center justify-between gap-2.5 border-t border-[var(--border-soft)] pt-6 text-xs text-[var(--text-secondary)] lg:flex-row lg:pr-16">
           <p className="text-center lg:text-left leading-relaxed">
             <span>
               © {new Date().getFullYear()} {t("আমিলুস সালিহাত (Amilus Salihat)", "Amilus Salihat")}. All rights reserved.
@@ -320,14 +320,14 @@ export function Footer() {
                 href="https://www.upwork.com/freelancers/~01e6f18d96f1c7294f"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-semibold text-[#E0CEBA] hover:underline"
+                className="font-semibold text-emerald-700 hover:underline dark:text-[#E0CEBA]"
               >
                 Alam M
               </a>
             </span>
           </p>
           <p className="text-center lg:text-right leading-relaxed">
-            <span className="font-arabic text-sm text-[#E0CEBA]" dir="rtl" lang="ar">
+            <span className="font-arabic text-sm text-emerald-800 dark:text-[#E0CEBA]" dir="rtl" lang="ar">
               إِنَّ ٱلَّذِينَ ءَامَنُوا۟ وَعَمِلُوا۟ ٱلصَّـٰلِحَـٰتِ
             </span>
             <span className="mx-1.5 opacity-45">—</span>

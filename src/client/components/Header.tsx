@@ -274,18 +274,15 @@ export function Header() {
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `inline-flex items-center gap-1 xl:gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap shrink-0 transition-all ${
       isActive
-        ? "bg-[#E0CEBA] text-[#000000] shadow-xs font-semibold"
-        : "text-white/80 hover:text-white hover:bg-white/10"
+        ? "bg-emerald-700 text-white shadow-xs dark:bg-[#E0CEBA] dark:text-[#23262B] font-semibold"
+        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/80 dark:hover:bg-white/10"
     }`;
-
-  const darkBarControlClass =
-    "inline-flex items-center justify-center rounded-xl border border-white/20 bg-white/[0.08] text-white/90 hover:border-[#E0CEBA]/65 hover:bg-white/[0.16] hover:text-[#E0CEBA] active:scale-95 transition-all cursor-pointer";
 
   const authLoginTarget = getAuthLoginTarget(location.pathname, location.search);
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-white/15 bg-[#000000] text-white shadow-[0_4px_20px_rgba(0,0,0,0.45)]">
+      <header className="sticky top-0 z-40 border-b border-[var(--border-soft)] bg-[#FFFBF4]/95 backdrop-blur-md shadow-[0_2px_12px_rgba(23,32,28,0.05)] dark:bg-[#23262B]/95 dark:shadow-[0_2px_14px_rgba(0,0,0,0.35)]">
         <div className="mx-auto flex h-14 lg:h-16 max-w-7xl items-center justify-between gap-2 xl:gap-3 px-3 sm:px-6 lg:px-8">
           {/* Brand */}
           <Link
@@ -303,18 +300,18 @@ export function Header() {
               height={44}
               fetchPriority="high"
               decoding="async"
-              className="h-9 w-9 lg:h-11 lg:w-11 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-[#E0CEBA]/45 transition-transform duration-200 group-hover:scale-105"
+              className="h-9 w-9 lg:h-11 lg:w-11 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 dark:ring-white/30 transition-transform duration-200 group-hover:scale-105"
             />
             <div className="leading-tight whitespace-nowrap shrink-0 notranslate" translate="no">
               <div
                 lang="bn"
-                className="font-bengali text-[15px] xl:text-lg font-bold tracking-tight text-white group-hover:text-[#E0CEBA] transition-colors whitespace-nowrap"
+                className="font-bengali text-[15px] xl:text-lg font-bold tracking-tight text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-[#E0CEBA] transition-colors whitespace-nowrap"
               >
                 আমিলুস সালিহাত
               </div>
               <div
                 lang="en"
-                className="text-[9px] lg:text-[10px] xl:text-[11px] font-semibold uppercase tracking-wider text-[#E0CEBA] whitespace-nowrap"
+                className="text-[9px] lg:text-[10px] xl:text-[11px] font-semibold uppercase tracking-wider text-amber-700 dark:text-[#E0CEBA] whitespace-nowrap"
               >
                 Amilus Salihat
               </div>
@@ -323,7 +320,7 @@ export function Header() {
 
           {/* Desktop Navigation */}
           <nav
-            className="hidden lg:flex items-center gap-0.5 rounded-2xl border border-white/15 bg-white/[0.06] p-1 shrink-0"
+            className="hidden lg:flex items-center gap-0.5 rounded-2xl border border-[var(--border-soft)]/80 bg-[var(--bg-canvas)]/75 p-1 shrink-0"
             aria-label="Main navigation"
           >
             <NavLink to="/" end className={navLinkClass}>
@@ -377,7 +374,7 @@ export function Header() {
               onMouseEnter={prefetchSearchModal}
               onFocus={prefetchSearchModal}
               onClick={() => setSearchOpen(true)}
-              className={`h-9 w-9 2xl:w-auto 2xl:px-2.5 gap-1.5 text-sm whitespace-nowrap shrink-0 ${darkBarControlClass}`}
+              className="btn-logo-outline inline-flex h-9 w-9 2xl:w-auto 2xl:px-2.5 items-center justify-center gap-1.5 rounded-xl text-sm whitespace-nowrap shrink-0 cursor-pointer"
               aria-label={t("কুরআন ও প্রবন্ধ খুঁজুন", "Search Quran and articles")}
               title={t("অনুসন্ধান (Ctrl+K)", "Search (Ctrl+K)")}
             >
@@ -393,7 +390,7 @@ export function Header() {
               onFocus={prefetchTranslator}
               onTouchStart={prefetchTranslator}
               onClick={toggleLang}
-              className={`h-9 gap-1.5 px-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${darkBarControlClass}`}
+              className="btn-logo-outline inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
               aria-label={
                 lang === "bn"
                   ? "Switch website language to English"
@@ -406,21 +403,21 @@ export function Header() {
               }
               data-testid="lang-toggle"
             >
-              <Languages className="h-4 w-4 shrink-0 text-[#E0CEBA]" />
+              <Languages className="h-4 w-4 shrink-0 text-emerald-700 dark:text-[#E0CEBA]" />
               <span>{lang === "bn" ? "বাংলা" : "EN"}</span>
             </button>
 
             <button
               type="button"
               onClick={toggleTheme}
-              className={`h-9 w-9 shrink-0 ${darkBarControlClass}`}
+              className="btn-logo-outline inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl cursor-pointer"
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
               title={theme === "dark" ? "Light Mode" : "Dark Mode"}
             >
               {theme === "dark" ? (
                 <Sun className="h-4 w-4 text-[#E0CEBA]" />
               ) : (
-                <Moon className="h-4 w-4 text-[#E0CEBA]" />
+                <Moon className="h-4 w-4 text-emerald-800" />
               )}
             </button>
 
@@ -431,16 +428,16 @@ export function Header() {
                 onFocus={prefetchNotificationsModal}
                 onClick={openNotifications}
                 data-testid="desktop-notifications-btn"
-                className={`h-9 w-9 ${darkBarControlClass}`}
+                className="btn-logo-outline inline-flex h-9 w-9 items-center justify-center rounded-xl cursor-pointer"
                 aria-label={t("নোটিফিকেশন ও আপডেট", "Notifications & Updates")}
                 title={t("নোটিফিকেশন ও আপডেট", "Notifications & Updates")}
               >
-                <Bell className="h-4 w-4 text-[#E0CEBA]" />
+                <Bell className="h-4 w-4 text-emerald-800 dark:text-[#E0CEBA]" />
               </button>
               {unreadNotificationCount > 0 && (
                 <span
                   data-testid="desktop-notifications-badge"
-                  className="pointer-events-none absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-amber-400 px-1 text-[10px] font-bold leading-none text-[#000000] ring-2 ring-[#000000]"
+                  className="pointer-events-none absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold leading-none text-slate-950 ring-2 ring-[#FFFBF4] dark:bg-[#E0CEBA] dark:text-[#23262B] dark:ring-[#23262B]"
                 >
                   {unreadBadgeText}
                 </span>
@@ -460,7 +457,7 @@ export function Header() {
                 <button
                   type="button"
                   onClick={() => setUserMenuOpen((v) => !v)}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E0CEBA]/40 bg-white/[0.10] text-[#E0CEBA] hover:bg-white/20 transition-colors cursor-pointer"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-600/30 bg-emerald-700/10 text-emerald-800 hover:bg-emerald-700/20 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA] dark:hover:bg-white/20 transition-colors cursor-pointer"
                   aria-label="Account menu"
                   aria-expanded={userMenuOpen}
                   aria-haspopup="menu"
@@ -546,7 +543,7 @@ export function Header() {
                 aria-label={t("লগইন করুন", "Sign In")}
                 title={t("লগইন করুন", "Sign In")}
                 data-testid="desktop-topbar-auth"
-                className={`h-9 w-9 xl:w-auto xl:px-3 gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${darkBarControlClass}`}
+                className="btn-logo-outline inline-flex h-9 w-9 xl:w-auto xl:px-3 items-center justify-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
               >
                 <LogIn className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden xl:inline">{t("লগইন", "Sign In")}</span>
@@ -567,9 +564,9 @@ export function Header() {
                   : "Switch to Bengali (বাংলায় পরিবর্তন করুন)"
               }
               data-testid="mobile-lang-toggle"
-              className={`h-9 gap-1 px-2 text-xs font-bold whitespace-nowrap shrink-0 ${darkBarControlClass}`}
+              className="btn-logo-outline inline-flex h-9 items-center justify-center gap-1 rounded-xl px-2 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Languages className="h-3.5 w-3.5 shrink-0 text-[#E0CEBA]" />
+              <Languages className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-[#E0CEBA]" />
               <span>{lang === "bn" ? "BN" : "EN"}</span>
             </button>
 
@@ -579,7 +576,7 @@ export function Header() {
                   to="/profile"
                   aria-label={t("প্রোফাইল ও পার্সোনাল সেটিংস", "My Profile & Personal Settings")}
                   title={`${user.full_name} (${user.role})`}
-                  className="inline-flex h-9 items-center gap-1 rounded-xl border border-[#E0CEBA]/40 bg-white/[0.10] px-2 text-xs font-semibold text-[#E0CEBA]"
+                  className="inline-flex h-9 items-center gap-1 rounded-xl border border-emerald-600/30 bg-emerald-700/10 px-2 text-xs font-semibold text-emerald-800 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]"
                 >
                   <UserCircle2 className="h-3.5 w-3.5 shrink-0" />
                   <span className="max-w-[60px] sm:max-w-[78px] truncate">
@@ -592,7 +589,7 @@ export function Header() {
                   aria-label={t("সাইন আউট", "Sign Out")}
                   title={t("সাইন আউট", "Sign Out")}
                   data-testid="mobile-topbar-logout"
-                  className={`h-9 w-9 text-rose-300 hover:text-rose-200 ${darkBarControlClass}`}
+                  className="btn-logo-outline inline-flex h-9 w-9 items-center justify-center rounded-xl text-rose-600 dark:text-[#E0CEBA] cursor-pointer"
                 >
                   <LogOut className="h-4 w-4 shrink-0" />
                 </button>
@@ -603,7 +600,7 @@ export function Header() {
                 aria-label={t("লগইন করুন", "Sign In")}
                 title={t("লগইন করুন", "Sign In")}
                 data-testid="mobile-topbar-auth"
-                className={`h-9 w-9 ${darkBarControlClass}`}
+                className="btn-logo-outline inline-flex h-9 w-9 items-center justify-center rounded-xl transition-colors"
               >
                 <LogIn className="h-4 w-4 shrink-0" />
               </Link>
@@ -613,7 +610,7 @@ export function Header() {
 
         {/* Mobile Top Sub-Navigation */}
         <div
-          className="flex lg:hidden h-10 w-full items-center justify-around border-t border-white/15 bg-[#000000] px-1.5"
+          className="flex lg:hidden h-10 w-full items-center justify-around border-t border-[var(--border-soft)]/80 bg-[var(--bg-canvas)]/70 px-1.5"
           aria-label="Mobile Top Sub-Navigation"
           data-testid="mobile-top-subnav"
         >
@@ -623,12 +620,12 @@ export function Header() {
             aria-label={theme === "dark" ? t("লাইট থিমে ফিরুন", "Switch to Light Theme") : t("ডার্ক থিমে যান", "Switch to Dark Theme")}
             title={theme === "dark" ? t("লাইট মোড", "Light Mode") : t("ডার্ক মোড", "Dark Mode")}
             data-testid="mobile-theme-toggle"
-            className="inline-flex h-8 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold text-white/90 hover:bg-white/10 hover:text-[#E0CEBA] transition-colors cursor-pointer"
+            className="inline-flex h-8 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
           >
             {theme === "dark" ? (
               <Moon className="h-3.5 w-3.5 text-[#E0CEBA]" />
             ) : (
-              <Sun className="h-3.5 w-3.5 text-[#E0CEBA]" />
+              <Sun className="h-3.5 w-3.5 text-emerald-800" />
             )}
             <span className="font-bengali">{theme === "dark" ? t("ডার্ক", "Dark") : t("লাইট", "Light")}</span>
           </button>
@@ -649,17 +646,11 @@ export function Header() {
             data-testid="mobile-quran-link"
             className={`inline-flex h-8 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold transition-colors ${
               location.pathname === "/quran" || location.pathname.startsWith("/surah/")
-                ? "bg-[#E0CEBA] text-[#000000]"
-                : "text-white/90 hover:bg-white/10 hover:text-[#E0CEBA]"
+                ? "bg-emerald-700/15 text-emerald-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+                : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
             }`}
           >
-            <BookOpen
-              className={`h-3.5 w-3.5 shrink-0 ${
-                location.pathname === "/quran" || location.pathname.startsWith("/surah/")
-                  ? ""
-                  : "text-[#E0CEBA]"
-              }`}
-            />
+            <BookOpen className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-[#E0CEBA]" />
             <span className="font-bengali">{t("কুরআন", "Quran")}</span>
           </Link>
 
@@ -675,8 +666,8 @@ export function Header() {
             data-testid="mobile-articles-link"
             className={`inline-flex h-8 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold transition-colors ${
               location.pathname.startsWith("/articles")
-                ? "bg-[#E0CEBA] text-[#000000]"
-                : "text-white/90 hover:bg-white/10 hover:text-[#E0CEBA]"
+                ? "bg-emerald-700/15 text-emerald-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+                : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
             }`}
           >
             <FileText className="h-3.5 w-3.5 shrink-0" />
@@ -690,9 +681,9 @@ export function Header() {
             aria-label={t("অনুসন্ধান", "Search")}
             title={t("অনুসন্ধান (কুরআন ও প্রবন্ধ)", "Search Quran and Articles")}
             data-testid="mobile-search-btn"
-            className="inline-flex h-8 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold text-white/90 hover:bg-white/10 hover:text-[#E0CEBA] transition-colors cursor-pointer"
+            className="inline-flex h-8 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
           >
-            <Search className="h-3.5 w-3.5 shrink-0 text-[#E0CEBA]" />
+            <Search className="h-3.5 w-3.5 shrink-0" />
             <span className="font-bengali">{t("খুঁজুন", "Search")}</span>
           </button>
 
@@ -702,9 +693,9 @@ export function Header() {
             aria-label={t("তথ্য রিফ্রেশ করুন", "Refresh & Sync")}
             title={t("সার্ভারের সাথে সিঙ্ক করুন", "Sync latest updates")}
             data-testid="mobile-sync-btn"
-            className="inline-flex h-8 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold text-white/90 hover:bg-white/10 hover:text-[#E0CEBA] transition-colors cursor-pointer"
+            className="inline-flex h-8 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold text-amber-700 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
           >
-            <RefreshCw className={`h-3.5 w-3.5 shrink-0 text-[#E0CEBA] ${syncing ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${syncing ? "animate-spin" : ""}`} />
             <span className="font-bengali">{t("সিঙ্ক", "Sync")}</span>
           </button>
         </div>
@@ -714,7 +705,7 @@ export function Header() {
       <nav
         aria-label="Universal Mobile Bottom Navigation"
         data-testid="mobile-bottom-nav"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-[60px] border-t border-white/15 bg-[#000000] text-white shadow-[0_-6px_24px_rgba(0,0,0,0.45)] px-1.5 select-none"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-[60px] border-t border-[var(--border-soft)] bg-[#FFFBF4]/95 backdrop-blur-md shadow-[0_-4px_20px_rgba(0,0,0,0.08)] dark:bg-[#23262B]/95 dark:shadow-[0_-6px_24px_rgba(0,0,0,0.45)] px-1.5 select-none"
       >
         <div className="mx-auto flex h-full w-full max-w-md items-center justify-around gap-1">
           <button
@@ -726,8 +717,8 @@ export function Header() {
             data-testid="bottom-bar-notifications-btn"
             className={`relative flex h-12 min-w-[58px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-all active:scale-95 cursor-pointer ${
               notificationsOpen
-                ? "bg-[#E0CEBA] text-[#000000] shadow-sm font-semibold"
-                : "text-white/85 hover:text-[#E0CEBA] hover:bg-white/10"
+                ? "btn-logo shadow-sm"
+                : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
             }`}
           >
             <Bell className="h-[18px] w-[18px]" />
@@ -737,7 +728,7 @@ export function Header() {
             {unreadNotificationCount > 0 && (
               <span
                 data-testid="mobile-notifications-badge"
-                className="absolute top-0.5 right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[9.5px] font-bold leading-none text-[#000000] ring-2 ring-[#000000]"
+                className="absolute top-0.5 right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9.5px] font-bold leading-none text-slate-950 ring-2 ring-[#FFFBF4] dark:bg-[#E0CEBA] dark:text-[#23262B] dark:ring-[#23262B]"
               >
                 {unreadBadgeText}
               </span>
@@ -756,8 +747,8 @@ export function Header() {
             data-testid="mobile-bottom-settings"
             className={`flex h-12 min-w-[58px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-all active:scale-95 cursor-pointer ${
               mobileSettingsOpen
-                ? "bg-[#E0CEBA] text-[#000000] shadow-sm font-semibold"
-                : "text-white/85 hover:text-[#E0CEBA] hover:bg-white/10"
+                ? "btn-logo shadow-sm"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
             }`}
           >
             <Settings className="h-[18px] w-[18px]" />
@@ -778,8 +769,8 @@ export function Header() {
             data-testid="mobile-bottom-home"
             className={`flex h-12 min-w-[58px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-all active:scale-95 ${
               location.pathname === "/" && !mobileOpen && !mobileSettingsOpen
-                ? "bg-[#E0CEBA] text-[#000000] shadow-md font-semibold"
-                : "border border-white/20 bg-white/[0.06] text-white/90 hover:border-[#E0CEBA]/60 hover:text-[#E0CEBA]"
+                ? "btn-logo shadow-md"
+                : "btn-logo-outline"
             }`}
           >
             <Home className="h-[18px] w-[18px]" />
@@ -800,8 +791,8 @@ export function Header() {
             data-testid="mobile-bottom-donate"
             className={`flex h-12 min-w-[58px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-all active:scale-95 ${
               location.pathname.startsWith("/donate") && !mobileOpen && !mobileSettingsOpen
-                ? "bg-[#E0CEBA] text-[#000000] shadow-sm font-semibold"
-                : "text-white/85 hover:text-[#E0CEBA] hover:bg-white/10"
+                ? "btn-logo shadow-sm"
+                : "text-emerald-800 dark:text-[#E0CEBA] hover:bg-black/5 dark:hover:bg-white/10"
             }`}
           >
             <HeartHandshake className="h-[18px] w-[18px]" />
@@ -822,8 +813,8 @@ export function Header() {
             data-testid="mobile-bottom-menu"
             className={`flex h-12 min-w-[58px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-all active:scale-95 cursor-pointer ${
               mobileOpen
-                ? "bg-[#E0CEBA] text-[#000000] shadow-sm font-semibold"
-                : "text-white/85 hover:text-[#E0CEBA] hover:bg-white/10"
+                ? "btn-logo shadow-sm"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
             }`}
           >
             {mobileOpen ? <X className="h-[18px] w-[18px]" /> : <Menu className="h-[18px] w-[18px]" />}
