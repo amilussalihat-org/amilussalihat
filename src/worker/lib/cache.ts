@@ -65,7 +65,7 @@ function getEdgeCache(): Cache | null {
   return null;
 }
 
-const EDGE_CACHE_VERSION = "8";
+const EDGE_CACHE_VERSION = "10";
 
 function isTrackingParam(key: string): boolean {
   const lower = key.toLowerCase();

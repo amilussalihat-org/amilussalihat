@@ -5,6 +5,7 @@
 
 const BENGALI_DIGITS = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"] as const;
 const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"] as const;
+const PERSIAN_DIGITS = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"] as const;
 
 export function toBengaliDigits(value: number | string): string {
   return String(value).replace(/\d/g, (d) => BENGALI_DIGITS[Number(d)] ?? d);
@@ -13,7 +14,8 @@ export function toBengaliDigits(value: number | string): string {
 export function bengaliDigitsToAscii(value: number | string): string {
   return String(value)
     .replace(/[০-৯]/g, (d) => String(BENGALI_DIGITS.indexOf(d as (typeof BENGALI_DIGITS)[number])))
-    .replace(/[٠-٩]/g, (d) => String(ARABIC_DIGITS.indexOf(d as (typeof ARABIC_DIGITS)[number])));
+    .replace(/[٠-٩]/g, (d) => String(ARABIC_DIGITS.indexOf(d as (typeof ARABIC_DIGITS)[number])))
+    .replace(/[۰-۹]/g, (d) => String(PERSIAN_DIGITS.indexOf(d as (typeof PERSIAN_DIGITS)[number])));
 }
 
 export function toArabicIndicDigits(value: number | string): string {

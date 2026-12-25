@@ -44,6 +44,7 @@ import {
   resolvePackedTafsirText,
   type StaticSurahTafsirBundle,
 } from "../../shared/quran-overlay";
+import { matchesSurahSearch } from "../../shared/arabic-normalize";
 import { toArabicIndicDigits } from "../../shared/transliteration";
 import { useApp } from "../context/AppContext";
 import {
@@ -579,7 +580,7 @@ export function SurahPage() {
       if (fullBundle.source === "static-cdn") {
         const isAdminUser = user?.role === "admin";
         const manifest =
-          !isAdminUser && !forceRefresh ? await fetchOverlayManifest(false) : null;
+          !isAdminUser && !forceRefresh ? await fetchOverlayManifest(true) : null;
         if (surahFetchSeqRef.current !== fetchSeq) return;
 
         const shouldFetchOverlay =
@@ -590,9 +591,16 @@ export function SurahPage() {
 
         if (shouldFetchOverlay) {
           try {
+            const versionTag =
+              !forceRefresh && !isAdminUser
+                ? manifest?.versions?.[String(surahNum)]
+                : undefined;
+            const overlayUrl = versionTag
+              ? `/api/surahs/${surahNum}/overlay?v=${encodeURIComponent(versionTag)}`
+              : `/api/surahs/${surahNum}/overlay`;
             const overlay = await apiFetch<SurahOverlayResponse>(
-              `/api/surahs/${surahNum}/overlay`,
-              forceRefresh ? { cache: "no-store" } : {}
+              overlayUrl,
+              forceRefresh || !versionTag ? { cache: "no-store" } : {}
             );
             if (surahFetchSeqRef.current !== fetchSeq) return;
             if (hasEffectiveSurahOverlay(overlay)) {
@@ -1698,15 +1706,9 @@ export function SurahPage() {
   );
 
   const filteredSidebarSurahs = useMemo(() => {
-    const q = sidebarQuery.trim().toLowerCase();
+    const q = sidebarQuery.trim();
     if (!q) return allSurahs;
-    return allSurahs.filter(
-      (s) =>
-        String(s.surah_number) === q ||
-        s.name_simple.toLowerCase().includes(q) ||
-        s.name_bengali.toLowerCase().includes(q) ||
-        s.name_english.toLowerCase().includes(q)
-    );
+    return allSurahs.filter((s) => matchesSurahSearch(s, q));
   }, [allSurahs, sidebarQuery]);
 
   const toggleTafsirSource = (key: TafsirSourceKey) => {
@@ -1759,18 +1761,22 @@ export function SurahPage() {
       setSavingInlineTafsir(true);
       setInlineTafsirError(null);
       try {
-        const res = await apiFetch<{ ayah: Ayah }>(`/api/admin/ayahs/${ayah.id}`, {
-          method: "PUT",
-          body: JSON.stringify({
-            arabic_text: ayah.arabic_text,
-            transliteration: ayah.transliteration ?? "",
-            transliteration_bn: ayah.transliteration_bn ?? "",
-            translation_bn: ayah.translation_bn ?? "",
-            translation_en: ayah.translation_en ?? "",
-            tafsir_note_bn: editingTafsirBn,
-            tafsir_note_en: editingTafsirEn,
-          }),
-        });
+        const res = await apiFetch<{ ayah: Ayah }>(
+          `/api/admin/ayahs/by-verse/${encodeURIComponent(ayah.verse_key)}`,
+          {
+            method: "PUT",
+            body: JSON.stringify({
+              surah_number: ayah.surah_number,
+              ayah_number: ayah.ayah_number,
+              verse_key: ayah.verse_key,
+              arabic_text: ayah.arabic_text,
+              transliteration: ayah.transliteration ?? "",
+              transliteration_bn: ayah.transliteration_bn ?? "",
+              tafsir_note_bn: editingTafsirBn,
+              tafsir_note_en: editingTafsirEn,
+            }),
+          }
+        );
         clearClientApiCache();
         setAyahs((prev) =>
           prev.map((item) =>

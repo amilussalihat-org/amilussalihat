@@ -20,6 +20,7 @@ export interface OverlayManifestResponse {
   flaggedSurahs: number[];
   customSurahs: number[];
   fullEditSurahs: number[];
+  versions?: Record<string, string>;
 }
 
 interface ClientCacheEntry {
@@ -52,6 +53,12 @@ function cleanupLegacySessionStorage(): void {
 function getClientCacheTtlMs(path: string): number {
   if (path.includes("fresh=1")) {
     return 0;
+  }
+  if (/^\/api\/surahs\/overlay-manifest(?:\?|$)/.test(path)) {
+    return 0;
+  }
+  if (/^\/api\/surahs\/\d+\/overlay(?:\?|$)/.test(path)) {
+    return /[?&]v=/.test(path) ? 10 * 60 * 1000 : 0;
   }
   if (/^\/api\/(?:surahs|translations)(?:\/|\?|$)/.test(path)) {
     return 60 * 60 * 1000;
@@ -169,7 +176,7 @@ export async function fetchOverlayManifest(
   try {
     return await apiFetch<OverlayManifestResponse>(
       "/api/surahs/overlay-manifest",
-      forceRefresh ? { cache: "no-store" } : {}
+      forceRefresh ? { cache: "no-store" } : { cache: "no-store" }
     );
   } catch {
     return null;

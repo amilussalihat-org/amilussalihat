@@ -8,6 +8,15 @@ import {
   normalizeArabicPhrase,
 } from "../../shared/arabic-normalize";
 import {
+  expandSearchTokenVariants,
+  foldLatinSearchDiacritics,
+  normalizeBengaliAndUnicodeSearch,
+  parseQuranVerseKeyQuery,
+  parseSurahNumberQuery,
+  tokenizeNonArabicAyahQuery,
+} from "../../shared/quran-search";
+import { bengaliDigitsToAscii } from "../../shared/transliteration";
+import {
   getPreviewBucketForSurah,
   mergeSurahWithOverlay,
   type StaticAyahPreviewMap,
@@ -184,41 +193,66 @@ quranRoutes.get("/surahs", (c) =>
   })
 );
 
-// GET /api/surahs/overlay-manifest - Tiny list of Surahs with custom edits (Supabase first -> 0 D1 reads)
-quranRoutes.get("/surahs/overlay-manifest", (c) =>
-  withEdgeCache(c, 3600, async () => {
-    const flagsMap = await hybridLoadOverlayFlagsMap(c);
-    if (!flagsMap) {
-      return c.json({ flaggedSurahs: [], customSurahs: [], fullEditSurahs: [] });
-    }
-    const entries = Array.from(flagsMap.values());
-    return c.json({
+// GET /api/surahs/overlay-manifest - Always-fresh list + version timestamps of Surahs with custom edits
+quranRoutes.get("/surahs/overlay-manifest", async (c) => {
+  const flagsMap = await hybridLoadOverlayFlagsMap(c, { bypassIsolateCache: true });
+  if (!flagsMap) {
+    return c.json(
+      { flaggedSurahs: [], customSurahs: [], fullEditSurahs: [], versions: {} },
+      200,
+      { "Cache-Control": "no-store" }
+    );
+  }
+  const entries = Array.from(flagsMap.values());
+  const versions: Record<string, string> = {};
+  for (const entry of entries) {
+    versions[String(entry.surah_number)] =
+      entry.updated_at ||
+      `${entry.has_custom_translations}-${entry.has_edited_ayahs}-${entry.has_full_edits}`;
+  }
+  return c.json(
+    {
       flaggedSurahs: entries.map((e) => e.surah_number),
       customSurahs: entries.filter((e) => e.has_custom_translations === 1).map((e) => e.surah_number),
       fullEditSurahs: entries.filter((e) => e.has_full_edits === 1).map((e) => e.surah_number),
-    });
-  })
-);
+      versions,
+    },
+    200,
+    { "Cache-Control": "no-store" }
+  );
+});
 
-// GET /api/surahs/:number/overlay - Slim custom edits overlay merged onto static CDN Surah JSON (Supabase first -> 0 D1 reads)
-quranRoutes.get("/surahs/:number/overlay", (c) =>
-  withEdgeCache(c, 3600, async () => {
-    const surahNumber = Number.parseInt(c.req.param("number"), 10);
-    if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
-      return c.json({ error: "Invalid Surah number. Expected 1 to 114." }, 400);
-    }
+// GET /api/surahs/:number/overlay - Slim custom edits overlay; Edge-cached when versioned (?v=), fresh no-store when unversioned
+quranRoutes.get("/surahs/:number/overlay", async (c) => {
+  const surahNumber = Number.parseInt(c.req.param("number"), 10);
+  if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
+    return c.json({ error: "Invalid Surah number. Expected 1 to 114." }, 400);
+  }
 
+  const version = (c.req.query("v") ?? "").trim();
+  const loadFreshOverlay = async () => {
     const staticSurahs = await getStaticSurahIndex(c);
     const staticSurah = staticSurahs?.find((s) => s.surah_number === surahNumber) ?? null;
 
-    const overlay = await hybridLoadSurahOverlay(c, surahNumber, { staticSurah });
+    const overlay = await hybridLoadSurahOverlay(c, surahNumber, {
+      staticSurah,
+      bypassIsolateCache: true,
+    });
     if (!overlay.surah) {
       return c.json({ error: "Surah not found." }, 404);
     }
 
     return c.json(overlay);
-  })
-);
+  };
+
+  if (version) {
+    return withEdgeCache(c, 3600, loadFreshOverlay);
+  }
+
+  const res = await loadFreshOverlay();
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+});
 
 // GET /api/surahs/:number - Static CDN bundle + Supabase overlay in Worker (fallback to D1 only without ASSETS)
 quranRoutes.get("/surahs/:number", (c) =>
@@ -235,6 +269,7 @@ quranRoutes.get("/surahs/:number", (c) =>
     if (staticBundle?.surah && Array.isArray(staticBundle.ayahs)) {
       const overlay = await hybridLoadSurahOverlay(c, surahNumber, {
         staticSurah: staticBundle.surah,
+        bypassIsolateCache: true,
       });
       const merged = mergeSurahWithOverlay(staticBundle, overlay);
       return c.json({
@@ -262,20 +297,18 @@ quranRoutes.get("/surahs/:number", (c) =>
   })
 );
 
-// GET /api/search?q=... - Unified indexed search across Surahs (static-first), Ayahs (bounded FTS5 trigram), & Articles
+// GET /api/search?q=... - Unified indexed search across Surahs (static-first), Ayahs (multi-word + NFC/Arabic/verse-key), & Articles
 quranRoutes.get("/search", (c) =>
   withEdgeCache(c, 21600, async () => {
     const q = (c.req.query("q") ?? "").trim();
     const isSingleArabicSurahLetter = /^[\u0621-\u064A]$/.test(q);
-    if (!q || (q.length < 2 && !/^\d+$/.test(q) && !isSingleArabicSurahLetter)) {
+    const parsedSurahNum = parseSurahNumberQuery(q);
+    const directVerseKey = parseQuranVerseKeyQuery(q);
+    if (!q || (q.length < 2 && parsedSurahNum === null && !isSingleArabicSurahLetter && !directVerseKey)) {
       return c.json({ surahs: [], ayahs: [], articles: [] });
     }
 
-    // Fast lookup for exact verse key queries (e.g. 2:255) uses static CDN + Supabase overlay first (0 D1 reads)
-    if (/^\d{1,3}:\d{1,3}$/.test(q)) {
-      const [sNumStr, aNumStr] = q.split(":");
-      const sNum = Number.parseInt(sNumStr, 10);
-      const aNum = Number.parseInt(aNumStr, 10);
+    const resolveSingleVerseKey = async (sNum: number, aNum: number, verseKey: string) => {
       if (sNum >= 1 && sNum <= 114 && aNum >= 1) {
         const staticBundle = await fetchWorkerAssetJson<StaticSurahBundle>(
           c,
@@ -284,60 +317,91 @@ quranRoutes.get("/search", (c) =>
         if (staticBundle?.surah && Array.isArray(staticBundle.ayahs)) {
           const overlay = await hybridLoadSurahOverlay(c, sNum, {
             staticSurah: staticBundle.surah,
+            bypassIsolateCache: true,
           });
           const merged = mergeSurahWithOverlay(staticBundle, overlay);
           const match = merged.ayahs.find((a) => a.ayah_number === aNum);
-          return c.json({
-            surahs: [],
-            ayahs: match
-              ? [
-                  {
-                    ...match,
-                    surah_name_simple: merged.surah.name_simple,
-                    surah_name_bengali: merged.surah.name_bengali,
-                    surah_name_arabic: merged.surah.name_arabic,
-                  },
-                ]
-              : [],
-            articles: [],
-          });
+          if (match) {
+            return {
+              surah: merged.surah,
+              ayah: {
+                ...match,
+                surah_name_simple: merged.surah.name_simple,
+                surah_name_bengali: merged.surah.name_bengali,
+                surah_name_arabic: merged.surah.name_arabic,
+              },
+            };
+          }
         }
       }
       try {
-        const exactAyahs = await c.env.DB.prepare(
+        const exactAyah = await c.env.DB.prepare(
           `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
            FROM ayahs a
            JOIN surahs s ON s.surah_number = a.surah_number
            WHERE a.verse_key = ?
-           LIMIT 5`
+           LIMIT 1`
         )
-          .bind(q)
-          .all();
-        return c.json({
-          surahs: [],
-          ayahs: exactAyahs.results,
-          articles: [],
-        });
+          .bind(verseKey)
+          .first();
+        return exactAyah ? { surah: null, ayah: exactAyah } : null;
       } catch (err) {
-        if (isD1QuotaError(err)) {
-          return c.json({ surahs: [], ayahs: [], articles: [] });
-        }
+        if (isD1QuotaError(err)) return null;
         throw err;
       }
+    };
+
+    // Fast lookup for exact verse key queries (e.g. 2:255, ২:২৫৫, 2/255, ২ঃ২৫৫)
+    if (directVerseKey) {
+      const resolved = await resolveSingleVerseKey(
+        directVerseKey.surahNumber,
+        directVerseKey.ayahNumber,
+        directVerseKey.verseKey
+      );
+      return c.json({
+        surahs: [],
+        ayahs: resolved ? [resolved.ayah] : [],
+        articles: [],
+      });
     }
 
-    const normalizedInput = q.replace(/[%_]/g, " ").replace(/\s+/g, " ").trim();
+    const normalizedInput = normalizeBengaliAndUnicodeSearch(
+      q.replace(/[%_]/g, " ").replace(/\s+/g, " ")
+    );
     const isArabicQuery = containsArabicScript(normalizedInput);
     const arabicClean = isArabicQuery ? normalizeArabicPhrase(normalizedInput) : "";
     // D1 SQLite raises "LIKE or GLOB pattern too complex" when multi-byte UTF-8 LIKE patterns exceed ~50 bytes
-    const likeSeed = (isArabicQuery ? arabicClean : normalizedInput) || q;
+    const likeSeed = (isArabicQuery ? arabicClean : foldLatinSearchDiacritics(normalizedInput)) || q;
     const safeLikeToken = likeSeed.slice(0, 14).trim();
     const pattern = `%${safeLikeToken}%`;
-    const ftsPhrase = normalizedInput.replace(/"/g, "").trim();
-    const num = Number.parseInt(q, 10);
+    const ftsPhrase = foldLatinSearchDiacritics(normalizedInput).replace(/["']/g, "").trim();
+    const num = parsedSurahNum ?? Number.parseInt(bengaliDigitsToAscii(q), 10);
 
     // Resolve Surahs from immutable static index + Supabase edits (0 D1 reads)
     const staticSurahs = await resolveStaticSurahListWithEdits(c);
+
+    // Support "<Surah Name> <Ayah Number>" e.g. "ফাতিহা ৫" or "baqarah 255"
+    let surahAyahDirectHit: unknown = null;
+    if (!isArabicQuery && staticSurahs) {
+      const nameAndAyahMatch = bengaliDigitsToAscii(normalizedInput)
+        .replace(/^(?:surah|sura|সূরা|সুরা|সুরাহ)\s+/i, "")
+        .match(/^(.+?)\s+(\d{1,3})$/);
+      if (nameAndAyahMatch) {
+        const surahPrefix = nameAndAyahMatch[1].trim();
+        const targetAyahNum = Number.parseInt(nameAndAyahMatch[2], 10);
+        const matchedSurah = staticSurahs.find(
+          (s) => targetAyahNum >= 1 && targetAyahNum <= s.ayah_count && matchesSurahSearch(s, surahPrefix)
+        );
+        if (matchedSurah) {
+          const hit = await resolveSingleVerseKey(
+            matchedSurah.surah_number,
+            targetAyahNum,
+            `${matchedSurah.surah_number}:${targetAyahNum}`
+          );
+          if (hit) surahAyahDirectHit = hit.ayah;
+        }
+      }
+    }
 
     const filterSurahsForSearch = (list: Surah[]) => {
       if (isSingleArabicSurahLetter) {
@@ -474,33 +538,85 @@ quranRoutes.get("/search", (c) =>
         }
       }
 
-      if (ftsPhrase.length < 3) {
+      const queryTokens = tokenizeNonArabicAyahQuery(normalizedInput);
+      const cleanTokens = queryTokens.filter((tok) => tok.length >= 2);
+      if (cleanTokens.length === 0 && !surahAyahDirectHit) {
         return { results: [] };
+      }
+
+      if (cleanTokens.length === 0 && surahAyahDirectHit) {
+        return { results: [surahAyahDirectHit] };
       }
 
       // 1. Primary: Supabase PostgreSQL search (0 D1 reads)
       const pgMatches = await hybridSearchAyahs(c, {
         rawQuery: q,
         isArabicQuery: false,
-        ftsTokens: [],
+        ftsTokens: cleanTokens,
         shortTokens: [],
         ftsPhrase,
       });
       if (pgMatches !== null) {
-        return { results: pgMatches };
+        if (!surahAyahDirectHit) return { results: pgMatches };
+        const directVk = (surahAyahDirectHit as { verse_key?: string }).verse_key;
+        const rest = pgMatches.filter((m) => (m as { verse_key?: string }).verse_key !== directVk);
+        return { results: [surahAyahDirectHit, ...rest] };
       }
 
-      // 2. Secondary fallback: D1 FTS5 trigram index
+      // 2. Secondary fallback: D1 FTS5 trigram index (multi-token AND + Bengali NFC/NFD variants)
       try {
-        const rows = await runFtsOrLikeSubquery("ayah_search_fts MATCH ?", [`"${ftsPhrase}"`]);
-        return { results: rows };
+        const ftsGroups: string[] = [];
+        const shortWhereParts: string[] = [];
+        const shortBinds: string[] = [];
+
+        for (const token of cleanTokens) {
+          const variants = expandSearchTokenVariants(token);
+          const sanitizedVariants = Array.from(
+            new Set(
+              variants
+                .map((v) => v.replace(/["'`*?():<>^+%_]/g, " ").replace(/\s+/g, " ").trim())
+                .filter(Boolean)
+            )
+          );
+          const longVariants = sanitizedVariants.filter((v) => v.length >= 3);
+          if (longVariants.length > 0) {
+            ftsGroups.push(
+              longVariants.length === 1
+                ? `"${longVariants[0]}"`
+                : `(${longVariants.map((v) => `"${v}"`).join(" OR ")})`
+            );
+          } else if (sanitizedVariants.length > 0) {
+            const orParts = sanitizedVariants.map(() => "search_text LIKE ?");
+            shortWhereParts.push(`(${orParts.join(" OR ")})`);
+            for (const v of sanitizedVariants) {
+              shortBinds.push(`%${v.slice(0, 14)}%`);
+            }
+          }
+        }
+
+        let rows: unknown[] = [];
+        if (ftsGroups.length > 0 && shortWhereParts.length === 0) {
+          rows = await runFtsOrLikeSubquery("ayah_search_fts MATCH ?", [ftsGroups.join(" AND ")]);
+        } else if (ftsGroups.length > 0 && shortWhereParts.length > 0) {
+          rows = await runFtsOrLikeSubquery(
+            `ayah_search_fts MATCH ? AND ${shortWhereParts.join(" AND ")}`,
+            [ftsGroups.join(" AND "), ...shortBinds]
+          );
+        } else if (shortWhereParts.length > 0) {
+          rows = await runFtsOrLikeSubquery(shortWhereParts.join(" AND "), shortBinds);
+        }
+
+        if (!surahAyahDirectHit) return { results: rows };
+        const directVk = (surahAyahDirectHit as { verse_key?: string }).verse_key;
+        const rest = rows.filter((m) => (m as { verse_key?: string }).verse_key !== directVk);
+        return { results: [surahAyahDirectHit, ...rest] };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err ?? "");
         if (/fts5:\s*syntax error/i.test(msg)) {
-          return { results: [] };
+          return { results: surahAyahDirectHit ? [surahAyahDirectHit] : [] };
         }
         if (!isMissingTableError(err)) throw err;
-        return c.env.DB.prepare(
+        const fallback = await c.env.DB.prepare(
           `SELECT a.*, s.name_simple AS surah_name_simple, s.name_bengali AS surah_name_bengali, s.name_arabic AS surah_name_arabic
            FROM ayahs a
            JOIN surahs s ON s.surah_number = a.surah_number
@@ -515,6 +631,10 @@ quranRoutes.get("/search", (c) =>
         )
           .bind(q, pattern, pattern, pattern, pattern, pattern, q)
           .all();
+        if (!surahAyahDirectHit) return fallback;
+        const directVk = (surahAyahDirectHit as { verse_key?: string }).verse_key;
+        const rest = fallback.results.filter((m) => (m as { verse_key?: string }).verse_key !== directVk);
+        return { results: [surahAyahDirectHit, ...rest] };
       }
     };
 

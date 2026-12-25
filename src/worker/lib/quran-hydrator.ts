@@ -1,4 +1,8 @@
 import { buildArabicSearchIndexForms } from "../../shared/arabic-normalize";
+import {
+  foldLatinSearchDiacritics,
+  normalizeBengaliAndUnicodeSearch,
+} from "../../shared/quran-search";
 import { latinToBengaliPronunciation, stripHtmlFootnotes } from "../../shared/transliteration";
 import type {
   Ayah,
@@ -536,6 +540,7 @@ export interface SurahOverlayFlagRow {
   has_custom_translations: number;
   has_edited_ayahs: number;
   has_full_edits: number;
+  updated_at?: string;
 }
 
 export interface CustomTranslationRowInput {
@@ -570,20 +575,22 @@ export function clearIsolateStatsCache(): void {
 }
 
 /**
- * Reads the tiny overlay flag table (<= 114 rows, ~3 rows in production) once per isolate hour.
+ * Reads the tiny overlay flag table (<= 114 rows, ~3 rows in production) once per isolate hour,
+ * or bypasses isolate cache when checking overlay freshness.
  * Returns null if migration 0012 has not been applied yet.
  */
 export async function loadOverlayFlagsMap(
-  db: D1Database
+  db: D1Database,
+  options: { bypassIsolateCache?: boolean } = {}
 ): Promise<Map<number, SurahOverlayFlagRow> | null> {
-  if (isolateOverlayFlagsCache && Date.now() < isolateOverlayFlagsCache.expiresAt) {
+  if (!options.bypassIsolateCache && isolateOverlayFlagsCache && Date.now() < isolateOverlayFlagsCache.expiresAt) {
     return isolateOverlayFlagsCache.flags;
   }
 
   try {
     const { results } = await db
       .prepare(
-        `SELECT surah_number, has_custom_translations, has_edited_ayahs, has_full_edits
+        `SELECT surah_number, has_custom_translations, has_edited_ayahs, has_full_edits, updated_at
          FROM quran_surah_overlay_flags`
       )
       .all<SurahOverlayFlagRow>();
@@ -916,10 +923,10 @@ export interface SurahOverlayPayload {
 export async function loadSurahOverlayFromD1(
   db: D1Database,
   surahNumber: number,
-  options: { staticSurah?: Surah | null } = {}
+  options: { staticSurah?: Surah | null; bypassIsolateCache?: boolean } = {}
 ): Promise<SurahOverlayPayload> {
   const [flagsMap, translationSources] = await Promise.all([
-    loadOverlayFlagsMap(db),
+    loadOverlayFlagsMap(db, { bypassIsolateCache: options.bypassIsolateCache }),
     loadActiveTranslationSources(db),
   ]);
 
@@ -1210,15 +1217,25 @@ export const AYAH_FTS_SOURCE_SELECT = `
 
 export function buildAyahFtsSearchText(row: AyahFtsSourceRow): string {
   const normalizedArabic = buildArabicSearchIndexForms(`${row.arabic_text} ${row.words_arabic}`);
-  return [
-    row.verse_key,
-    row.arabic_text,
+  const cleanNonArabicParts = [
     row.transliteration,
     row.transliteration_bn,
     row.translation_bn,
     row.translation_en,
     row.extra_translations,
     row.words_text,
+  ]
+    .filter(Boolean)
+    .map((part) => normalizeBengaliAndUnicodeSearch(stripHtmlFootnotes(part)));
+
+  const cleanText = cleanNonArabicParts.join(" ").trim();
+  const latinFolded = foldLatinSearchDiacritics(cleanText);
+
+  return [
+    row.verse_key,
+    row.arabic_text,
+    cleanText,
+    latinFolded && latinFolded !== cleanText ? latinFolded : "",
     normalizedArabic,
   ]
     .filter(Boolean)

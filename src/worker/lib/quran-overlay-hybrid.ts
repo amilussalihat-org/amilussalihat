@@ -1,6 +1,12 @@
 import type { Context } from "hono";
 import type { AyahWord, Surah, TranslationSource } from "../../shared/types";
 import { mergeSurahWithOverlay, type StaticSurahBundle } from "../../shared/quran-overlay";
+import {
+  expandSearchTokenVariants,
+  foldLatinSearchDiacritics,
+  normalizeBengaliAndUnicodeSearch,
+  tokenizeNonArabicAyahQuery,
+} from "../../shared/quran-search";
 import type { AppEnv } from "./auth";
 import { isD1QuotaError } from "./comments";
 import {
@@ -10,6 +16,7 @@ import {
   isPgAvailabilityError,
   isPgCircuitOpen,
   markPgUnhealthy,
+  openHyperdrivePostgresDirect,
 } from "./hybrid-db";
 import {
   type AyahFtsSourceRow,
@@ -854,22 +861,49 @@ export async function syncQuranOverlaysFromD1ToPostgres(
 export async function syncSurahOverlayToSupabaseIfEnabled(
   c: Context<AppEnv>,
   surahNumber?: number
-): Promise<void> {
-  if (!isHybridPostgresEnabled(c.env) || isPgCircuitOpen()) return;
-  try {
-    const pgDb = getCommunityDb(c);
-    if (!pgDb.isPostgres) return;
+): Promise<boolean> {
+  clearPostgresOverlayIsolateCache();
+  if (!isHybridPostgresEnabled(c.env)) return true;
+
+  const runSync = async (pgDb: HybridDb) => {
     await ensureQuranOverlayPostgresReady(c.env.DB, pgDb);
     await syncQuranOverlaysFromD1ToPostgres(c.env.DB, pgDb, {
       surahNumber,
       ensureSchema: false,
     });
     if (surahNumber) {
-      await syncSurahSearchRowsToPostgres(c.env.DB, pgDb, surahNumber).catch(() => {});
+      await syncSurahSearchRowsToPostgres(c.env.DB, pgDb, surahNumber);
+    }
+  };
+
+  try {
+    const pgDb = getCommunityDb(c);
+    if (pgDb.isPostgres) {
+      await runSync(pgDb);
+      clearPostgresOverlayIsolateCache();
+      return true;
     }
   } catch (err) {
-    console.warn("Incremental Supabase Quran overlay sync warning:", err);
+    console.warn("Pooled Supabase overlay sync failed, retrying via direct Hyperdrive:", err);
   }
+
+  const directPg = openHyperdrivePostgresDirect(c.env);
+  if (directPg) {
+    try {
+      await runSync(directPg);
+      clearPostgresOverlayIsolateCache();
+      return true;
+    } catch (err) {
+      console.error("Direct Supabase Quran overlay sync failed; activating D1 failover:", err);
+      markPgUnhealthy();
+      return false;
+    } finally {
+      await directPg.close().catch(() => {});
+    }
+  }
+
+  markPgUnhealthy();
+  return false;
 }
 
 /**
@@ -998,7 +1032,7 @@ export async function hybridLoadOverlayFlagsMap(
     }
     try {
       const rows = await pgDb.all<SurahOverlayFlagRow>(
-        `SELECT surah_number, has_custom_translations, has_edited_ayahs, has_full_edits
+        `SELECT surah_number, has_custom_translations, has_edited_ayahs, has_full_edits, updated_at
          FROM quran_surah_overlay_flags`
       );
       const map = new Map<number, SurahOverlayFlagRow>();
@@ -1012,7 +1046,9 @@ export async function hybridLoadOverlayFlagsMap(
   }
 
   try {
-    return await loadOverlayFlagsMap(c.env.DB);
+    return await loadOverlayFlagsMap(c.env.DB, {
+      bypassIsolateCache: options.bypassIsolateCache,
+    });
   } catch (err) {
     if (isD1QuotaError(err)) return new Map();
     throw err;
@@ -1437,8 +1473,9 @@ export async function syncSurahSearchRowsToPostgres(
       words_arabic: "",
       words_text: "",
     };
+    const canonicalId = a.surah_number * 1000 + a.ayah_number;
     return [
-      a.id,
+      canonicalId,
       a.surah_number,
       a.ayah_number,
       a.verse_key,
@@ -1451,6 +1488,12 @@ export async function syncSurahSearchRowsToPostgres(
       a.updated_at ?? "",
     ];
   });
+
+  await pgDb
+    .run("DELETE FROM quran_ayah_search WHERE surah_number = ? AND ayah_id <> (surah_number * 1000 + ayah_number)", [
+      surahNumber,
+    ])
+    .catch(() => {});
 
   await batchUpsertPostgres(
     pgDb,
@@ -1479,7 +1522,8 @@ export async function syncSurahSearchRowsToPostgres(
 
 export async function seedPgQuranSearchFromAssets(
   c: Context<AppEnv>,
-  pgDb: HybridDb
+  pgDb: HybridDb,
+  options: { startSurah?: number; endSurah?: number } = {}
 ): Promise<number> {
   if (!pgDb.isPostgres || !c.env.ASSETS) return 0;
   await ensurePgQuranSearchSchema(pgDb);
@@ -1510,8 +1554,11 @@ export async function seedPgQuranSearchFromAssets(
   const flagsMap = new Map(flagRows.map((f) => [f.surah_number, f]));
   const editedSurahMap = new Map(editedSurahRows.map((s) => [s.surah_number, { ...s, id: s.surah_number }]));
 
+  const startSurah = Math.max(1, Math.min(114, options.startSurah ?? 1));
+  const endSurah = Math.max(startSurah, Math.min(114, options.endSurah ?? 114));
+
   let totalUpserted = 0;
-  for (let surahNumber = 1; surahNumber <= 114; surahNumber++) {
+  for (let surahNumber = startSurah; surahNumber <= endSurah; surahNumber++) {
     const bundle = await fetchWorkerAssetJson<StaticSurahBundle>(
       c,
       `/data/surahs/${surahNumber}.json`
@@ -1594,20 +1641,27 @@ export async function seedPgQuranSearchFromAssets(
     const rows = ayahs.map((a) => {
       const words = Array.isArray(a.words) ? a.words : [];
       const translations = Array.isArray(a.translations) ? a.translations : [];
+      const canonicalId = a.surah_number * 1000 + a.ayah_number;
       const searchText = buildAyahFtsSearchText({
-        id: a.id,
+        id: canonicalId,
         verse_key: a.verse_key,
         arabic_text: a.arabic_text,
         transliteration: a.transliteration ?? "",
         transliteration_bn: a.transliteration_bn ?? "",
         translation_bn: a.translation_bn ?? "",
         translation_en: a.translation_en ?? "",
-        extra_translations: translations.map((t) => t.translation_text).join(" "),
+        extra_translations: [
+          ...translations.map((t) => t.translation_text),
+          a.tafsir_note_bn ?? "",
+          a.tafsir_note_en ?? "",
+        ]
+          .filter(Boolean)
+          .join(" "),
         words_arabic: words.map((w) => w.arabic_word).join(" "),
         words_text: words.map((w) => `${w.arabic_word} ${w.meaning_bn} ${w.meaning_en}`).join(" "),
       });
       return [
-        a.id,
+        canonicalId,
         a.surah_number,
         a.ayah_number,
         a.verse_key,
@@ -1658,13 +1712,13 @@ async function ensurePgQuranSearchReady(
     return true;
   }
   try {
-    const row = await pgDb
-      .first<{ ok: number }>(`SELECT 1 AS ok FROM quran_ayah_search LIMIT 1`)
+    const countRow = await pgDb
+      .first<{ cnt: number }>(`SELECT COUNT(*)::int AS cnt FROM quran_ayah_search`)
       .catch((err) => {
         if (isPgMissingTableError(err)) return null;
         throw err;
       });
-    if (row?.ok === 1) {
+    if (countRow && Number(countRow.cnt) >= 6236) {
       pgSearchVerifiedAt = Date.now();
       return true;
     }
@@ -1675,8 +1729,19 @@ async function ensurePgQuranSearchReady(
         const { openHyperdrivePostgresDirect } = await import("./hybrid-db");
         const directPg = openHyperdrivePostgresDirect(c.env);
         if (directPg) {
-          pgSearchSeedPromise = seedPgQuranSearchFromAssets(c, directPg)
-            .then(() => undefined)
+          pgSearchSeedPromise = (async () => {
+            const seededRows = await directPg
+              .all<{ surah_number: number }>(
+                `SELECT surah_number FROM quran_ayah_search GROUP BY surah_number`
+              )
+              .catch(() => []);
+            const present = new Set(seededRows.map((r) => Number(r.surah_number)));
+            for (let s = 1; s <= 114; s++) {
+              if (!present.has(s)) {
+                await seedPgQuranSearchFromAssets(c, directPg, { startSurah: s, endSurah: s });
+              }
+            }
+          })()
             .catch(() => undefined)
             .finally(async () => {
               pgSearchSeedPromise = null;
@@ -1775,10 +1840,81 @@ export async function hybridSearchAyahs(
       return [];
     }
 
-    if (opts.ftsPhrase.length < 3) {
-      return [];
+    if (!opts.isArabicQuery) {
+      const tokens = (
+        opts.ftsTokens.length > 0 ? opts.ftsTokens : tokenizeNonArabicAyahQuery(opts.ftsPhrase)
+      )
+        .filter((tok) => tok.length >= 2)
+        .slice(0, 8);
+      if (tokens.length === 0) {
+        return [];
+      }
+
+      const whereParts: string[] = [];
+      const binds: string[] = [];
+      for (const token of tokens) {
+        const variants = expandSearchTokenVariants(token)
+          .map((v) => v.trim())
+          .filter((v) => v.length >= 2);
+        if (variants.length === 0) continue;
+        if (variants.length === 1) {
+          whereParts.push("search_text ILIKE ?");
+          binds.push(`%${variants[0]}%`);
+        } else {
+          whereParts.push(`(${variants.map(() => "search_text ILIKE ?").join(" OR ")})`);
+          for (const v of variants) {
+            binds.push(`%${v}%`);
+          }
+        }
+      }
+      if (whereParts.length === 0) {
+        return [];
+      }
+
+      const foldedPhrase = foldLatinSearchDiacritics(
+        normalizeBengaliAndUnicodeSearch(opts.ftsPhrase)
+      );
+      const rows = await pgDb.all<{
+        ayah_id: number;
+        surah_number: number;
+        ayah_number: number;
+        verse_key: string;
+        arabic_text: string;
+        transliteration: string;
+        transliteration_bn: string;
+        translation_bn: string;
+        translation_en: string;
+        updated_at: string;
+      }>(
+        `SELECT ayah_id AS id, surah_number, ayah_number, verse_key, arabic_text,
+                transliteration, transliteration_bn, translation_bn, translation_en, updated_at
+         FROM quran_ayah_search
+         WHERE ${whereParts.join(" AND ")}
+         ORDER BY
+           CASE
+             WHEN verse_key = ? THEN 0
+             WHEN search_text ILIKE ? THEN 1
+             ELSE 2
+           END,
+           surah_number ASC,
+           ayah_number ASC
+         LIMIT 30`,
+        [...binds, opts.rawQuery, `%${foldedPhrase || opts.ftsPhrase}%`]
+      );
+
+      const surahList = (await getStaticSurahIndex(c)) ?? [];
+      const surahByNum = new Map(surahList.map((s) => [s.surah_number, s]));
+      return rows.map((row) => {
+        const s = surahByNum.get(row.surah_number);
+        return {
+          ...row,
+          surah_name_simple: s?.name_simple ?? "",
+          surah_name_bengali: s?.name_bengali ?? "",
+          surah_name_arabic: s?.name_arabic ?? "",
+        };
+      });
     }
-    return await runPgSearchWhere("search_text ILIKE ?", [`%${opts.ftsPhrase}%`]);
+    return [];
   } catch (err) {
     if (!isPgAvailabilityError(err)) throw err;
     markPgUnhealthy();

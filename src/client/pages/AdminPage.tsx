@@ -41,6 +41,7 @@ import type {
   VolunteerStatus,
 } from "../../shared/types";
 import { buildAutoExcerpt, ensureEditorHtml, stripHtmlToText } from "../../shared/post-html";
+import { isEditorialTranslationSlug } from "../../shared/quran-search";
 import { DEFAULT_SOCIAL_LINKS, parseArticleTags } from "../../shared/site-settings";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { RichTextEditor } from "../components/RichTextEditor";
@@ -755,15 +756,24 @@ export function AdminPage() {
     setQuranStatus(null);
     try {
       const payload = {
-        ...ayahDraft,
-        translation_bn: ayahDraft.translations.taisirul ?? ayahDraft.translation_bn,
-        translation_en: ayahDraft.translations.saheeh ?? ayahDraft.translation_en,
-        translations: Object.entries(ayahDraft.translations).map(
-          ([source_slug, translation_text]) => ({
-            source_slug,
-            translation_text,
-          })
-        ),
+        surah_number: ayahDraft.surah_number,
+        ayah_number: ayahDraft.ayah_number,
+        verse_key: `${ayahDraft.surah_number}:${ayahDraft.ayah_number}`,
+        arabic_text: ayahDraft.arabic_text,
+        transliteration: ayahDraft.transliteration,
+        transliteration_bn: ayahDraft.transliteration_bn,
+        tafsir_note_bn: ayahDraft.tafsir_note_bn,
+        tafsir_note_en: ayahDraft.tafsir_note_en,
+        translations: [
+          {
+            source_slug: "amilus_bn",
+            translation_text: ayahDraft.translations.amilus_bn ?? "",
+          },
+          {
+            source_slug: "amilus_en",
+            translation_text: ayahDraft.translations.amilus_en ?? "",
+          },
+        ],
         words: ayahDraft.words.map((w, idx) => ({
           ...w,
           word_position: idx + 1,
@@ -781,13 +791,22 @@ export function AdminPage() {
               body: JSON.stringify(payload),
             });
 
+      clearClientApiCache();
       if (selectedAyahId === "new") {
         await loadSurahForEditor(selectedSurahNum);
       } else if (res.ayah) {
         setAyahs((prev) => prev.map((a) => (a.id === res.ayah.id ? res.ayah : a)));
       }
       if (res.ayah) selectAyahForEdit(res.ayah);
-      setQuranStatus(`Ayah ${ayahDraft.surah_number}:${ayahDraft.ayah_number} & WBW saved to D1.`);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("amilus:sync"));
+      }
+      setQuranStatus(
+        t(
+          `আয়াত ${ayahDraft.surah_number}:${ayahDraft.ayah_number} ও আমিলুস সালিহাত অনুবাদ ডাটাবেজে সংরক্ষিত হয়েছে ✓`,
+          `Ayah ${ayahDraft.surah_number}:${ayahDraft.ayah_number} & Amilus Salihat translations saved to database ✓`
+        )
+      );
     } catch (err) {
       setQuranStatus(err instanceof Error ? err.message : "Failed to save Ayah.");
     } finally {
@@ -1642,141 +1661,127 @@ export function AdminPage() {
                     </div>
                   </div>
 
-                  {translationSources.length > 0 ? (
-                    <div className="space-y-4">
-                      <div>
-                        <div className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-[#E0CEBA] mb-2">
-                          {t("বাংলা অনুবাদসমূহ (D1)", "Bengali Translations (D1)")}
+                  <div className="space-y-4">
+                    <div className="rounded-2xl border border-emerald-600/30 bg-emerald-50/40 p-4 dark:border-[#E0CEBA]/30 dark:bg-[#2F3338]/70">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-[#E0CEBA]">
+                          {t(
+                            "আমিলুস সালিহাত সম্পাদকীয় অনুবাদ (এডিটযোগ্য)",
+                            "Amilus Salihat Editorial Translations (Editable)"
+                          )}
                         </div>
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          {translationSources
-                            .filter((s) => s.language === "bn")
-                            .map((src) => {
-                              const isEditorial = src.external_resource_id == null;
-                              return (
-                                <div key={src.slug}>
-                                  <label className="block text-xs font-semibold mb-1">
-                                    {lang === "en" ? src.name_en : src.name_bn}{" "}
-                                    <span className="font-normal text-[var(--text-secondary)]">
-                                      ({lang === "en" ? src.author_en : src.author_bn})
-                                    </span>
-                                  </label>
-                                  <textarea
-                                    rows={3}
-                                    value={ayahDraft.translations[src.slug] ?? ""}
-                                    placeholder={
-                                      isEditorial
-                                        ? t(
-                                            "আমিলুস সালিহাতের নিজস্ব বাংলা অনুবাদ এখানে লিখুন...",
-                                            "Enter Amilus Salihat Bengali translation..."
-                                          )
-                                        : undefined
-                                    }
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      setAyahDraft({
-                                        ...ayahDraft,
-                                        translation_bn:
-                                          src.slug === "taisirul" ? val : ayahDraft.translation_bn,
-                                        translations: {
-                                          ...ayahDraft.translations,
-                                          [src.slug]: val,
-                                        },
-                                      });
-                                    }}
-                                    className={`font-bengali w-full rounded-xl border px-3 py-2 text-sm bg-[var(--bg-canvas)] ${
-                                      isEditorial
-                                        ? "border-emerald-600/45 ring-1 ring-emerald-600/15 dark:border-[#E0CEBA]/45 dark:ring-[#E0CEBA]/15"
-                                        : "border-[var(--border-soft)]"
-                                    }`}
-                                  />
-                                </div>
-                              );
-                            })}
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-700/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-[#E0CEBA]/15 dark:text-[#E0CEBA]">
+                          <Pencil className="h-3 w-3" />
+                          {t("শুধুমাত্র এই ২টি অনুবাদ এডিটযোগ্য", "Only these 2 translations are editable")}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-xs font-semibold mb-1">
+                            {t("আমিলুস সালিহাত (বাংলা)", "Amilus Salihat (Bengali)")}{" "}
+                            <span className="font-normal text-[var(--text-secondary)]">(amilus_bn)</span>
+                          </label>
+                          <textarea
+                            rows={4}
+                            value={ayahDraft.translations.amilus_bn ?? ""}
+                            placeholder={t(
+                              "আমিলুস সালিহাতের নিজস্ব বাংলা অনুবাদ এখানে লিখুন...",
+                              "Enter Amilus Salihat Bengali translation..."
+                            )}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setAyahDraft({
+                                ...ayahDraft,
+                                translations: {
+                                  ...ayahDraft.translations,
+                                  amilus_bn: val,
+                                },
+                              });
+                            }}
+                            className="font-bengali w-full rounded-xl border border-emerald-600/45 bg-[var(--bg-canvas)] px-3 py-2 text-sm ring-1 ring-emerald-600/15 dark:border-[#E0CEBA]/45 dark:ring-[#E0CEBA]/15"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold mb-1">
+                            Amilus Salihat (English){" "}
+                            <span className="font-normal text-[var(--text-secondary)]">(amilus_en)</span>
+                          </label>
+                          <textarea
+                            rows={4}
+                            value={ayahDraft.translations.amilus_en ?? ""}
+                            placeholder="Enter Amilus Salihat English translation..."
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setAyahDraft({
+                                ...ayahDraft,
+                                translations: {
+                                  ...ayahDraft.translations,
+                                  amilus_en: val,
+                                },
+                              });
+                            }}
+                            className="w-full rounded-xl border border-emerald-600/45 bg-[var(--bg-canvas)] px-3 py-2 text-sm ring-1 ring-emerald-600/15 dark:border-[#E0CEBA]/45 dark:ring-[#E0CEBA]/15"
+                          />
                         </div>
                       </div>
+                    </div>
 
-                      <div>
-                        <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-2">
-                          {t("ইংরেজি অনুবাদসমূহ (D1)", "English Translations in D1")}
+                    {translationSources.some((src) => !isEditorialTranslationSlug(src.slug)) && (
+                      <div className="space-y-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-soft)]/50 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                            <Lock className="h-3.5 w-3.5" />
+                            {t(
+                              "অন্যান্য প্রচলিত অনুবাদ (অপরিবর্তনযোগ্য রেফারেন্স)",
+                              "Locked Reference Translations (Read-Only)"
+                            )}
+                          </div>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-canvas)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] border border-[var(--border-soft)]">
+                            <Lock className="h-3 w-3" />
+                            {t("লক করা — এডিট করা যাবে না", "Locked — Cannot be edited")}
+                          </span>
                         </div>
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           {translationSources
-                            .filter((s) => s.language === "en")
+                            .filter((src) => !isEditorialTranslationSlug(src.slug))
                             .map((src) => {
-                              const isEditorial = src.external_resource_id == null;
+                              const refText =
+                                ayahDraft.translations[src.slug] ||
+                                (src.slug === "taisirul"
+                                  ? ayahDraft.translation_bn
+                                  : src.slug === "saheeh"
+                                  ? ayahDraft.translation_en
+                                  : "");
                               return (
-                                <div key={src.slug}>
-                                  <label className="block text-xs font-semibold mb-1">
-                                    {src.name_en}{" "}
-                                    {src.author_en && (
-                                      <span className="font-normal text-[var(--text-secondary)]">
-                                        ({src.author_en})
-                                      </span>
-                                    )}
-                                  </label>
-                                  <textarea
-                                    rows={3}
-                                    value={ayahDraft.translations[src.slug] ?? ""}
-                                    placeholder={
-                                      isEditorial
-                                        ? "Enter Amilus Salihat English translation..."
-                                        : undefined
-                                    }
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      setAyahDraft({
-                                        ...ayahDraft,
-                                        translation_en:
-                                          src.slug === "saheeh" ? val : ayahDraft.translation_en,
-                                        translations: {
-                                          ...ayahDraft.translations,
-                                          [src.slug]: val,
-                                        },
-                                      });
-                                    }}
-                                    className={`w-full rounded-xl border px-3 py-2 text-sm bg-[var(--bg-canvas)] ${
-                                      isEditorial
-                                        ? "border-emerald-600/45 ring-1 ring-emerald-600/15 dark:border-[#E0CEBA]/45 dark:ring-[#E0CEBA]/15"
-                                        : "border-[var(--border-soft)]"
+                                <div
+                                  key={src.slug}
+                                  className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/80 px-3 py-2.5 opacity-90"
+                                >
+                                  <div className="mb-1 flex items-center justify-between gap-2">
+                                    <span className="text-xs font-semibold text-[var(--text-primary)]">
+                                      {lang === "en" ? src.name_en : src.name_bn}{" "}
+                                      {(lang === "en" ? src.author_en : src.author_bn) && (
+                                        <span className="font-normal text-[var(--text-secondary)]">
+                                          ({lang === "en" ? src.author_en : src.author_bn})
+                                        </span>
+                                      )}
+                                    </span>
+                                    <Lock className="h-3 w-3 shrink-0 text-[var(--text-secondary)]" />
+                                  </div>
+                                  <p
+                                    className={`text-sm leading-relaxed text-[var(--text-secondary)] select-text ${
+                                      src.language === "bn" ? "font-bengali" : ""
                                     }`}
-                                  />
+                                  >
+                                    {refText || "—"}
+                                  </p>
                                 </div>
                               );
                             })}
                         </div>
                       </div>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="block text-xs font-semibold mb-1">
-                          {t("বাংলা অনুবাদ", "Bengali Translation")}
-                        </label>
-                        <textarea
-                          rows={3}
-                          value={ayahDraft.translation_bn}
-                          onChange={(e) =>
-                            setAyahDraft({ ...ayahDraft, translation_bn: e.target.value })
-                          }
-                          className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold mb-1">
-                          {t("ইংরেজি অনুবাদ", "English Translation")}
-                        </label>
-                        <textarea
-                          rows={3}
-                          value={ayahDraft.translation_en}
-                          onChange={(e) =>
-                            setAyahDraft({ ...ayahDraft, translation_en: e.target.value })
-                          }
-                          className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
-                        />
-                      </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>

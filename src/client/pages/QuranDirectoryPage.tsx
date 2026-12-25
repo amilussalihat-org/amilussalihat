@@ -16,6 +16,7 @@ import {
   matchesSurahSearch,
   normalizeArabicPhrase,
 } from "../../shared/arabic-normalize";
+import { parseQuranVerseKeyQuery } from "../../shared/quran-search";
 import { WordConcordanceModal } from "../components/WordConcordanceModal";
 import { useApp } from "../context/AppContext";
 import {
@@ -107,10 +108,10 @@ export function QuranDirectoryPage() {
 
   useEffect(() => {
     const trimmed = query.trim();
-    const isExactKey = /^\d{1,3}:\d{1,3}$/.test(trimmed);
+    const isExactKey = Boolean(parseQuranVerseKeyQuery(trimmed));
     const hasArabic = containsArabicScript(trimmed);
     const shouldQueryVerses =
-      isExactKey || (hasArabic ? normalizeArabicPhrase(trimmed).length >= 2 : trimmed.length >= 3);
+      isExactKey || (hasArabic ? normalizeArabicPhrase(trimmed).length >= 2 : trimmed.length >= 2);
     if (!shouldQueryVerses) {
       setVerseMatches([]);
       return;

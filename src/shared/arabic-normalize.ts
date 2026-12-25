@@ -94,18 +94,31 @@ export interface SurahSearchTarget {
  * Matches a Surah across number, English/transliterated/Bengali names,
  * and normalized Arabic name (ignoring diacritics and hamza/alef variations).
  */
+import { foldLatinSearchDiacritics, normalizeBengaliAndUnicodeSearch } from "./quran-search";
+import { bengaliDigitsToAscii } from "./transliteration";
+
 export function matchesSurahSearch(s: SurahSearchTarget, rawQuery: string): boolean {
-  const trimmed = String(rawQuery || "").trim();
+  const trimmed = normalizeBengaliAndUnicodeSearch(String(rawQuery || ""));
   const qLower = trimmed.toLowerCase();
   if (!qLower) return true;
-  const num = Number.parseInt(trimmed, 10);
-  if (Number.isFinite(num) && String(num) === trimmed && s.surah_number === num) {
+
+  const asciiDigits = bengaliDigitsToAscii(trimmed).replace(/^(?:surah|sura|সূরা|সুরা|সুরাহ)\s*/i, "").trim();
+  const num = Number.parseInt(asciiDigits, 10);
+  if (Number.isFinite(num) && String(num) === asciiDigits && s.surah_number === num) {
     return true;
   }
+
+  const foldedQuery = foldLatinSearchDiacritics(qLower).toLowerCase();
+  const nameSimpleFolded = foldLatinSearchDiacritics(s.name_simple).toLowerCase();
+  const nameEnglishFolded = foldLatinSearchDiacritics(s.name_english).toLowerCase();
+  const nameBengaliNfc = normalizeBengaliAndUnicodeSearch(s.name_bengali).toLowerCase();
+
   return (
     s.name_simple.toLowerCase().includes(qLower) ||
+    nameSimpleFolded.includes(foldedQuery) ||
     s.name_english.toLowerCase().includes(qLower) ||
-    s.name_bengali.toLowerCase().includes(qLower) ||
+    nameEnglishFolded.includes(foldedQuery) ||
+    nameBengaliNfc.includes(qLower) ||
     matchesTextOrNormalizedArabic(s.name_arabic, trimmed)
   );
 }

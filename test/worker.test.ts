@@ -264,24 +264,73 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     };
 
     const ayah1 = s112.ayahs[0];
-    const updatedBn = `${ayah1.translation_bn} [সম্পাদিত]`;
-    const updatedMujibur = "বলুন, তিনিই আল্লাহ এক ও অদ্বিতীয় [সম্পাদিত]।";
+    const origTaisirul =
+      ayah1.translations.find((t) => t.source_slug === "taisirul")?.translation_text ??
+      ayah1.translation_bn;
+    const origMujibur =
+      ayah1.translations.find((t) => t.source_slug === "mujibur")?.translation_text ?? "";
+
+    // Attempting to alter non-editorial translations (taisirul / mujibur) must be strictly rejected with 403
+    const lockedAttemptRes = await exports.default.fetch(
+      `http://example.com/api/admin/ayahs/${ayah1.id}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          surah_number: 112,
+          ayah_number: 1,
+          verse_key: "112:1",
+          arabic_text: ayah1.arabic_text,
+          transliteration: ayah1.transliteration,
+          transliteration_bn: ayah1.transliteration_bn,
+          translation_bn: `${origTaisirul} [অবৈধ সম্পাদনা]`,
+          translation_en: ayah1.translation_en,
+          translations: [
+            { source_slug: "mujibur", translation_text: "অবৈধ পরিবর্তন" },
+          ],
+        }),
+      }
+    );
+    expect(lockedAttemptRes.status).toBe(403);
+
+    // Mismatched verse_key for an Ayah ID must be rejected with 409 Conflict (prevents ID drift)
+    const mismatchRes = await exports.default.fetch(
+      `http://example.com/api/admin/ayahs/${ayah1.id}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          surah_number: 1,
+          ayah_number: 1,
+          verse_key: "1:1",
+          arabic_text: ayah1.arabic_text,
+          transliteration: ayah1.transliteration,
+          transliteration_bn: ayah1.transliteration_bn,
+        }),
+      }
+    );
+    expect(mismatchRes.status).toBe(409);
+
+    // Editing ONLY editorial translations (amilus_bn, amilus_en) + WBW + Tafsir succeeds and persists publicly
+    const updatedAmilusBn = "বলুন, তিনিই আল্লাহ—এক ও অদ্বিতীয় [আমিলুস সালিহাত]";
+    const updatedAmilusEn = "Say, He is Allah, the One [Amilus Salihat]";
     const editRes = await exports.default.fetch(
       `http://example.com/api/admin/ayahs/${ayah1.id}`,
       {
         method: "PUT",
         headers: { "Content-Type": "application/json", Cookie: adminCookie },
         body: JSON.stringify({
+          surah_number: 112,
+          ayah_number: 1,
+          verse_key: "112:1",
           arabic_text: ayah1.arabic_text,
           transliteration: ayah1.transliteration,
           transliteration_bn: ayah1.transliteration_bn,
-          translation_bn: updatedBn,
-          translation_en: ayah1.translation_en,
           tafsir_note_bn: "তাওহীদের মূল ভিত্তি",
           tafsir_note_en: "Core foundation of Tawheed",
           translations: [
-            { source_slug: "taisirul", translation_text: updatedBn },
-            { source_slug: "mujibur", translation_text: updatedMujibur },
+            { source_slug: "amilus_bn", translation_text: updatedAmilusBn },
+            { source_slug: "amilus_en", translation_text: updatedAmilusEn },
           ],
           words: ayah1.words.map((w, idx) =>
             idx === 0 ? { ...w, meaning_bn: "বলুন (হে নবী)" } : w
@@ -291,13 +340,78 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     );
     expect(editRes.status).toBe(200);
 
+    // Locked classic translations remain intact, while amilus_bn & amilus_en persist on overlay & Surah routes
     const verifySurah = (await (
       await exports.default.fetch("http://example.com/api/surahs/112")
     ).json()) as typeof s112;
-    expect(verifySurah.ayahs[0].translation_bn).toBe(updatedBn);
+    expect(verifySurah.ayahs[0].translation_bn).toBe(ayah1.translation_bn);
     expect(
       verifySurah.ayahs[0].translations.find((t) => t.source_slug === "mujibur")?.translation_text
-    ).toBe(updatedMujibur);
+    ).toBe(origMujibur);
+    expect(
+      verifySurah.ayahs[0].translations.find((t) => t.source_slug === "amilus_bn")?.translation_text
+    ).toBe(updatedAmilusBn);
+    expect(
+      verifySurah.ayahs[0].translations.find((t) => t.source_slug === "amilus_en")?.translation_text
+    ).toBe(updatedAmilusEn);
+
+    const overlayRes = await exports.default.fetch("http://example.com/api/surahs/112/overlay");
+    expect(overlayRes.status).toBe(200);
+    expect(overlayRes.headers.get("cache-control")).toContain("no-store");
+    const overlayData = (await overlayRes.json()) as {
+      custom_translations: Array<{ ayah_number: number; source_slug: string; translation_text: string }>;
+    };
+    expect(
+      overlayData.custom_translations.find(
+        (t) => t.ayah_number === 1 && t.source_slug === "amilus_bn"
+      )?.translation_text
+    ).toBe(updatedAmilusBn);
+    expect(
+      overlayData.custom_translations.find(
+        (t) => t.ayah_number === 1 && t.source_slug === "amilus_en"
+      )?.translation_text
+    ).toBe(updatedAmilusEn);
+
+    // Verify upgraded Bengali NFC/NFD, multi-word, Latin diacritic, & localized verse-key search
+    const bnSearchRes = await exports.default.fetch(
+      `http://example.com/api/search?q=${encodeURIComponent("১:১")}`
+    );
+    expect(bnSearchRes.status).toBe(200);
+    expect(
+      ((await bnSearchRes.json()) as { ayahs: Array<{ verse_key: string }> }).ayahs.some(
+        (a) => a.verse_key === "1:1"
+      )
+    ).toBe(true);
+
+    const slashSearchRes = await exports.default.fetch(
+      `http://example.com/api/search?q=${encodeURIComponent("1/1")}`
+    );
+    expect(slashSearchRes.status).toBe(200);
+    expect(
+      ((await slashSearchRes.json()) as { ayahs: Array<{ verse_key: string }> }).ayahs.some(
+        (a) => a.verse_key === "1:1"
+      )
+    ).toBe(true);
+
+    const multiEnRes = await exports.default.fetch(
+      `http://example.com/api/search?q=${encodeURIComponent("Allah Merciful")}`
+    );
+    expect(multiEnRes.status).toBe(200);
+    expect(
+      ((await multiEnRes.json()) as { ayahs: Array<{ verse_key: string }> }).ayahs.some(
+        (a) => a.verse_key === "1:1"
+      )
+    ).toBe(true);
+
+    const customSearchRes = await exports.default.fetch(
+      `http://example.com/api/search?q=${encodeURIComponent("এক ও অদ্বিতীয় [আমিলুস সালিহাত]")}`
+    );
+    expect(customSearchRes.status).toBe(200);
+    expect(
+      ((await customSearchRes.json()) as { ayahs: Array<{ verse_key: string }> }).ayahs.some(
+        (a) => a.verse_key === "112:1"
+      )
+    ).toBe(true);
     expect(verifySurah.ayahs[0].words[0].meaning_bn).toBe("বলুন (হে নবী)");
 
     // Create draft article -> hidden publicly -> publish -> visible -> delete

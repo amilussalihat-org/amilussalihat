@@ -7,6 +7,10 @@ import {
   matchesSurahSearch,
   normalizeArabicPhrase,
 } from "../../shared/arabic-normalize";
+import {
+  parseQuranVerseKeyQuery,
+  parseSurahNumberQuery,
+} from "../../shared/quran-search";
 import { useApp } from "../context/AppContext";
 import { apiFetch, fetchStaticJson } from "../lib/api";
 import { instantTranslateBnToEnCached, useTranslationVersion } from "../lib/translate-runtime";
@@ -28,8 +32,10 @@ export function GlobalSearchModal({
   useEffect(() => {
     if (!open) return;
     const trimmed = searchQuery.trim();
-    const isExactKey = /^\d{1,3}:\d{1,3}$/.test(trimmed);
-    const isNumberQuery = /^\d+$/.test(trimmed);
+    const parsedVerseKey = parseQuranVerseKeyQuery(trimmed);
+    const parsedSurahNum = parseSurahNumberQuery(trimmed);
+    const isExactKey = Boolean(parsedVerseKey);
+    const isNumberQuery = parsedSurahNum !== null || /^\d+$/.test(trimmed);
     const hasArabic = containsArabicScript(trimmed);
     const isSingleArabicSurah = /^[\u0621-\u064A]$/.test(trimmed);
     const arabicNormLen = hasArabic ? normalizeArabicPhrase(trimmed).length : 0;
@@ -42,7 +48,7 @@ export function GlobalSearchModal({
     const controller = new AbortController();
     const shouldQueryRemoteSearch =
       isExactKey ||
-      (!isNumberQuery && (hasArabic ? arabicNormLen >= 2 : trimmed.length >= 3));
+      (!isNumberQuery && (hasArabic ? arabicNormLen >= 2 : trimmed.length >= 2));
 
     if (!shouldQueryRemoteSearch) {
       fetchStaticJson<{ surahs: Surah[] }>("/data/surahs/index.json")
@@ -50,7 +56,9 @@ export function GlobalSearchModal({
           if (controller.signal.aborted) return;
           const matchedSurahs = idx.surahs
             .filter((s) =>
-              isSingleArabicSurah
+              parsedSurahNum !== null
+                ? s.surah_number === parsedSurahNum
+                : isSingleArabicSurah
                 ? normalizeArabicPhrase(s.name_arabic) === normalizeArabicPhrase(trimmed)
                 : matchesSurahSearch(s, trimmed)
             )
