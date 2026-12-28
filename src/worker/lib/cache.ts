@@ -93,7 +93,7 @@ function buildSortedSearch(url: URL): string {
 }
 
 function getIsolateCacheKey(rawUrl: string): string {
-  const url = new URL(rawUrl, "https://amilussalihat.org");
+  const url = new URL(rawUrl, "https://www.amilussalihat.org");
   return `${url.pathname}?${buildSortedSearch(url)}`;
 }
 
@@ -225,7 +225,7 @@ export async function purgeEdgeCache(
   // Always clear matching L1 Worker isolate cache entries immediately
   for (const existingKey of Array.from(isolateCache.keys())) {
     try {
-      const u = new URL(existingKey, "https://amilussalihat.org");
+      const u = new URL(existingKey, "https://www.amilussalihat.org");
       if (prefixes.some((p) => u.pathname.startsWith(p))) {
         deleteMemoryEntry(existingKey);
       }
@@ -243,9 +243,9 @@ export async function purgeEdgeCache(
   }
 
   const originsToPurge =
-    currentOrigin === "https://amilussalihat.org"
+    currentOrigin === "https://www.amilussalihat.org"
       ? [currentOrigin]
-      : [currentOrigin, "https://amilussalihat.org"];
+      : [currentOrigin, "https://www.amilussalihat.org"];
 
   await Promise.all(
     relativePaths.map(async (path) => {

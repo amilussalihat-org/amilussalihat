@@ -23,7 +23,7 @@ interface SurahCountRow {
 }
 
 function getCanonicalBaseUrl(c: Context<AppEnv>): string {
-  const configured = (c.env.APP_URL || "https://amilussalihat.org").trim();
+  const configured = (c.env.APP_URL || "https://www.amilussalihat.org").trim();
   return configured.replace(/\/+$/, "");
 }
 

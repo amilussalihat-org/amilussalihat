@@ -10,7 +10,7 @@ workers_dev = true
 [assets]
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*", "/assets/*", "/fonts/*", "/data/*", "/sitemap.xml", "/sitemap-main.xml", "/sitemap-ayahs-1.xml", "/sitemap-ayahs-2.xml"]
+run_worker_first = true
 
 [[d1_databases]]
 binding = "DB"
@@ -24,9 +24,6 @@ id = "bc671a6793cd44a3b357e7178de97d64"
 
 [ai]
 binding = "AI"
-
-[placement]
-mode = "smart"
 
 [observability]
 enabled = true
@@ -42,7 +39,7 @@ head_sampling_rate = 0.1
 [vars]
 APP_NAME = "আমিলুস সালিহাত"
 APP_SUBTITLE = "Amilus Salihat"
-APP_URL = "https://amilussalihat.org"
+APP_URL = "https://www.amilussalihat.org"
 AUTO_HYDRATE_QURAN = "false"
 HYBRID_POSTGRES_ENABLED = "true"
 ENVIRONMENT = "production"

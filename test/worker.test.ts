@@ -2680,35 +2680,89 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(indexRes.headers.get("content-type")).toContain("application/xml");
     const indexXml = await indexRes.text();
     expect(indexXml).toContain("<sitemapindex");
-    expect(indexXml).toContain("https://amilussalihat.org/sitemap-main.xml");
-    expect(indexXml).toContain("https://amilussalihat.org/sitemap-ayahs-1.xml");
-    expect(indexXml).toContain("https://amilussalihat.org/sitemap-ayahs-2.xml");
+    expect(indexXml).toContain("https://www.amilussalihat.org/sitemap-main.xml");
+    expect(indexXml).toContain("https://www.amilussalihat.org/sitemap-ayahs-1.xml");
+    expect(indexXml).toContain("https://www.amilussalihat.org/sitemap-ayahs-2.xml");
 
     const mainRes = await exports.default.fetch("http://example.com/sitemap-main.xml");
     expect(mainRes.status).toBe(200);
     expect(mainRes.headers.get("content-type")).toContain("application/xml");
     const mainXml = await mainRes.text();
     expect(mainXml).toContain("<urlset");
-    expect(mainXml).toContain("<loc>https://amilussalihat.org/</loc>");
-    expect(mainXml).toContain("<loc>https://amilussalihat.org/quran</loc>");
-    expect(mainXml).toContain("<loc>https://amilussalihat.org/articles</loc>");
-    expect(mainXml).toContain("<loc>https://amilussalihat.org/surah/1</loc>");
-    expect(mainXml).toContain("<loc>https://amilussalihat.org/surah/114</loc>");
+    expect(mainXml).toContain("<loc>https://www.amilussalihat.org/</loc>");
+    expect(mainXml).toContain("<loc>https://www.amilussalihat.org/quran</loc>");
+    expect(mainXml).toContain("<loc>https://www.amilussalihat.org/articles</loc>");
+    expect(mainXml).toContain("<loc>https://www.amilussalihat.org/surah/1</loc>");
+    expect(mainXml).toContain("<loc>https://www.amilussalihat.org/surah/114</loc>");
     expect(mainXml).toContain("/articles/meaning-of-amilus-salihat-in-the-quran</loc>");
 
     const shard1Res = await exports.default.fetch("http://example.com/sitemap-ayahs-1.xml");
     expect(shard1Res.status).toBe(200);
     const shard1Xml = await shard1Res.text();
-    expect(shard1Xml).toContain("<loc>https://amilussalihat.org/surah/1?ayah=1</loc>");
-    expect(shard1Xml).toContain("<loc>https://amilussalihat.org/surah/30?ayah=60</loc>");
+    expect(shard1Xml).toContain("<loc>https://www.amilussalihat.org/surah/1?ayah=1</loc>");
+    expect(shard1Xml).toContain("<loc>https://www.amilussalihat.org/surah/30?ayah=60</loc>");
     expect(shard1Xml).not.toContain("/surah/31?ayah=");
 
     const shard2Res = await exports.default.fetch("http://example.com/sitemap-ayahs-2.xml");
     expect(shard2Res.status).toBe(200);
     const shard2Xml = await shard2Res.text();
-    expect(shard2Xml).toContain("<loc>https://amilussalihat.org/surah/31?ayah=1</loc>");
-    expect(shard2Xml).toContain("<loc>https://amilussalihat.org/surah/114?ayah=6</loc>");
+    expect(shard2Xml).toContain("<loc>https://www.amilussalihat.org/surah/31?ayah=1</loc>");
+    expect(shard2Xml).toContain("<loc>https://www.amilussalihat.org/surah/114?ayah=6</loc>");
     expect(shard2Xml).not.toContain("/surah/1?ayah=");
+  });
+
+  it("redirects apex amilussalihat.org and HTTP www requests permanently to https://www.amilussalihat.org/", async () => {
+    const apexHttps = await exports.default.fetch("https://amilussalihat.org/", {
+      redirect: "manual",
+    });
+    expect(apexHttps.status).toBe(301);
+    expect(apexHttps.headers.get("location")).toBe("https://www.amilussalihat.org/");
+
+    const apexHttp = await exports.default.fetch("http://amilussalihat.org/quran", {
+      redirect: "manual",
+    });
+    expect(apexHttp.status).toBe(301);
+    expect(apexHttp.headers.get("location")).toBe("https://www.amilussalihat.org/quran");
+
+    const apexQuery = await exports.default.fetch(
+      "https://amilussalihat.org/surah/16?ayah=90&utm_source=fb",
+      { redirect: "manual" }
+    );
+    expect(apexQuery.status).toBe(301);
+    expect(apexQuery.headers.get("location")).toBe(
+      "https://www.amilussalihat.org/surah/16?ayah=90&utm_source=fb"
+    );
+
+    const wwwHttp = await exports.default.fetch("http://www.amilussalihat.org/articles", {
+      redirect: "manual",
+    });
+    expect(wwwHttp.status).toBe(301);
+    expect(wwwHttp.headers.get("location")).toBe("https://www.amilussalihat.org/articles");
+
+    const forwardedHttp = await exports.default.fetch("https://www.amilussalihat.org/donate", {
+      headers: { "x-forwarded-proto": "http" },
+      redirect: "manual",
+    });
+    expect(forwardedHttp.status).toBe(301);
+    expect(forwardedHttp.headers.get("location")).toBe("https://www.amilussalihat.org/donate");
+
+    const postRedirect = await exports.default.fetch("https://amilussalihat.org/api/donations", {
+      method: "POST",
+      redirect: "manual",
+    });
+    expect(postRedirect.status).toBe(308);
+    expect(postRedirect.headers.get("location")).toBe("https://www.amilussalihat.org/api/donations");
+
+    // Canonical www HTTPS, workers.dev preview, localhost, and example.com serve directly without redirect
+    for (const url of [
+      "https://www.amilussalihat.org/api/health",
+      "https://amilussalihat.amilussalihat-org.workers.dev/api/health",
+      "http://localhost/api/health",
+      "http://example.com/api/health",
+    ]) {
+      const okRes = await exports.default.fetch(url, { redirect: "manual" });
+      expect(okRes.status).toBe(200);
+    }
   });
 
   it("uses Supabase Primary with non-blocking D1 Secondary write mirroring and automatic outage failover", async () => {

@@ -6,7 +6,7 @@
       "displayName": "Amilus Salihat Al-Quran & Tafsir Study",
       "description": "Bilingual Bengali and English Quran reader with word-by-word meanings, Ibn Kathir and Al-Jalalayn Tafsir, Arabic root concordance, and synchronized audio.",
       "type": "text/markdown; profile=\"urn:air:agent-skills\"",
-      "url": "https://amilussalihat.org/llms.txt",
+      "url": "https://www.amilussalihat.org/llms.txt",
       "representativeQueries": [
         "Read Surah Al-Fatihah with word-by-word Bengali and English meanings",
         "Look up Tafsir Ibn Kathir and Al-Jalalayn for any Ayah",
@@ -34,7 +34,7 @@
       "type": "application/mcp-server-card+json",
       "data": {
         "name": "Amilus Salihat",
-        "url": "https://amilussalihat.org",
+        "url": "https://www.amilussalihat.org",
         "protocol": "WebMCP",
         "tools": [
           {
@@ -47,10 +47,10 @@
           }
         ],
         "endpoints": {
-          "search": "https://amilussalihat.org/api/search?q={query}",
-          "surah": "https://amilussalihat.org/api/surahs/{number}",
-          "articles": "https://amilussalihat.org/api/articles",
-          "funds": "https://amilussalihat.org/api/funds"
+          "search": "https://www.amilussalihat.org/api/search?q={query}",
+          "surah": "https://www.amilussalihat.org/api/surahs/{number}",
+          "articles": "https://www.amilussalihat.org/api/articles",
+          "funds": "https://www.amilussalihat.org/api/funds"
         }
       },
       "representativeQueries": [

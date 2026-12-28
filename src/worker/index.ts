@@ -14,6 +14,34 @@ import { welfareRoutes } from "./routes/welfare";
 
 const app = new Hono<AppEnv>();
 
+const CANONICAL_HOST = "www.amilussalihat.org";
+const APEX_HOST = "amilussalihat.org";
+
+export function resolveCanonicalRedirectUrl(
+  rawUrl: string,
+  forwardedProto?: string | null
+): string | null {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
+  const effectiveProto = (forwardedProto ?? url.protocol.replace(/:$/, "")).toLowerCase();
+
+  if (hostname === APEX_HOST) {
+    url.protocol = "https:";
+    url.hostname = CANONICAL_HOST;
+    return url.toString();
+  }
+  if (hostname === CANONICAL_HOST && effectiveProto !== "https") {
+    url.protocol = "https:";
+    return url.toString();
+  }
+  return null;
+}
+
 function applySecurityHeadersToResponse(res: Response): Response {
   const headers = new Headers(res.headers);
   for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
@@ -29,8 +57,24 @@ function applySecurityHeadersToResponse(res: Response): Response {
   });
 }
 
-// Apply universal ClickJacking, Content-Security-Policy & security hardening headers on all Worker responses
+// Enforce canonical https://www.amilussalihat.org URL & apply security hardening headers
 app.use("*", async (c, next) => {
+  const redirectTarget = resolveCanonicalRedirectUrl(
+    c.req.url,
+    c.req.header("x-forwarded-proto")
+  );
+  if (redirectTarget) {
+    const status = c.req.method === "GET" || c.req.method === "HEAD" ? 301 : 308;
+    return new Response(null, {
+      status,
+      headers: {
+        Location: redirectTarget,
+        "Cache-Control": "private, max-age=300",
+        Vary: "Host, X-Forwarded-Proto",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
   await next();
   if (c.res) {
     c.res = applySecurityHeadersToResponse(c.res);
@@ -170,6 +214,45 @@ app.on(["GET", "HEAD"], ["/assets/*", "/fonts/*", "/data/*"], async (c) => {
   );
   headers.set("X-Content-Type-Options", "nosniff");
   return new Response(assetRes.body, {
+    status: assetRes.status,
+    statusText: assetRes.statusText,
+    headers,
+  });
+});
+
+// Serve remaining static assets and SPA routes via ASSETS binding (when Worker runs first)
+app.on(["GET", "HEAD"], "*", async (c) => {
+  if (c.req.path.startsWith("/api/")) {
+    return c.json({ error: "API endpoint not found." }, 404);
+  }
+  const assets = c.env.ASSETS;
+  if (!assets) {
+    return c.text("Not Found", 404);
+  }
+  const assetRes = await assets.fetch(c.req.raw);
+  if (assetRes.status === 304) {
+    return assetRes;
+  }
+  const pathLower = c.req.path.toLowerCase();
+  const hasVersionParam = new URL(c.req.url).searchParams.has("v");
+  const headers = new Headers(assetRes.headers);
+  if (pathLower === "/sw.js") {
+    headers.set("Cache-Control", "no-cache, no-store, must-revalidate");
+  } else if (pathLower === "/logo-96.webp") {
+    headers.set("Cache-Control", "public, max-age=31536000, immutable");
+  } else if (
+    /^\/(?:favicon(?:-16x16|-32x32)?\.(?:ico|png)|apple-touch-icon\.png|icon-(?:192|512)\.png|logo(?:-card)?\.jpg|site\.webmanifest)$/.test(
+      pathLower
+    )
+  ) {
+    headers.set(
+      "Cache-Control",
+      hasVersionParam
+        ? "public, max-age=31536000, immutable"
+        : "public, max-age=86400, stale-while-revalidate=604800"
+    );
+  }
+  return new Response(c.req.method === "HEAD" ? null : assetRes.body, {
     status: assetRes.status,
     statusText: assetRes.statusText,
     headers,

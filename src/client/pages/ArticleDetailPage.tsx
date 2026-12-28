@@ -330,7 +330,7 @@ export function ArticleDetailPage() {
         const shareUrl =
           typeof window !== "undefined" && window.location?.href
             ? window.location.href
-            : `https://amilussalihat.org/articles/${article.slug}`;
+            : `https://www.amilussalihat.org/articles/${article.slug}`;
         const shareTitle =
           lang === "en"
             ? instantTranslateBnToEn(article.title_bn || article.title)

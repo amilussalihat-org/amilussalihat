@@ -103,7 +103,7 @@ export function SurahShareModal({
   const shareUrl = useMemo(() => {
     const sNum = surah?.surah_number ?? 1;
     const origin =
-      typeof window !== "undefined" ? window.location.origin : "https://amilussalihat.org";
+      typeof window !== "undefined" ? window.location.origin : "https://www.amilussalihat.org";
     return `${origin}/surah/${sNum}?ayah=${safeFrom}`;
   }, [surah?.surah_number, safeFrom]);
 
@@ -432,7 +432,7 @@ export function AyahEmbedModal({
   if (!ayah) return null;
 
   const origin =
-    typeof window !== "undefined" ? window.location.origin : "https://amilussalihat.org";
+    typeof window !== "undefined" ? window.location.origin : "https://www.amilussalihat.org";
   const embedSrc = `${origin}/surah/${ayah.surah_number}?ayah=${ayah.ayah_number}&embed=1&theme=${embedTheme}&wbw=${showWbw ? "1" : "0"}`;
   const iframeSnippet = `<iframe src="${embedSrc}" width="100%" height="360" style="border:1px solid #d7c7b0;border-radius:16px;" loading="lazy" title="আমিলুস সালিহাত — ${surah?.name_bengali ?? ""} ${ayah.verse_key}"></iframe>`;
 
