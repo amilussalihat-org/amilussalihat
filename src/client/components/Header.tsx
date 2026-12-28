@@ -294,7 +294,7 @@ export function Header() {
             }}
           >
             <img
-              src="/logo-96.webp?v=2"
+              src="/logo-96.webp?v=3"
               alt="আমিলুস সালিহাত — Amilus Salihat"
               width={44}
               height={44}

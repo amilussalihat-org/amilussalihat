@@ -79,7 +79,7 @@ export function Footer() {
           <div className="sm:col-span-2 lg:col-span-4 space-y-3">
             <div className="flex items-center gap-3">
               <img
-                src="/logo-96.webp?v=2"
+                src="/logo-96.webp?v=3"
                 alt="আমিলুস সালিহাত — Amilus Salihat"
                 width={44}
                 height={44}
