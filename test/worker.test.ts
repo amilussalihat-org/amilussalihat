@@ -3659,6 +3659,14 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(mediaHtml).not.toContain("evil.example.com");
     expect(mediaHtml).not.toContain("<iframe");
 
+    // Nested blockquote and nested card box inside an outer .article-card-box survive sanitization cleanly
+    const nestedHtml = sanitizePostHtml(
+      `<div class="article-card-box"><h3>কার্ড শিরোনাম</h3><blockquote><p>বক্সের ভেতরে উদ্ধৃতি</p></blockquote><div class="article-card-box"><h3>ভেতরের বক্স</h3><p>মূল নোট</p></div></div>`
+    );
+    expect(nestedHtml).toContain(
+      `<div class="article-card-box"><h3>কার্ড শিরোনাম</h3><blockquote><p>বক্সের ভেতরে উদ্ধৃতি</p></blockquote><div class="article-card-box"><h3>ভেতরের বক্স</h3><p>মূল নোট</p></div></div>`
+    );
+
     // 3. Register ordinary member & verify /api/author/* is denied before Author privilege
     const authorEmail = `author-${Date.now().toString(36)}@amilus.test`;
     const regRes = await exports.default.fetch("http://example.com/api/auth/register", {

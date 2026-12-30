@@ -165,6 +165,7 @@ export function RichTextEditor({
   const activeBlockElRef = useRef<HTMLElement | null>(null);
   const activeAnchorElRef = useRef<HTMLAnchorElement | null>(null);
   const savedRangeRef = useRef<Range | null>(null);
+  const lastEditorRangeRef = useRef<Range | null>(null);
   const savedHtmlSelectionRef = useRef<{ start: number; end: number; text: string } | null>(null);
   const linkUrlInputRef = useRef<HTMLInputElement | null>(null);
   const linkEditingExistingRef = useRef<boolean>(false);
@@ -236,6 +237,7 @@ export function RichTextEditor({
     activeBlockElRef.current = null;
     activeAnchorElRef.current = null;
     savedRangeRef.current = null;
+    lastEditorRangeRef.current = null;
     lastKnownCaretOffsetRef.current = null;
     setActiveBlock(null);
     setActiveAnchorHref(null);
@@ -265,15 +267,41 @@ export function RichTextEditor({
     if (!editorEl || !node) return null;
     const baseEl = node instanceof Element ? node : node.parentElement;
     if (!baseEl || !editorEl.contains(baseEl)) return null;
-    const video = baseEl.closest(".article-video-box");
-    if (video instanceof HTMLElement && editorEl.contains(video)) return video;
-    const fig = baseEl.closest(".article-media-figure");
-    if (fig instanceof HTMLElement && editorEl.contains(fig)) return fig;
-    const card = baseEl.closest(".article-card-box");
-    if (card instanceof HTMLElement && editorEl.contains(card)) return card;
-    const quote = baseEl.closest("blockquote");
-    if (quote instanceof HTMLElement && editorEl.contains(quote)) return quote;
+
+    let cur: Element | null = baseEl;
+    while (cur && cur !== editorEl) {
+      if (
+        cur instanceof HTMLElement &&
+        (cur.classList.contains("article-video-box") ||
+          cur.classList.contains("article-media-figure") ||
+          cur.classList.contains("article-card-box") ||
+          cur.tagName === "BLOCKQUOTE")
+      ) {
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
     return null;
+  }, []);
+
+  const resolveParentContainer = useCallback((node: Node | null): HTMLElement | null => {
+    const editorEl = editorRef.current;
+    if (!editorEl) return null;
+    if (!node) return editorEl;
+    const baseEl = node instanceof Element ? node : node.parentElement;
+    if (!baseEl || !editorEl.contains(baseEl)) return editorEl;
+
+    let cur: Element | null = baseEl;
+    while (cur && cur !== editorEl) {
+      if (
+        cur instanceof HTMLElement &&
+        (cur.classList.contains("article-card-box") || cur.tagName === "BLOCKQUOTE")
+      ) {
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+    return editorEl;
   }, []);
 
   const resolveActiveAnchor = useCallback((node: Node | null): HTMLAnchorElement | null => {
@@ -352,6 +380,9 @@ export function RichTextEditor({
       const sel = window.getSelection();
       if (!sel || !sel.anchorNode || !editorRef.current?.contains(sel.anchorNode)) {
         return;
+      }
+      if (sel.rangeCount > 0) {
+        lastEditorRangeRef.current = sel.getRangeAt(0).cloneRange();
       }
       const blockTag = String(document.queryCommandValue("formatBlock") || "")
         .replace(/[<>]/g, "")
@@ -760,18 +791,24 @@ export function RichTextEditor({
       range.collapse(false);
     }
 
-    const topBlock = (() => {
-      let cur: Node | null = range.startContainer;
-      while (cur && cur.parentNode !== editorEl) {
-        cur = cur.parentNode;
-      }
-      return cur instanceof HTMLElement ? cur : null;
-    })();
+    const parentContainer = resolveParentContainer(range.startContainer) ?? editorEl;
+    let cur: Node | null = range.startContainer;
+    while (cur && cur.parentNode !== parentContainer) {
+      cur = cur.parentNode;
+    }
+    const anchorChild = cur instanceof HTMLElement ? cur : null;
 
-    if (topBlock) {
-      topBlock.insertAdjacentElement("afterend", insertedNode);
+    if (
+      anchorChild &&
+      !anchorChild.textContent?.trim() &&
+      !anchorChild.querySelector("img, .article-video-box, .article-card-box, blockquote") &&
+      anchorChild.tagName !== "H3"
+    ) {
+      anchorChild.replaceWith(insertedNode);
+    } else if (anchorChild) {
+      anchorChild.insertAdjacentElement("afterend", insertedNode);
     } else {
-      editorEl.appendChild(insertedNode);
+      parentContainer.appendChild(insertedNode);
     }
 
     const spacer = ensureSpacerAfter(insertedNode);
@@ -884,10 +921,20 @@ export function RichTextEditor({
 
       const editorEl = editorRef.current;
       if (!editorEl) return;
-      editorEl.focus({ preventScroll: true });
 
       const sel = window.getSelection();
-      const selectedText = afterEl ? "" : sel?.toString().trim() ?? "";
+      let activeRange: Range | null = null;
+      if (sel && sel.rangeCount > 0 && editorEl.contains(sel.anchorNode)) {
+        activeRange = sel.getRangeAt(0).cloneRange();
+      } else if (
+        lastEditorRangeRef.current &&
+        editorEl.contains(lastEditorRangeRef.current.startContainer)
+      ) {
+        activeRange = lastEditorRangeRef.current.cloneRange();
+      }
+
+      editorEl.focus({ preventScroll: true });
+      const selectedText = afterEl ? "" : activeRange?.toString().trim() ?? "";
 
       const blockEl = document.createElement(kind === "card" ? "div" : "blockquote");
       let focusTarget: HTMLElement;
@@ -918,26 +965,32 @@ export function RichTextEditor({
         focusTarget = p;
       }
 
-      const outerBlock = afterEl ?? resolveSpecialBlock(sel?.anchorNode ?? null);
-      if (outerBlock && editorEl.contains(outerBlock)) {
-        outerBlock.insertAdjacentElement("afterend", blockEl);
+      if (afterEl && editorEl.contains(afterEl)) {
+        afterEl.insertAdjacentElement("afterend", blockEl);
         ensureSpacerAfter(blockEl);
-      } else if (sel && sel.rangeCount > 0 && editorEl.contains(sel.anchorNode)) {
-        const range = sel.getRangeAt(0);
-        if (!range.collapsed) {
-          range.deleteContents();
+      } else if (activeRange && editorEl.contains(activeRange.startContainer)) {
+        const container = resolveParentContainer(activeRange.startContainer) ?? editorEl;
+        if (!activeRange.collapsed) {
+          activeRange.deleteContents();
         }
-        const topNode = Array.from(editorEl.children).find((child) =>
-          child.contains(range.startContainer)
-        );
-        if (topNode instanceof HTMLElement && !topNode.textContent?.trim()) {
-          topNode.replaceWith(blockEl);
+        let cur: Node | null = activeRange.startContainer;
+        while (cur && cur.parentNode !== container) {
+          cur = cur.parentNode;
+        }
+        const targetChild = cur instanceof HTMLElement ? cur : null;
+        if (
+          targetChild &&
+          !targetChild.textContent?.trim() &&
+          !targetChild.querySelector("img, .article-video-box, .article-card-box, blockquote") &&
+          targetChild.tagName !== "H3"
+        ) {
+          targetChild.replaceWith(blockEl);
           ensureSpacerAfter(blockEl);
-        } else if (topNode instanceof HTMLElement) {
-          topNode.insertAdjacentElement("afterend", blockEl);
+        } else if (targetChild) {
+          targetChild.insertAdjacentElement("afterend", blockEl);
           ensureSpacerAfter(blockEl);
         } else {
-          editorEl.appendChild(blockEl);
+          container.appendChild(blockEl);
           ensureSpacerAfter(blockEl);
         }
       } else {
@@ -962,7 +1015,7 @@ export function RichTextEditor({
       onChange,
       pushSnapshot,
       refreshActiveFormats,
-      resolveSpecialBlock,
+      resolveParentContainer,
       syncActiveBlockPosition,
       t,
       value,
@@ -970,26 +1023,39 @@ export function RichTextEditor({
   );
 
   const toggleBlockquote = () => {
-    if (formats.blockquote) {
-      runCommand("formatBlock", "<p>");
-      activeBlockElRef.current = null;
-      setActiveBlock(null);
-      return;
-    }
-    const sel = window.getSelection();
     const editorEl = editorRef.current;
-    const anchorBlock = resolveSpecialBlock(sel?.anchorNode ?? null);
-    const hasSelectedText = Boolean(sel?.toString().trim());
-    if (
-      !htmlMode &&
-      editorEl &&
-      hasSelectedText &&
-      !anchorBlock &&
-      editorEl.contains(sel?.anchorNode ?? null)
-    ) {
-      runCommand("formatBlock", "<blockquote>");
-      window.requestAnimationFrame(() => syncActiveBlockFromSelection());
-      return;
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (!htmlMode && editorEl && sel?.anchorNode && editorEl.contains(sel.anchorNode)) {
+      const baseEl = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode.parentElement;
+      const enclosingQuote = baseEl?.closest("blockquote");
+      if (enclosingQuote instanceof HTMLElement && editorEl.contains(enclosingQuote)) {
+        // Unwrap the innermost blockquote back to normal paragraphs in place (works inside Card Boxes too)
+        const frag = document.createDocumentFragment();
+        let lastMoved: HTMLElement | null = null;
+        while (enclosingQuote.firstChild) {
+          const child = enclosingQuote.firstChild;
+          if (child instanceof HTMLElement) {
+            lastMoved = child;
+            frag.appendChild(child);
+          } else {
+            const txt = child.textContent ?? "";
+            child.remove();
+            if (txt.trim()) {
+              const p = document.createElement("p");
+              p.textContent = txt;
+              lastMoved = p;
+              frag.appendChild(p);
+            }
+          }
+        }
+        enclosingQuote.replaceWith(frag);
+        if (lastMoved) moveCaretToElement(lastMoved);
+        activeBlockElRef.current = null;
+        setActiveBlock(null);
+        emitFromDom(true);
+        refreshActiveFormats();
+        return;
+      }
     }
     insertSpecialBlock("blockquote");
   };
@@ -1203,7 +1269,10 @@ export function RichTextEditor({
   return (
     <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] overflow-hidden shadow-sm">
       {/* Rich Text Toolbar */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/85 px-3 py-2">
+      <div
+        onMouseDown={(e) => e.preventDefault()}
+        className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/85 px-3 py-2"
+      >
         <button
           type="button"
           onClick={() => runCommand("bold")}
@@ -1287,11 +1356,12 @@ export function RichTextEditor({
 
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={toggleBlockquote}
-          disabled={htmlMode}
-          title={t("উদ্ধৃতি (Blockquote)", "Blockquote")}
+          title={t("উদ্ধৃতি (Blockquote — বক্সের ভেতরেও বসানো যাবে)", "Blockquote (works inside Card Box too)")}
           aria-label="Blockquote"
-          className={iconBtnClass(formats.blockquote, htmlMode)}
+          data-testid="rte-quote-btn"
+          className={iconBtnClass(formats.blockquote, false)}
         >
           <Quote className="h-3.5 w-3.5" />
         </button>
@@ -1371,8 +1441,10 @@ export function RichTextEditor({
 
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={insertCardBox}
-          title={t("কার্ড বক্স যুক্ত করুন", "Insert Card Box")}
+          title={t("কার্ড বক্স যুক্ত করুন (বক্সের ভেতরেও আরেকটি বক্স করা যাবে)", "Insert Card Box (works inside another box too)")}
+          data-testid="rte-card-btn"
           className="font-bengali inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:border-emerald-700/40 dark:hover:border-white/40 cursor-pointer transition-colors"
         >
           <LayoutGrid className="h-3.5 w-3.5 text-emerald-700 dark:text-[#E0CEBA]" />

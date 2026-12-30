@@ -261,6 +261,31 @@ html[lang="en"] .font-bengali[lang="bn"] {
   margin-bottom: 0;
 }
 
+/* Crisp visual distinction when Quotes or Boxes are nested inside another Box or Quote */
+.article-prose .article-card-box blockquote,
+.article-prose .article-card-box .article-card-box,
+.article-prose blockquote .article-card-box,
+.article-prose blockquote blockquote {
+  margin: 0.75rem 0;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-soft);
+}
+
+.article-prose .article-card-box blockquote,
+.article-prose blockquote blockquote {
+  border-left: 4px solid #f59e0b;
+}
+
+.dark .article-prose .article-card-box blockquote,
+.dark .article-prose blockquote blockquote {
+  border-left-color: rgba(224, 206, 186, 0.65);
+}
+
+.article-prose .article-card-box .article-card-box,
+.article-prose blockquote .article-card-box {
+  border-left: 4px solid var(--accent-primary);
+}
+
 /* Subtle Islamic geometric pattern overlay for Light mode base theme */
 .islamic-pattern-bg {
   background-image: radial-gradient(circle at 1px 1px, rgba(15, 92, 77, 0.1) 1px, transparent 0);
