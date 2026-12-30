@@ -218,16 +218,24 @@ export async function syncDynamicTablesFromD1ToSupabase(
   // 5. articles
   const articleRows = await readD1RowsSafe<Record<string, unknown>>(
     d1,
-    `SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(tags, '[]') AS tags, cover_image,
-            author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
+    `SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(tags, '[]') AS tags,
+            cover_image, COALESCE(video_url, '') AS video_url, author_name, author_member_id,
+            reading_time_minutes, is_published, published_at, created_at, updated_at
      FROM articles ORDER BY id ASC`
+  ).catch(async () =>
+    readD1RowsSafe<Record<string, unknown>>(
+      d1,
+      `SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(tags, '[]') AS tags, cover_image,
+              '' AS video_url, author_name, NULL AS author_member_id, reading_time_minutes, is_published, published_at, created_at, updated_at
+       FROM articles ORDER BY id ASC`
+    )
   );
   for (const r of articleRows) {
     await pgDb.run(
       `INSERT INTO articles (
          id, slug, title, title_bn, excerpt, content, category, tags, cover_image,
-         author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         video_url, author_name, author_member_id, reading_time_minutes, is_published, published_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET
          slug = excluded.slug,
          title = excluded.title,
@@ -237,7 +245,9 @@ export async function syncDynamicTablesFromD1ToSupabase(
          category = excluded.category,
          tags = excluded.tags,
          cover_image = excluded.cover_image,
+         video_url = excluded.video_url,
          author_name = excluded.author_name,
+         author_member_id = excluded.author_member_id,
          reading_time_minutes = excluded.reading_time_minutes,
          is_published = excluded.is_published,
          published_at = excluded.published_at,
@@ -252,7 +262,9 @@ export async function syncDynamicTablesFromD1ToSupabase(
         r.category ?? "Quranic Reflections",
         typeof r.tags === "string" ? r.tags : "[]",
         r.cover_image ?? "",
+        r.video_url ?? "",
         r.author_name ?? "আমিলুস সালিহাত সম্পাদকীয়",
+        r.author_member_id ?? null,
         r.reading_time_minutes ?? 4,
         r.is_published ?? 0,
         r.published_at ?? null,

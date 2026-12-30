@@ -11,6 +11,7 @@ import {
   LogOut,
   Minus,
   Moon,
+  PenTool,
   Plus,
   RotateCcw,
   Save,
@@ -312,6 +313,11 @@ export function ProfilePage() {
                 <span className="rounded-full bg-emerald-700/10 px-2.5 py-0.5 text-[11px] font-bold uppercase text-emerald-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
                   {user.membership_tier} ({user.membership_status})
                 </span>
+                {user.role === "author" && (
+                  <span className="rounded-full bg-emerald-700/15 px-2.5 py-0.5 text-[11px] font-bold uppercase text-emerald-800 dark:bg-white/15 dark:text-[#E0CEBA]">
+                    AUTHOR
+                  </span>
+                )}
                 {user.role === "admin" && (
                   <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold uppercase text-amber-800 dark:bg-white/15 dark:text-[#E0CEBA]">
                     ADMIN
@@ -336,6 +342,15 @@ export function ProfilePage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {(user.role === "author" || user.role === "admin") && (
+              <Link
+                to="/author"
+                className="btn-logo inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
+              >
+                <PenTool className="h-3.5 w-3.5" />
+                <span>{t("লেখক স্টুডিও (পোস্ট লিখুন)", "Author Studio")}</span>
+              </Link>
+            )}
             {user.role === "admin" && (
               <Link
                 to="/admin"

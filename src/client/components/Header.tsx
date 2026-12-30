@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  PenTool,
   RefreshCw,
   Search,
   Settings,
@@ -359,6 +360,12 @@ export function Header() {
               <FileText className="h-3.5 w-3.5" />
               <span>{t("প্রবন্ধ", "Articles")}</span>
             </NavLink>
+            {user?.role === "author" && (
+              <NavLink to="/author" className={navLinkClass} data-testid="desktop-nav-author">
+                <PenTool className="h-3.5 w-3.5" />
+                <span>{t("লেখক", "Author")}</span>
+              </NavLink>
+            )}
             {user?.role === "admin" && (
               <NavLink to="/admin" className={navLinkClass}>
                 <ShieldCheck className="h-3.5 w-3.5" />
@@ -508,6 +515,18 @@ export function Header() {
                           {t("যুক্ত হোন ও স্বেচ্ছাসেবা", "Get Involved & Volunteer")}
                         </span>
                       </Link>
+
+                      {(user.role === "author" || user.role === "admin") && (
+                        <Link
+                          to="/author"
+                          role="menuitem"
+                          onClick={() => setUserMenuOpen(false)}
+                          className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-emerald-800 hover:bg-emerald-700/10 dark:text-[#E0CEBA] dark:hover:bg-white/10 transition-colors"
+                        >
+                          <PenTool className="h-3.5 w-3.5 shrink-0" />
+                          <span className="font-bengali">{t("লেখক প্যানেল (Author)", "Author Studio")}</span>
+                        </Link>
+                      )}
 
                       {user.role === "admin" && (
                         <Link

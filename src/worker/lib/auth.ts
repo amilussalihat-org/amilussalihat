@@ -127,7 +127,7 @@ async function decodeSignedToken(
       typeof parsed.sid !== "string" ||
       typeof parsed.em !== "string" ||
       typeof parsed.exp !== "number" ||
-      (parsed.rl !== "member" && parsed.rl !== "admin") ||
+      (parsed.rl !== "member" && parsed.rl !== "author" && parsed.rl !== "admin") ||
       parsed.exp <= Date.now()
     ) {
       return null;
@@ -428,6 +428,10 @@ export async function requireAuth(c: Context<AppEnv>, next: Next): Promise<Respo
   await next();
 }
 
+export function isEditorialRole(role: string | null | undefined): role is "author" | "admin" {
+  return role === "author" || role === "admin";
+}
+
 export async function requireAdmin(c: Context<AppEnv>, next: Next): Promise<Response | void> {
   const user = c.get("authUser");
   if (!user) {
@@ -441,6 +445,43 @@ export async function requireAdmin(c: Context<AppEnv>, next: Next): Promise<Resp
     c.set("authUser", null);
     return c.json({ error: "Admin session expired after password update. Please sign in again." }, 401);
   }
+  await next();
+}
+
+export async function requireAuthorOrAdmin(
+  c: Context<AppEnv>,
+  next: Next
+): Promise<Response | void> {
+  const user = c.get("authUser");
+  if (!user) {
+    return c.json({ error: "Authentication required. Please sign in." }, 401);
+  }
+  if (!(await verifySessionNotRevoked(c, user))) {
+    clearSessionCookie(c);
+    c.set("authUser", null);
+    return c.json({ error: "Session expired after password update. Please sign in again." }, 401);
+  }
+
+  // Always check live role from DB so newly granted/revoked Author privilege takes effect immediately
+  const db = getCommunityDb(c);
+  const resolved = await resolveActiveMemberProfile(db, user);
+  if (resolved.revoked || !resolved.user) {
+    clearSessionCookie(c);
+    c.set("authUser", null);
+    return c.json({ error: "Account suspended or unavailable." }, 403);
+  }
+  if (!isEditorialRole(resolved.user.role)) {
+    return c.json(
+      { error: "লেখক (Author) বা অ্যাডমিন অনুমতি প্রয়োজন। (Author or Admin privileges required.)" },
+      403
+    );
+  }
+  c.set("authUser", {
+    ...user,
+    memberId: resolved.user.id ?? user.memberId,
+    fullName: resolved.user.full_name || user.fullName,
+    role: resolved.user.role,
+  });
   await next();
 }
 

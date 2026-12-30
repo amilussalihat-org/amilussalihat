@@ -2554,7 +2554,8 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(csp).toContain("https://static.cloudflareinsights.com");
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("base-uri 'self'");
-    expect(csp).toContain("frame-src 'none'");
+    expect(csp).toContain("frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com");
+    expect(csp).toContain("https://api.cloudinary.com");
     expect(csp).toContain("frame-ancestors 'self'");
     const scriptSrcClause = csp.split(";").find((d) => d.trim().startsWith("script-src")) ?? "";
     expect(scriptSrcClause).not.toContain("'unsafe-inline'");
@@ -3621,5 +3622,209 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it("supports Admin-granted Author privilege, Cloudinary photos, YouTube embeds, and ownership isolation", async () => {
+    const {
+      buildYouTubeVideoBoxHtml,
+      normalizePostImageSrc,
+      parseYouTubeUrl,
+      sanitizePostHtml,
+    } = await import("../src/shared/post-html");
+
+    // 1. Validate Cloudinary photo URL normalization & XSS guard
+    expect(normalizePostImageSrc("https://res.cloudinary.com/demo/image/upload/sample.jpg")).toBe(
+      "https://res.cloudinary.com/demo/image/upload/sample.jpg"
+    );
+    expect(normalizePostImageSrc("http://res.cloudinary.com/demo/image/upload/a.png")).toBe(
+      "https://res.cloudinary.com/demo/image/upload/a.png"
+    );
+    expect(normalizePostImageSrc("javascript:alert(1)")).toBeNull();
+
+    // 2. Validate YouTube link parser (watch, youtu.be, shorts) and safe HTML sanitization
+    expect(parseYouTubeUrl("https://youtu.be/dQw4w9WgXcQ?t=42s")?.embedUrl).toBe(
+      "https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0&start=42"
+    );
+    expect(parseYouTubeUrl("https://www.youtube.com/shorts/dQw4w9WgXcQ")?.watchUrl).toBe(
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    );
+    const mediaHtml = sanitizePostHtml(
+      `<p>Intro</p><figure class="article-media-figure"><img src="https://res.cloudinary.com/demo/image/upload/v1/quran.jpg" alt="Quran"></figure>${buildYouTubeVideoBoxHtml(
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "কুরআন তিলাওয়াত"
+      )}<iframe src="https://evil.example.com"></iframe>`
+    );
+    expect(mediaHtml).toContain('src="https://res.cloudinary.com/demo/image/upload/v1/quran.jpg"');
+    expect(mediaHtml).toContain('data-youtube-id="dQw4w9WgXcQ"');
+    expect(mediaHtml).not.toContain("evil.example.com");
+    expect(mediaHtml).not.toContain("<iframe");
+
+    // 3. Register ordinary member & verify /api/author/* is denied before Author privilege
+    const authorEmail = `author-${Date.now().toString(36)}@amilus.test`;
+    const regRes = await exports.default.fetch("http://example.com/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: authorEmail,
+        full_name: "মাওলানা লেখক",
+        password: "AuthorPassword123",
+      }),
+    });
+    expect(regRes.status).toBe(201);
+    const regCookie = extractSessionCookie(regRes);
+    const regJson = (await regRes.json()) as { user: { id: number; role: string } };
+    expect(regJson.user.role).toBe("member");
+
+    const blockedRes = await exports.default.fetch("http://example.com/api/author/articles", {
+      headers: { Cookie: regCookie },
+    });
+    expect(blockedRes.status).toBe(403);
+
+    // 4. Admin grants Author privilege to that member
+    const adminLogin = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    const adminCookie = extractSessionCookie(adminLogin);
+
+    // Admin creates another post owned by Admin to test isolation later
+    const adminPostRes = await exports.default.fetch("http://example.com/api/admin/articles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        title_bn: "অ্যাডমিন নিজস্ব প্রবন্ধ",
+        content: "<p>অ্যাডমিনের লেখা মূল প্রবন্ধ</p>",
+        is_published: true,
+      }),
+    });
+    expect(adminPostRes.status).toBe(201);
+    const adminPostJson = (await adminPostRes.json()) as { article: { id: number } };
+
+    const promoteRes = await exports.default.fetch(
+      `http://example.com/api/admin/members/${regJson.user.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ role: "author" }),
+      }
+    );
+    expect(promoteRes.status).toBe(200);
+    const promoteJson = (await promoteRes.json()) as { user?: unknown; member: { role: string } };
+    expect(promoteJson.member.role).toBe("author");
+
+    // Promoted Author sees live updated role in /api/auth/me AND fresh login cookie with role="author" works
+    const meAfterPromote = await exports.default.fetch("http://example.com/api/auth/me", {
+      headers: { Cookie: regCookie },
+    });
+    const meJson = (await meAfterPromote.json()) as { user: { role: string } };
+    expect(meJson.user.role).toBe("author");
+
+    const freshAuthorLogin = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: authorEmail,
+        password: "AuthorPassword123",
+      }),
+    });
+    expect(freshAuthorLogin.status).toBe(200);
+    const freshAuthorCookie = extractSessionCookie(freshAuthorLogin);
+    const freshMeRes = await exports.default.fetch("http://example.com/api/auth/me", {
+      headers: { Cookie: freshAuthorCookie },
+    });
+    const freshMeJson = (await freshMeRes.json()) as { user: { role: string } | null };
+    expect(freshMeJson.user?.role).toBe("author");
+
+    // 5. Author creates a draft post with Cloudinary photo & YouTube video, previews draft, then publishes
+    const createDraftRes = await exports.default.fetch("http://example.com/api/author/articles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: regCookie },
+      body: JSON.stringify({
+        title_bn: "লেখকের নতুন প্রবন্ধ ও ভিডিও",
+        cover_image: "https://res.cloudinary.com/demo/image/upload/cover.webp",
+        video_url: "https://youtu.be/dQw4w9WgXcQ",
+        content: mediaHtml,
+        category: "Quranic Reflections",
+        tags: ["দাওয়াহ"],
+        is_published: false,
+      }),
+    });
+    expect(createDraftRes.status).toBe(201);
+    const createdJson = (await createDraftRes.json()) as {
+      article: {
+        id: number;
+        slug: string;
+        cover_image: string;
+        video_url: string;
+        author_member_id: number;
+      };
+    };
+    expect(createdJson.article.cover_image).toBe(
+      "https://res.cloudinary.com/demo/image/upload/cover.webp"
+    );
+    expect(createdJson.article.video_url).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    expect(createdJson.article.author_member_id).toBe(regJson.user.id);
+
+    // Author can preview their own draft, while guests get 404
+    const authorPreviewRes = await exports.default.fetch(
+      `http://example.com/api/articles/${createdJson.article.slug}`,
+      { headers: { Cookie: regCookie } }
+    );
+    expect(authorPreviewRes.status).toBe(200);
+    const guestPreviewRes = await exports.default.fetch(
+      `http://example.com/api/articles/${createdJson.article.slug}`
+    );
+    expect(guestPreviewRes.status).toBe(404);
+
+    // Author CANNOT edit Admin's post (ownership enforced)
+    const crossEditRes = await exports.default.fetch(
+      `http://example.com/api/author/articles/${adminPostJson.article.id}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: regCookie },
+        body: JSON.stringify({
+          title_bn: "হ্যাক প্রচেষ্টা",
+          content: "<p>অবৈধ</p>",
+        }),
+      }
+    );
+    expect(crossEditRes.status).toBe(403);
+
+    // Author publishes their post and appears in /api/authors
+    const pubRes = await exports.default.fetch(
+      `http://example.com/api/author/articles/${createdJson.article.id}/publish`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: regCookie },
+        body: JSON.stringify({ is_published: true }),
+      }
+    );
+    expect(pubRes.status).toBe(200);
+
+    const authorsDirRes = await exports.default.fetch("http://example.com/api/authors");
+    expect(authorsDirRes.status).toBe(200);
+    const authorsDir = (await authorsDirRes.json()) as {
+      authors: Array<{ author_name: string; article_count: number }>;
+    };
+    expect(authorsDir.authors.some((a) => a.author_name === "মাওলানা লেখক")).toBe(true);
+
+    // 6. Revoking Author privilege blocks /api/author/* immediately even with old cookie
+    const demoteRes = await exports.default.fetch(
+      `http://example.com/api/admin/members/${regJson.user.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ role: "member" }),
+      }
+    );
+    expect(demoteRes.status).toBe(200);
+    const revokedRes = await exports.default.fetch("http://example.com/api/author/articles", {
+      headers: { Cookie: regCookie },
+    });
+    expect(revokedRes.status).toBe(403);
   });
 });

@@ -17,7 +17,9 @@ import {
   User,
 } from "lucide-react";
 import type { Article, ArticleComment, CommentMathChallenge } from "../../shared/types";
+import { normalizePostImageSrc, parseYouTubeUrl } from "../../shared/post-html";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
+import { YouTubeVideoBox } from "../components/YouTubeVideoBox";
 import { FacebookIcon, TelegramIcon, WhatsAppIcon } from "../components/SocialIcons";
 import { useApp, usePageCopy } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
@@ -243,9 +245,17 @@ export function ArticleDetailPage() {
           <span>{t("সকল প্রবন্ধে ফিরুন", "Back to All Articles")}</span>
         </Link>
 
-        {user?.role === "admin" && (
+        {(user?.role === "admin" ||
+          (user?.role === "author" &&
+            article.author_member_id !== undefined &&
+            article.author_member_id !== null &&
+            Number(article.author_member_id) === Number(user.id))) && (
           <Link
-            to={`/admin?tab=articles&articleId=${article.id}`}
+            to={
+              user.role === "admin"
+                ? `/admin?tab=articles&articleId=${article.id}`
+                : `/author?articleId=${article.id}`
+            }
             className="btn-logo-outline inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs"
           >
             <Edit3 className="h-3.5 w-3.5" />
@@ -321,9 +331,42 @@ export function ArticleDetailPage() {
         </div>
       </header>
 
-      <div className="min-w-0 rounded-none border-y border-x-0 sm:rounded-3xl sm:border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-4 sm:p-8 lg:p-10 shadow-sm">
-        <MarkdownRenderer content={article.content} />
-      </div>
+      {(() => {
+        const safeCover = normalizePostImageSrc(article.cover_image);
+        const featuredYt = parseYouTubeUrl(article.video_url);
+        return (
+          <>
+            {safeCover && (
+              <div className="overflow-hidden rounded-none border-y border-x-0 sm:rounded-3xl sm:border border-[var(--border-soft)] bg-[var(--bg-surface)] shadow-sm">
+                <img
+                  src={safeCover}
+                  alt={
+                    lang === "en"
+                      ? instantTranslateBnToEn(article.title || article.title_bn)
+                      : article.title_bn || article.title
+                  }
+                  data-testid="article-cover-image"
+                  className="max-h-[480px] w-full object-cover"
+                />
+              </div>
+            )}
+
+            <div className="min-w-0 rounded-none border-y border-x-0 sm:rounded-3xl sm:border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-4 sm:p-8 lg:p-10 shadow-sm space-y-5">
+              {featuredYt && (
+                <YouTubeVideoBox
+                  urlOrId={featuredYt.watchUrl}
+                  caption={
+                    lang === "en"
+                      ? instantTranslateBnToEn(article.title || article.title_bn)
+                      : article.title_bn || article.title
+                  }
+                />
+              )}
+              <MarkdownRenderer content={article.content} />
+            </div>
+          </>
+        );
+      })()}
 
       {/* Post-End Social Share Bar */}
       {(() => {

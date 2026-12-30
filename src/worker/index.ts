@@ -8,6 +8,7 @@ import { hybridLoadQuranStats } from "./lib/quran-overlay-hybrid";
 import { adminRoutes } from "./routes/admin";
 import { articleRoutes } from "./routes/articles";
 import { authRoutes } from "./routes/auth";
+import { authorRoutes } from "./routes/author";
 import { communityRoutes } from "./routes/community";
 import { quranRoutes } from "./routes/quran";
 import { sitemapRoutes } from "./routes/sitemap";
@@ -163,6 +164,7 @@ app.route("/api", articleRoutes);
 app.route("/api", authRoutes);
 app.route("/api", communityRoutes);
 app.route("/api", welfareRoutes);
+app.route("/api/author", authorRoutes);
 app.route("/api/admin", adminRoutes);
 
 function isExpectedAssetMime(pathLower: string, contentTypeLower: string): boolean {

@@ -6,11 +6,13 @@ import {
   CornerDownLeft,
   ExternalLink,
   Eye,
+  ImagePlus,
   Italic,
   LayoutGrid,
   Link2,
   List,
   ListOrdered,
+  PlaySquare,
   Plus,
   Quote,
   Redo2,
@@ -22,13 +24,17 @@ import {
 } from "lucide-react";
 import {
   autoFormatCleanHtml,
+  buildYouTubeVideoBoxHtml,
   ensureEditorHtml,
   looksLikeHtml,
   markdownToHtml,
+  normalizePostImageSrc,
   normalizePostLinkHref,
+  parseYouTubeUrl,
   sanitizePostHtml,
 } from "../../shared/post-html";
 import { useApp } from "../context/AppContext";
+import { CloudinaryQuickTool } from "./CloudinaryQuickTool";
 
 interface RichTextEditorProps {
   value: string;
@@ -38,7 +44,7 @@ interface RichTextEditorProps {
 }
 
 interface ActiveBlockOverlay {
-  kind: "blockquote" | "card";
+  kind: "blockquote" | "card" | "video" | "image";
   boxTop: number;
   boxLeft: number;
   boxWidth: number;
@@ -175,6 +181,16 @@ export function RichTextEditor({
   const [linkUrlInput, setLinkUrlInput] = useState("");
   const [linkNewTab, setLinkNewTab] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [imagePanelOpen, setImagePanelOpen] = useState(false);
+  const [imageUrlInput, setImageUrlInput] = useState("");
+  const [imageAltInput, setImageAltInput] = useState("");
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [youtubePanelOpen, setYoutubePanelOpen] = useState(false);
+  const [youtubeUrlInput, setYoutubeUrlInput] = useState("");
+  const [youtubeCaptionInput, setYoutubeCaptionInput] = useState("");
+  const [youtubeError, setYoutubeError] = useState<string | null>(null);
+  const imageUrlInputRef = useRef<HTMLInputElement | null>(null);
+  const youtubeUrlInputRef = useRef<HTMLInputElement | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [isEmpty, setIsEmpty] = useState(() => !value.trim());
 
@@ -224,7 +240,9 @@ export function RichTextEditor({
     setActiveBlock(null);
     setActiveAnchorHref(null);
     setLinkPanelOpen(false);
-    setIsEmpty(!normalized.replace(/<[^>]+>/g, "").trim());
+    setImagePanelOpen(false);
+    setYoutubePanelOpen(false);
+    setIsEmpty(!normalized.replace(/<[^>]+>/g, "").trim() && !/<img\b|class="article-video-box"/i.test(normalized));
     historyRef.current = { items: [{ html: normalized, caretOffset: null }], index: 0 };
     syncHistoryMeta();
   }, [value, editorKey, htmlMode, syncHistoryMeta]);
@@ -247,6 +265,10 @@ export function RichTextEditor({
     if (!editorEl || !node) return null;
     const baseEl = node instanceof Element ? node : node.parentElement;
     if (!baseEl || !editorEl.contains(baseEl)) return null;
+    const video = baseEl.closest(".article-video-box");
+    if (video instanceof HTMLElement && editorEl.contains(video)) return video;
+    const fig = baseEl.closest(".article-media-figure");
+    if (fig instanceof HTMLElement && editorEl.contains(fig)) return fig;
     const card = baseEl.closest(".article-card-box");
     if (card instanceof HTMLElement && editorEl.contains(card)) return card;
     const quote = baseEl.closest("blockquote");
@@ -283,9 +305,13 @@ export function RichTextEditor({
       return;
     }
 
-    const kind: "blockquote" | "card" = targetEl.classList.contains("article-card-box")
-      ? "card"
-      : "blockquote";
+    const kind: ActiveBlockOverlay["kind"] = targetEl.classList.contains("article-video-box")
+      ? "video"
+      : targetEl.classList.contains("article-media-figure")
+        ? "image"
+        : targetEl.classList.contains("article-card-box")
+          ? "card"
+          : "blockquote";
 
     setActiveBlock({
       kind,
@@ -371,7 +397,10 @@ export function RichTextEditor({
       }
       const caretOffset = liveOffset ?? lastKnownCaretOffsetRef.current;
       lastEmittedRef.current = clean;
-      setIsEmpty(!el.textContent?.trim() && !el.querySelector(".article-card-box"));
+      setIsEmpty(
+        !el.textContent?.trim() &&
+          !el.querySelector("img, .article-video-box, .article-media-figure, .article-card-box")
+      );
       onChange(clean);
 
       if (immediateHistory) {
@@ -496,6 +525,8 @@ export function RichTextEditor({
         setLinkNewTab(false);
       }
 
+      setImagePanelOpen(false);
+      setYoutubePanelOpen(false);
       setLinkError(null);
       setLinkPanelOpen(true);
       window.requestAnimationFrame(() => {
@@ -675,6 +706,156 @@ export function RichTextEditor({
     refreshActiveFormats();
     showTempNote(t("লিঙ্ক সরানো হয়েছে", "Link removed"));
   }, [emitFromDom, htmlMode, refreshActiveFormats, resolveActiveAnchor, t]);
+
+  const saveCurrentInsertionPoint = () => {
+    if (htmlMode) {
+      const ta = htmlTextareaRef.current;
+      const start = ta?.selectionStart ?? value.length;
+      const end = ta?.selectionEnd ?? value.length;
+      savedHtmlSelectionRef.current = { start, end, text: value.slice(start, end) };
+      return;
+    }
+    const editorEl = editorRef.current;
+    const sel = window.getSelection();
+    if (editorEl && sel && sel.rangeCount > 0 && editorEl.contains(sel.anchorNode)) {
+      savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+    } else if (editorEl) {
+      const range = document.createRange();
+      range.selectNodeContents(editorEl);
+      range.collapse(false);
+      savedRangeRef.current = range;
+    }
+  };
+
+  const insertHtmlBlockAtSelection = (rawHtml: string, note: string) => {
+    if (htmlMode) {
+      const sel = savedHtmlSelectionRef.current ?? {
+        start: value.length,
+        end: value.length,
+        text: "",
+      };
+      const blockMarkup = `\n${rawHtml}\n<p><br></p>`;
+      const nextVal = sanitizePostHtml(`${value.slice(0, sel.start)}${blockMarkup}${value.slice(sel.end)}`);
+      lastEmittedRef.current = nextVal;
+      onChange(nextVal);
+      pushSnapshot(nextVal);
+      showTempNote(note);
+      return;
+    }
+
+    const editorEl = editorRef.current;
+    if (!editorEl) return;
+    editorEl.focus({ preventScroll: true });
+
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML = sanitizePostHtml(rawHtml);
+    const insertedNode = wrapper.firstElementChild as HTMLElement | null;
+    if (!insertedNode) return;
+
+    const sel = window.getSelection();
+    let range = savedRangeRef.current;
+    if (!range || !editorEl.contains(range.startContainer)) {
+      range = document.createRange();
+      range.selectNodeContents(editorEl);
+      range.collapse(false);
+    }
+
+    const topBlock = (() => {
+      let cur: Node | null = range.startContainer;
+      while (cur && cur.parentNode !== editorEl) {
+        cur = cur.parentNode;
+      }
+      return cur instanceof HTMLElement ? cur : null;
+    })();
+
+    if (topBlock) {
+      topBlock.insertAdjacentElement("afterend", insertedNode);
+    } else {
+      editorEl.appendChild(insertedNode);
+    }
+
+    const spacer = ensureSpacerAfter(insertedNode);
+    if (sel) {
+      const nextRange = document.createRange();
+      nextRange.setStart(spacer, 0);
+      nextRange.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(nextRange);
+    }
+    savedRangeRef.current = null;
+    emitFromDom(true);
+    refreshActiveFormats();
+    showTempNote(note);
+  };
+
+  const openImagePanel = () => {
+    const nextOpen = !imagePanelOpen;
+    setLinkPanelOpen(false);
+    setYoutubePanelOpen(false);
+    setImageError(null);
+    if (nextOpen) {
+      saveCurrentInsertionPoint();
+      window.requestAnimationFrame(() => imageUrlInputRef.current?.focus());
+    }
+    setImagePanelOpen(nextOpen);
+  };
+
+  const openYouTubePanel = () => {
+    const nextOpen = !youtubePanelOpen;
+    setLinkPanelOpen(false);
+    setImagePanelOpen(false);
+    setYoutubeError(null);
+    if (nextOpen) {
+      saveCurrentInsertionPoint();
+      window.requestAnimationFrame(() => youtubeUrlInputRef.current?.focus());
+    }
+    setYoutubePanelOpen(nextOpen);
+  };
+
+  const handleInsertImage = () => {
+    const safeSrc = normalizePostImageSrc(imageUrlInput);
+    if (!safeSrc) {
+      setImageError(
+        t(
+          "সঠিক HTTPS বা Cloudinary ছবির লিঙ্ক দিন (যেমন https://res.cloudinary.com/...)।",
+          "Enter a valid HTTPS or Cloudinary image URL (e.g. https://res.cloudinary.com/...)."
+        )
+      );
+      imageUrlInputRef.current?.focus();
+      return;
+    }
+    const cleanAlt = imageAltInput.trim();
+    const imgMarkup = `<img src="${escapeHtmlText(safeSrc)}" alt="${escapeHtmlText(cleanAlt)}" class="article-inline-image" loading="lazy">`;
+    const figHtml = cleanAlt
+      ? `<figure class="article-media-figure">${imgMarkup}<figcaption>${escapeHtmlText(cleanAlt)}</figcaption></figure>`
+      : `<figure class="article-media-figure">${imgMarkup}</figure>`;
+
+    insertHtmlBlockAtSelection(figHtml, t("ছবি যুক্ত হয়েছে", "Photo inserted"));
+    setImageUrlInput("");
+    setImageAltInput("");
+    setImageError(null);
+    setImagePanelOpen(false);
+  };
+
+  const handleInsertYouTube = () => {
+    const parsed = parseYouTubeUrl(youtubeUrlInput);
+    if (!parsed) {
+      setYoutubeError(
+        t(
+          "সঠিক ইউটিউব ভিডিও লিঙ্ক দিন (যেমন https://www.youtube.com/watch?v=... বা https://youtu.be/...)।",
+          "Enter a valid YouTube link (e.g. https://www.youtube.com/watch?v=... or https://youtu.be/...)."
+        )
+      );
+      youtubeUrlInputRef.current?.focus();
+      return;
+    }
+    const boxHtml = buildYouTubeVideoBoxHtml(parsed.watchUrl, youtubeCaptionInput);
+    insertHtmlBlockAtSelection(boxHtml, t("ইউটিউব ভিডিও বক্স যুক্ত হয়েছে", "YouTube video box inserted"));
+    setYoutubeUrlInput("");
+    setYoutubeCaptionInput("");
+    setYoutubeError(null);
+    setYoutubePanelOpen(false);
+  };
 
   const insertSpecialBlock = useCallback(
     (kind: "card" | "blockquote", afterEl?: HTMLElement | null) => {
@@ -1152,6 +1333,44 @@ export function RichTextEditor({
 
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={openImagePanel}
+          title={t("Cloudinary বা ছবির লিঙ্ক যুক্ত করুন", "Insert Cloudinary or Image Photo")}
+          aria-label={t("ছবি যুক্ত করুন", "Insert Photo")}
+          data-testid="rte-image-btn"
+          className={`font-bengali inline-flex h-8 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold shadow-xs transition-colors cursor-pointer ${
+            imagePanelOpen
+              ? "btn-logo"
+              : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-emerald-700/40 dark:hover:border-white/40"
+          }`}
+        >
+          <ImagePlus
+            className={`h-3.5 w-3.5 ${imagePanelOpen ? "" : "text-sky-600 dark:text-[#E0CEBA]"}`}
+          />
+          <span>{t("ছবি (Cloudinary)", "Photo")}</span>
+        </button>
+
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={openYouTubePanel}
+          title={t("ইউটিউব ভিডিও বক্স যুক্ত করুন", "Insert Playable YouTube Video Box")}
+          aria-label={t("ইউটিউব ভিডিও যুক্ত করুন", "Insert YouTube Video")}
+          data-testid="rte-youtube-btn"
+          className={`font-bengali inline-flex h-8 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold shadow-xs transition-colors cursor-pointer ${
+            youtubePanelOpen
+              ? "btn-logo"
+              : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-rose-500/45 dark:hover:border-white/40"
+          }`}
+        >
+          <PlaySquare
+            className={`h-3.5 w-3.5 ${youtubePanelOpen ? "" : "text-rose-600 dark:text-[#E0CEBA]"}`}
+          />
+          <span>{t("ইউটিউব ভিডিও", "YouTube")}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={insertCardBox}
           title={t("কার্ড বক্স যুক্ত করুন", "Insert Card Box")}
           className="font-bengali inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:border-emerald-700/40 dark:hover:border-white/40 cursor-pointer transition-colors"
@@ -1345,6 +1564,245 @@ export function RichTextEditor({
         </div>
       )}
 
+      {/* Docked Cloudinary Photo Insertion Bar */}
+      {imagePanelOpen && (
+        <div
+          data-testid="rte-image-panel"
+          className="border-b border-[var(--border-soft)] bg-[var(--bg-surface)] px-3.5 py-3 space-y-2.5"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              setImagePanelOpen(false);
+            } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
+              e.preventDefault();
+              handleInsertImage();
+            }
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-bengali text-xs font-bold text-emerald-800 dark:text-[#E0CEBA]">
+              <ImagePlus className="h-3.5 w-3.5 text-sky-600 dark:text-[#E0CEBA]" />
+              <span>{t("Cloudinary / ছবির লিঙ্ক যুক্ত করুন", "Insert Photo / Cloudinary Image URL")}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setImagePanelOpen(false)}
+              aria-label={t("বন্ধ করুন", "Close image panel")}
+              className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <CloudinaryQuickTool
+            compact
+            onUploadedUrl={(url) => {
+              setImageUrlInput(url);
+              setImageError(null);
+            }}
+          />
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div>
+              <label className="font-bengali mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                {t("ছবির লিঙ্ক (Cloudinary URL) *", "Image / Cloudinary URL *")}
+              </label>
+              <input
+                ref={imageUrlInputRef}
+                type="url"
+                value={imageUrlInput}
+                onChange={(e) => {
+                  setImageUrlInput(e.target.value);
+                  if (imageError) setImageError(null);
+                }}
+                placeholder="https://res.cloudinary.com/..."
+                data-testid="rte-image-url-input"
+                className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-emerald-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="font-bengali mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                {t("ছবির ক্যাপশন / বিবরণ (ঐচ্ছিক)", "Caption / Alt Text (optional)")}
+              </label>
+              <input
+                type="text"
+                value={imageAltInput}
+                onChange={(e) => setImageAltInput(e.target.value)}
+                placeholder={t("ছবির নিচে ক্যাপশন দেখাবে...", "Optional photo caption...")}
+                data-testid="rte-image-alt-input"
+                className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-emerald-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {normalizePostImageSrc(imageUrlInput) && (
+            <div className="flex items-center gap-3 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 p-2">
+              <img
+                src={normalizePostImageSrc(imageUrlInput) ?? ""}
+                alt={imageAltInput || "Preview"}
+                className="h-14 w-20 rounded-lg object-cover border border-[var(--border-soft)]"
+              />
+              <span className="font-bengali text-[11px] text-[var(--text-secondary)]">
+                {t("প্রিভিউ প্রস্তুত — পোস্টে বসাতে নিচের বাটনে চাপুন", "Preview ready — click Insert to add into post")}
+              </span>
+            </div>
+          )}
+
+          {imageError && (
+            <p className="font-bengali text-[11px] font-medium text-rose-600 dark:text-amber-300">
+              {imageError}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setImagePanelOpen(false)}
+              className="font-bengali rounded-xl border border-[var(--border-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            >
+              {t("বাতিল", "Cancel")}
+            </button>
+            <button
+              type="button"
+              onClick={handleInsertImage}
+              data-testid="rte-image-apply-btn"
+              className="btn-logo font-bengali inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs cursor-pointer"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>{t("পোস্টে ছবি বসান", "Insert Photo")}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Docked YouTube Video Box Insertion Bar */}
+      {youtubePanelOpen && (
+        <div
+          data-testid="rte-youtube-panel"
+          className="border-b border-[var(--border-soft)] bg-[var(--bg-surface)] px-3.5 py-3 space-y-2.5"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              setYoutubePanelOpen(false);
+            } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
+              e.preventDefault();
+              handleInsertYouTube();
+            }
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-bengali text-xs font-bold text-rose-700 dark:text-[#E0CEBA]">
+              <PlaySquare className="h-3.5 w-3.5 text-rose-600 dark:text-[#E0CEBA]" />
+              <span>
+                {t(
+                  "ইউটিউব ভিডিও লিঙ্ক দিন (আমাদের সাইটে প্লে হবে + ইউটিউবে যাওয়ার বাটন থাকবে)",
+                  "Insert YouTube Video (Plays in box here + Watch on YouTube button)"
+                )}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setYoutubePanelOpen(false)}
+              aria-label={t("বন্ধ করুন", "Close YouTube panel")}
+              className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div>
+              <label className="font-bengali mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                {t("ইউটিউব ভিডিও লিঙ্ক *", "YouTube Video URL *")}
+              </label>
+              <input
+                ref={youtubeUrlInputRef}
+                type="url"
+                value={youtubeUrlInput}
+                onChange={(e) => {
+                  setYoutubeUrlInput(e.target.value);
+                  if (youtubeError) setYoutubeError(null);
+                }}
+                placeholder="https://www.youtube.com/watch?v=... বা https://youtu.be/..."
+                data-testid="rte-youtube-url-input"
+                className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-rose-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="font-bengali mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                {t("ভিডিওর শিরোনাম / বিবরণ (ঐচ্ছিক)", "Video Title / Caption (optional)")}
+              </label>
+              <input
+                type="text"
+                value={youtubeCaptionInput}
+                onChange={(e) => setYoutubeCaptionInput(e.target.value)}
+                placeholder={t("ভিডিও বক্সে শিরোনাম দেখাবে...", "Optional title under video...")}
+                data-testid="rte-youtube-title-input"
+                className="font-bengali w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-rose-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {(() => {
+            const yt = parseYouTubeUrl(youtubeUrlInput);
+            if (!yt) return null;
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 p-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <img
+                    src={yt.thumbnailUrl}
+                    alt="YouTube preview"
+                    className="h-12 w-20 rounded-lg object-cover border border-[var(--border-soft)]"
+                  />
+                  <div className="text-[11px]">
+                    <div className="font-semibold text-emerald-700 dark:text-[#E0CEBA]">
+                      ✓ YouTube ID: {yt.videoId}
+                    </div>
+                    <div className="font-bengali text-[var(--text-secondary)]">
+                      {t("সাইটের ভেতরে ভিডিও বক্সে প্লে হবে", "Will embed neatly in article")}
+                    </div>
+                  </div>
+                </div>
+                <a
+                  href={yt.watchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-soft)] px-2 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:border-rose-500/40"
+                >
+                  <span>{t("ইউটিউবে যাচাই", "Open on YouTube")}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            );
+          })()}
+
+          {youtubeError && (
+            <p className="font-bengali text-[11px] font-medium text-rose-600 dark:text-amber-300">
+              {youtubeError}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setYoutubePanelOpen(false)}
+              className="font-bengali rounded-xl border border-[var(--border-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            >
+              {t("বাতিল", "Cancel")}
+            </button>
+            <button
+              type="button"
+              onClick={handleInsertYouTube}
+              data-testid="rte-youtube-apply-btn"
+              className="btn-logo font-bengali inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs cursor-pointer"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>{t("ভিডিও বক্স বসান", "Insert Video Box")}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Editor Body */}
       <div className="relative bg-[var(--bg-canvas)]">
         {htmlMode ? (
@@ -1458,10 +1916,20 @@ export function RichTextEditor({
               className={`font-bengali mr-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
                 activeBlock.kind === "card"
                   ? "bg-emerald-700/12 text-emerald-800 dark:bg-white/15 dark:text-[#E0CEBA]"
-                  : "bg-amber-500/15 text-amber-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+                  : activeBlock.kind === "video"
+                    ? "bg-rose-500/15 text-rose-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+                    : activeBlock.kind === "image"
+                      ? "bg-sky-500/15 text-sky-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+                      : "bg-amber-500/15 text-amber-800 dark:bg-white/15 dark:text-[#E0CEBA]"
               }`}
             >
-              {activeBlock.kind === "card" ? t("কার্ড বক্স", "Card Box") : t("উদ্ধৃতি", "Quote")}
+              {activeBlock.kind === "card"
+                ? t("কার্ড বক্স", "Card Box")
+                : activeBlock.kind === "video"
+                  ? t("ইউটিউব ভিডিও", "YouTube Video")
+                  : activeBlock.kind === "image"
+                    ? t("ছবি", "Photo")
+                    : t("উদ্ধৃতি", "Quote")}
             </span>
 
             <button
@@ -1490,24 +1958,26 @@ export function RichTextEditor({
 
             <span className="h-4 w-px bg-[var(--border-soft)]" />
 
-            <button
-              type="button"
-              onClick={() => insertSpecialBlock(activeBlock.kind, activeBlockElRef.current)}
-              title={
-                activeBlock.kind === "card"
-                  ? t("নিচে আরেকটি কার্ড বক্স যোগ করুন", "Add another Card Box below")
-                  : t("নিচে আরেকটি উদ্ধৃতি যোগ করুন", "Add another Blockquote below")
-              }
-              data-testid="block-add-another-btn"
-              className="font-bengali inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-700/10 px-2 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-700/20 dark:bg-white/15 dark:text-[#E0CEBA] dark:hover:bg-white/25 cursor-pointer transition-colors"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>
-                {activeBlock.kind === "card"
-                  ? t("আরেকটা কার্ড", "Add Card")
-                  : t("আরেকটা উদ্ধৃতি", "Add Quote")}
-              </span>
-            </button>
+            {(activeBlock.kind === "card" || activeBlock.kind === "blockquote") && (
+              <button
+                type="button"
+                onClick={() => insertSpecialBlock(activeBlock.kind as "card" | "blockquote", activeBlockElRef.current)}
+                title={
+                  activeBlock.kind === "card"
+                    ? t("নিচে আরেকটি কার্ড বক্স যোগ করুন", "Add another Card Box below")
+                    : t("নিচে আরেকটি উদ্ধৃতি যোগ করুন", "Add another Blockquote below")
+                }
+                data-testid="block-add-another-btn"
+                className="font-bengali inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-700/10 px-2 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-700/20 dark:bg-white/15 dark:text-[#E0CEBA] dark:hover:bg-white/25 cursor-pointer transition-colors"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>
+                  {activeBlock.kind === "card"
+                    ? t("আরেকটা কার্ড", "Add Card")
+                    : t("আরেকটা উদ্ধৃতি", "Add Quote")}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"

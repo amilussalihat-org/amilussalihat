@@ -20,7 +20,7 @@ import {
   resolveCanonicalBaseUrl,
 } from "../lib/auth";
 import { purgeEdgeCache } from "../lib/cache";
-import { isD1QuotaError, runWithCommentsTable } from "../lib/comments";
+import { runWithCommentsTable } from "../lib/comments";
 import {
   getCommunityDb,
   isHybridPostgresEnabled,
@@ -28,20 +28,20 @@ import {
   openHyperdrivePostgresDirect,
 } from "../lib/hybrid-db";
 import {
+  articleInputSchema,
+  createArticleRecord,
+  purgeArticlesAndFeedsCache,
+  toSlug,
+  toggleArticlePublishRecord,
+  updateArticleRecord,
+} from "../lib/article-service";
+import {
   bootstrapSupabaseSchema,
   getHybridParityStatus,
   syncDynamicTablesFromD1ToSupabase,
 } from "../lib/hybrid-migration";
 import {
-  buildAutoExcerpt,
-  looksLikeHtml,
-  sanitizePostHtml,
-  stripHtmlToText,
-} from "../../shared/post-html";
-import {
   normalizeArticleRecord,
-  parseArticleTags,
-  serializeArticleTags,
 } from "../../shared/site-settings";
 import {
   createArticleTaxonomyItem,
@@ -52,7 +52,6 @@ import {
   renameArticleTaxonomyItem,
   savePageCopy,
   saveSocialLinks,
-  upsertArticleTaxonomies,
 } from "../lib/site-store";
 import { sanitizePageCopySettings } from "../../shared/page-copy";
 import {
@@ -81,34 +80,6 @@ import {
   seedPgQuranSearchFromAssets,
   syncSurahOverlayToSupabaseIfEnabled,
 } from "../lib/quran-overlay-hybrid";
-import { warmArticleTranslations } from "../lib/translator";
-
-function scheduleArticleTranslationWarmup(
-  c: Context<AppEnv>,
-  article: (Omit<Article, "tags"> & { tags: string[] }) | null
-): void {
-  if (!article || article.is_published !== 1) return;
-  try {
-    const ctx = c.executionCtx;
-    const usePg = isHybridPostgresEnabled(c.env) && !isPgCircuitOpen();
-    ctx.waitUntil(
-      (async () => {
-        // Dedicated Postgres connection for background warmup so request cleanup never terminates it early
-        const bgDb = usePg ? openHyperdrivePostgresDirect(c.env) : null;
-        try {
-          await warmArticleTranslations(article, {
-            env: c.env,
-            db: bgDb,
-          });
-        } finally {
-          await bgDb?.close().catch(() => {});
-        }
-      })().catch(() => {})
-    );
-  } catch {
-    // Outside Worker ExecutionContext (e.g., local test harness)
-  }
-}
 
 export const adminRoutes = new Hono<AppEnv>();
 
@@ -134,12 +105,6 @@ async function purgeQuranCache(c: Context<AppEnv>, surahNumber?: number): Promis
     paths.push(`/api/surahs/${surahNumber}/overlay`);
   }
   await purgeEdgeCache(c, paths, ["/api/search", "/api/surahs", "/api/ayahs/by-keys", "/api/notifications", "/sitemap"]);
-}
-
-async function purgeArticlesCache(c: Context<AppEnv>, slug?: string): Promise<void> {
-  const paths = ["/api/articles", "/api/articles?limit=3", "/api/home", "/api/notifications", "/api/health", "/sitemap.xml", "/sitemap-main.xml"];
-  if (slug) paths.push(`/api/articles/${encodeURIComponent(slug)}`);
-  await purgeEdgeCache(c, paths, ["/api/articles", "/api/home", "/api/search", "/api/notifications", "/sitemap"]);
 }
 
 async function purgeWelfareCache(c: Context<AppEnv>, fundSlug?: string): Promise<void> {
@@ -206,58 +171,6 @@ const createAyahSchema = updateAyahSchema.extend({
   juz_number: z.number().int().min(1).max(30).optional().default(1),
   page_number: z.number().int().min(1).max(604).optional().default(1),
 });
-
-const articleSchema = z
-  .object({
-    slug: z.string().trim().max(160).optional().default(""),
-    title: z.string().trim().max(240).optional().default(""),
-    title_bn: z.string().trim().max(240).optional().default(""),
-    excerpt: z.string().trim().max(2000).optional().default(""),
-    content: z.string().trim().min(2, "প্রবন্ধের মূল লেখা অন্তত ২ অক্ষরের হতে হবে।"),
-    category: z.string().trim().max(80).optional().default("Quranic Reflections"),
-    tags: z.union([z.array(z.string().trim().max(50)), z.string()]).optional().default([]),
-    cover_image: z.string().trim().max(500).optional().default(""),
-    author_name: z.string().trim().max(120).optional().default("আমিলুস সালিহাত সম্পাদকীয়"),
-    reading_time_minutes: z.number().int().min(1).max(120).optional(),
-    is_published: z.boolean().optional().default(false),
-  })
-  .superRefine((data, ctx) => {
-    const hasTitle = data.title_bn.trim().length >= 2 || data.title.trim().length >= 2;
-    if (!hasTitle) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["title_bn"],
-        message: "প্রবন্ধের শিরোনাম কমপক্ষে ২ অক্ষরের হতে হবে। (Article title is required.)",
-      });
-    }
-    if (stripHtmlToText(data.content).length < 2) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["content"],
-        message: "প্রবন্ধের মূল লেখা ফাঁকা রাখা যাবে না। (Article content is required.)",
-      });
-    }
-  });
-
-function toSlug(input: string): string {
-  const base = input
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, "")
-    .trim()
-    .replace(/\s+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return base.length >= 2 ? base.slice(0, 140) : `article-${Date.now().toString(36)}`;
-}
-
-function estimateReadingMinutes(content: string): number {
-  const words = stripHtmlToText(content).split(/\s+/).filter(Boolean).length;
-  return Math.max(1, Math.ceil(words / 180));
-}
-
-function cleanArticleBody(raw: string): string {
-  return looksLikeHtml(raw) ? sanitizePostHtml(raw) : raw;
-}
 
 // GET /api/admin/overview - Dashboard summary stats (Quran snapshot via Supabase/RAM cache + Dynamic counts from Supabase Primary)
 adminRoutes.get("/overview", async (c) => {
@@ -584,7 +497,7 @@ adminRoutes.post("/cache/purge", async (c) => {
   await syncSurahOverlayToSupabaseIfEnabled(c, surahNum);
   await Promise.all([
     purgeQuranCache(c, surahNum),
-    purgeArticlesCache(c),
+    purgeArticlesAndFeedsCache(c),
     purgeWelfareCache(c),
   ]);
 
@@ -1259,76 +1172,20 @@ adminRoutes.get("/articles", async (c) => {
 
 adminRoutes.post("/articles", async (c) => {
   const body = await c.req.json().catch(() => null);
-  const parsed = articleSchema.safeParse(body);
+  const parsed = articleInputSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid article input." }, 400);
   }
 
-  const d = parsed.data;
-  const titleBn = d.title_bn;
-  const title = d.title || titleBn;
-  const category = d.category || "Quranic Reflections";
-  const parsedTags = parseArticleTags(d.tags);
-  const serializedTags = serializeArticleTags(parsedTags);
-  const authorName = d.author_name || "আমিলুস সালিহাত সম্পাদকীয়";
-  let slug = d.slug ? toSlug(d.slug) : toSlug(title);
+  const authUser = c.get("authUser");
   const db = getCommunityDb(c);
-
-  // Ensure slug uniqueness
-  const existingSlug = await db.first("SELECT id FROM articles WHERE slug = ?", [slug]);
-  if (existingSlug) {
-    slug = `${slug}-${Date.now().toString(36)}`;
+  const result = await createArticleRecord(c, db, parsed.data, {
+    authorMemberId: authUser?.memberId ?? null,
+  });
+  if (result.status !== 201 || !result.article) {
+    return c.json({ error: result.error ?? "Failed to create article." }, 503);
   }
-
-  const cleanContent = cleanArticleBody(d.content);
-  const finalExcerpt = d.excerpt || buildAutoExcerpt(cleanContent);
-  const readingTime = d.reading_time_minutes ?? estimateReadingMinutes(cleanContent);
-  const nowIso = db.now();
-  const publishedAt = d.is_published ? nowIso : null;
-
-  try {
-    const newId = await db.insertReturningId(
-      `INSERT INTO articles (
-         slug, title, title_bn, excerpt, content, category, tags, cover_image,
-         author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        slug,
-        title,
-        titleBn,
-        finalExcerpt,
-        cleanContent,
-        category,
-        serializedTags,
-        d.cover_image,
-        authorName,
-        readingTime,
-        d.is_published ? 1 : 0,
-        publishedAt,
-        nowIso,
-        nowIso,
-      ]
-    );
-
-    await upsertArticleTaxonomies(db, category, parsedTags);
-    const article = await db.first<Article>("SELECT * FROM articles WHERE id = ?", [newId]);
-    const normalized = article ? normalizeArticleRecord(article) : null;
-
-    await purgeArticlesCache(c, article?.slug);
-    scheduleArticleTranslationWarmup(c, normalized);
-    return c.json({ article: normalized }, 201);
-  } catch (err) {
-    if (isD1QuotaError(err)) {
-      return c.json(
-        {
-          error:
-            "ডাটাবেজ দৈনিক রাইট সীমা সাময়িকভাবে পূর্ণ হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর বা ০৬:০০ (00:00 UTC)-র পর আবার চেষ্টা করুন।",
-        },
-        503
-      );
-    }
-    throw err;
-  }
+  return c.json({ article: result.article }, 201);
 });
 
 adminRoutes.put("/articles/:id", async (c) => {
@@ -1344,94 +1201,16 @@ adminRoutes.put("/articles/:id", async (c) => {
   }
 
   const body = await c.req.json().catch(() => null);
-  const parsed = articleSchema.safeParse(body);
+  const parsed = articleInputSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid article input." }, 400);
   }
 
-  const d = parsed.data;
-  const titleBn = d.title_bn;
-  const title = d.title || titleBn || existing.title;
-  const category = d.category || "Quranic Reflections";
-  const parsedTags = parseArticleTags(d.tags);
-  const serializedTags = serializeArticleTags(parsedTags);
-  const authorName = d.author_name || "আমিলুস সালিহাত সম্পাদকীয়";
-  let nextSlug = d.slug ? toSlug(d.slug) : existing.slug;
-  if (nextSlug !== existing.slug) {
-    const slugConflict = await db.first("SELECT id FROM articles WHERE slug = ? AND id != ?", [
-      nextSlug,
-      articleId,
-    ]);
-    if (slugConflict) {
-      nextSlug = `${nextSlug}-${articleId}`;
-    }
+  const result = await updateArticleRecord(c, db, existing, parsed.data, {});
+  if (result.status !== 200 || !result.article) {
+    return c.json({ error: result.error ?? "Failed to update article." }, 503);
   }
-
-  const cleanContent = cleanArticleBody(d.content);
-  const finalExcerpt = d.excerpt || buildAutoExcerpt(cleanContent);
-  const readingTime = d.reading_time_minutes ?? estimateReadingMinutes(cleanContent);
-  const isPublishedInt = d.is_published ? 1 : 0;
-  const nowIso = db.now();
-  const publishedAt =
-    isPublishedInt === 1 ? existing.published_at || nowIso : existing.published_at;
-
-  try {
-    await db.run(
-      `UPDATE articles SET
-         slug = ?,
-         title = ?,
-         title_bn = ?,
-         excerpt = ?,
-         content = ?,
-         category = ?,
-         tags = ?,
-         cover_image = ?,
-         author_name = ?,
-         reading_time_minutes = ?,
-         is_published = ?,
-         published_at = ?,
-         updated_at = ?
-       WHERE id = ?`,
-      [
-        nextSlug,
-        title,
-        titleBn,
-        finalExcerpt,
-        cleanContent,
-        category,
-        serializedTags,
-        d.cover_image,
-        authorName,
-        readingTime,
-        isPublishedInt,
-        publishedAt,
-        nowIso,
-        articleId,
-      ]
-    );
-
-    await upsertArticleTaxonomies(db, category, parsedTags);
-    const article = await db.first<Article>("SELECT * FROM articles WHERE id = ?", [articleId]);
-    const normalized = article ? normalizeArticleRecord(article) : null;
-
-    await purgeArticlesCache(c, existing.slug);
-    if (nextSlug !== existing.slug) {
-      await purgeArticlesCache(c, nextSlug);
-    }
-    scheduleArticleTranslationWarmup(c, normalized);
-    return c.json({ article: normalized });
-  } catch (err) {
-    if (isD1QuotaError(err)) {
-      return c.json(
-        {
-          error:
-            "ডাটাবেজ দৈনিক রাইট সীমা সাময়িকভাবে পূর্ণ হয়েছে। অনুগ্রহ করে ০৬:০০ (00:00 UTC)-র পর আবার চেষ্টা করুন।",
-        },
-        503
-      );
-    }
-    throw err;
-  }
+  return c.json({ article: result.article });
 });
 
 adminRoutes.patch("/articles/:id/publish", async (c) => {
@@ -1443,26 +1222,10 @@ adminRoutes.patch("/articles/:id/publish", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const isPublished = Boolean(body?.is_published);
   const db = getCommunityDb(c);
-  const nowIso = db.now();
-
-  await db.run(
-    `UPDATE articles SET
-       is_published = ?,
-       published_at = CASE WHEN ? = 1 AND published_at IS NULL THEN ? ELSE published_at END,
-       updated_at = ?
-     WHERE id = ?`,
-    [isPublished ? 1 : 0, isPublished ? 1 : 0, nowIso, nowIso, articleId]
-  );
-
-  const article = await db.first<Article>("SELECT * FROM articles WHERE id = ?", [articleId]);
-
-  if (!article) {
+  const normalized = await toggleArticlePublishRecord(c, db, articleId, isPublished);
+  if (!normalized) {
     return c.json({ error: "Article not found." }, 404);
   }
-
-  const normalized = normalizeArticleRecord(article);
-  await purgeArticlesCache(c, article.slug);
-  scheduleArticleTranslationWarmup(c, normalized);
   return c.json({ article: normalized });
 });
 
@@ -1476,7 +1239,7 @@ adminRoutes.delete("/articles/:id", async (c) => {
     articleId,
   ]);
   await db.run("DELETE FROM articles WHERE id = ?", [articleId]);
-  await purgeArticlesCache(c, existing?.slug);
+  await purgeArticlesAndFeedsCache(c, existing?.slug);
   return c.json({ ok: true });
 });
 
@@ -1557,7 +1320,7 @@ adminRoutes.patch("/members/:id", async (c) => {
   const schema = z.object({
     membership_tier: z.enum(["free", "supporter", "patron"]).optional(),
     membership_status: z.enum(["active", "pending", "cancelled", "suspended"]).optional(),
-    role: z.enum(["member", "admin"]).optional(),
+    role: z.enum(["member", "author", "admin"]).optional(),
   });
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
@@ -1585,6 +1348,11 @@ adminRoutes.patch("/members/:id", async (c) => {
     params.push(db.now());
     params.push(memberId);
     await db.run(`UPDATE members SET ${updates.join(", ")} WHERE id = ?`, params);
+    if (parsed.data.role) {
+      await db
+        .run("UPDATE sessions SET role = ? WHERE member_id = ?", [parsed.data.role, memberId])
+        .catch(() => {});
+    }
   }
 
   const member = await db
@@ -2105,7 +1873,7 @@ adminRoutes.put("/taxonomies", async (c) => {
     parsed.data.oldName,
     parsed.data.newName
   );
-  await purgeArticlesCache(c);
+  await purgeArticlesAndFeedsCache(c);
   const taxonomies = await listArticleTaxonomies(db);
   return c.json({ ok: true, renamed, oldName: parsed.data.oldName, ...taxonomies });
 });
@@ -2123,7 +1891,7 @@ adminRoutes.delete("/taxonomies", async (c) => {
   }
   const db = getCommunityDb(c);
   await deleteArticleTaxonomyItem(db, parsed.data.kind, parsed.data.name);
-  await purgeArticlesCache(c);
+  await purgeArticlesAndFeedsCache(c);
   const taxonomies = await listArticleTaxonomies(db);
   return c.json({ ok: true, ...taxonomies });
 });

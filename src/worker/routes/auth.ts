@@ -1,7 +1,7 @@
 import { type Context, Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
-import type { AuthProvidersStatus } from "../../shared/types";
+import type { AuthProvidersStatus, MemberRole } from "../../shared/types";
 import {
   type AppEnv,
   PASSWORD_RESET_TTL_MINUTES,
@@ -286,7 +286,7 @@ authRoutes.get("/auth/google/callback", async (c) => {
       id: number;
       email: string;
       full_name: string;
-      role: "member" | "admin";
+      role: MemberRole;
       membership_status: string;
       auth_provider?: string;
       google_sub?: string | null;
@@ -303,8 +303,12 @@ authRoutes.get("/auth/google/callback", async (c) => {
       if (existing.membership_status === "suspended") {
         return { suspended: true as const };
       }
-      const effectiveRole: "member" | "admin" =
-        existing.role === "admin" || isEnvAdmin ? "admin" : "member";
+      const effectiveRole: MemberRole =
+        isEnvAdmin || existing.role === "admin"
+          ? "admin"
+          : existing.role === "author"
+            ? "author"
+            : "member";
       const effectiveName = existing.full_name?.trim() ? existing.full_name : displayName;
       await db.run(
         `UPDATE members
@@ -336,7 +340,7 @@ authRoutes.get("/auth/google/callback", async (c) => {
       };
     }
 
-    const effectiveRole: "member" | "admin" = isEnvAdmin ? "admin" : "member";
+    const effectiveRole: MemberRole = isEnvAdmin ? "admin" : "member";
     const placeholderHash = `__google_oauth__:${generateOpaqueToken(16)}`;
     const newId = await db.insertReturningId(
       `INSERT INTO members (
@@ -585,7 +589,7 @@ authRoutes.post("/auth/reset-password", async (c) => {
           id: number;
           email: string;
           full_name: string;
-          role: "member" | "admin";
+          role: MemberRole;
           membership_status: string;
         }>(
           "SELECT id, email, full_name, role, membership_status FROM members WHERE id = ? LIMIT 1",
@@ -595,7 +599,7 @@ authRoutes.post("/auth/reset-password", async (c) => {
           id: number;
           email: string;
           full_name: string;
-          role: "member" | "admin";
+          role: MemberRole;
           membership_status: string;
         }>(
           "SELECT id, email, full_name, role, membership_status FROM members WHERE lower(email) = ? LIMIT 1",
@@ -685,7 +689,7 @@ authRoutes.post("/auth/change-password", requireAuth, async (c) => {
       id: number;
       email: string;
       full_name: string;
-      role: "member" | "admin";
+      role: MemberRole;
       password_hash: string;
     }>(
       "SELECT id, email, full_name, role, password_hash FROM members WHERE id = ? LIMIT 1",

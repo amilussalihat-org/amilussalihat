@@ -1,12 +1,32 @@
 import React from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { looksLikeHtml, normalizePostLinkHref, sanitizePostHtml } from "../../shared/post-html";
+import {
+  looksLikeHtml,
+  normalizePostImageSrc,
+  normalizePostLinkHref,
+  parseYouTubeUrl,
+  sanitizePostHtml,
+} from "../../shared/post-html";
 import { useApp } from "../context/AppContext";
 import {
   instantTranslateBnToEnCached as instantTranslateBnToEn,
   instantTranslateHtmlToEnCached as instantTranslateHtmlToEn,
   useTranslationVersion,
 } from "../lib/translate-runtime";
+import { YouTubeVideoBox } from "./YouTubeVideoBox";
+
+const VIDEO_BOX_SPLIT_RE =
+  /(<div\b[^>]*class="article-video-box"[^>]*data-youtube-id="([a-zA-Z0-9_-]{11})"[^>]*>[\s\S]*?<\/div>)/gi;
+
+function extractVideoCaption(rawBoxHtml: string): string {
+  const withoutAnchor = rawBoxHtml.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, "");
+  const text = withoutAnchor
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s*[—-]\s*$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text;
+}
 
 function renderInlineFormatting(text: string): React.ReactNode[] {
   const parts = text.split(/(\[[^\]\n]+\]\([^)\s]+\)|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
@@ -72,29 +92,79 @@ export function MarkdownRenderer({ content }: { content: string }) {
 
   if (looksLikeHtml(content)) {
     const cleanHtml = sanitizePostHtml(content);
-    const renderedHtml = lang === "en" ? instantTranslateHtmlToEn(cleanHtml) : cleanHtml;
+    const hasVideoBoxes = /class="article-video-box"/i.test(cleanHtml);
+    const handleProseClick = (e: React.MouseEvent<HTMLDivElement>) => {
+      const anchor = e.target instanceof Element ? e.target.closest("a") : null;
+      if (!anchor) return;
+      const href = anchor.getAttribute("href") ?? "";
+      const target = anchor.getAttribute("target");
+      if (
+        href.startsWith("/") &&
+        target !== "_blank" &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        navigate(href);
+      }
+    };
+
+    if (!hasVideoBoxes) {
+      const renderedHtml = lang === "en" ? instantTranslateHtmlToEn(cleanHtml) : cleanHtml;
+      return (
+        <div
+          className="article-prose font-bengali text-[15.5px] sm:text-[17px] leading-[1.8] text-[var(--text-secondary)]"
+          onClick={handleProseClick}
+          dangerouslySetInnerHTML={{ __html: renderedHtml }}
+        />
+      );
+    }
+
+    const segments: React.ReactNode[] = [];
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    VIDEO_BOX_SPLIT_RE.lastIndex = 0;
+    let segIdx = 0;
+    while ((match = VIDEO_BOX_SPLIT_RE.exec(cleanHtml)) !== null) {
+      const htmlBefore = cleanHtml.slice(lastIndex, match.index);
+      if (htmlBefore.trim()) {
+        const rendered = lang === "en" ? instantTranslateHtmlToEn(htmlBefore) : htmlBefore;
+        segments.push(
+          <div key={`prose-${segIdx++}`} dangerouslySetInnerHTML={{ __html: rendered }} />
+        );
+      }
+      const rawBox = match[1];
+      const videoId = match[2];
+      const ytUrlMatch = /data-youtube-url="([^"]+)"/i.exec(rawBox);
+      const captionRaw = extractVideoCaption(rawBox);
+      const caption =
+        captionRaw && lang === "en" ? instantTranslateBnToEn(captionRaw) : captionRaw;
+      segments.push(
+        <YouTubeVideoBox
+          key={`yt-${segIdx++}-${videoId}`}
+          urlOrId={ytUrlMatch?.[1] ?? videoId}
+          caption={caption}
+        />
+      );
+      lastIndex = match.index + rawBox.length;
+    }
+    const tailHtml = cleanHtml.slice(lastIndex);
+    if (tailHtml.trim()) {
+      const renderedTail = lang === "en" ? instantTranslateHtmlToEn(tailHtml) : tailHtml;
+      segments.push(
+        <div key={`prose-tail-${segIdx}`} dangerouslySetInnerHTML={{ __html: renderedTail }} />
+      );
+    }
+
     return (
       <div
         className="article-prose font-bengali text-[15.5px] sm:text-[17px] leading-[1.8] text-[var(--text-secondary)]"
-        onClick={(e) => {
-          const anchor = e.target instanceof Element ? e.target.closest("a") : null;
-          if (!anchor) return;
-          const href = anchor.getAttribute("href") ?? "";
-          const target = anchor.getAttribute("target");
-          if (
-            href.startsWith("/") &&
-            target !== "_blank" &&
-            !e.metaKey &&
-            !e.ctrlKey &&
-            !e.shiftKey &&
-            !e.altKey
-          ) {
-            e.preventDefault();
-            navigate(href);
-          }
-        }}
-        dangerouslySetInnerHTML={{ __html: renderedHtml }}
-      />
+        onClick={handleProseClick}
+      >
+        {segments}
+      </div>
     );
   }
 
@@ -115,6 +185,34 @@ export function MarkdownRenderer({ content }: { content: string }) {
       elements.push(<hr key={i} className="my-6 border-[var(--border-soft)]" />);
       i++;
       continue;
+    }
+
+    const standaloneYt = parseYouTubeUrl(line);
+    if (standaloneYt) {
+      elements.push(<YouTubeVideoBox key={`yt-md-${i}`} urlOrId={standaloneYt.watchUrl} />);
+      i++;
+      continue;
+    }
+
+    const standaloneImg = /^!\[([^\]\n]*)\]\(([^)\s]+)\)$/.exec(line);
+    if (standaloneImg) {
+      const safeImg = normalizePostImageSrc(standaloneImg[2]);
+      if (safeImg) {
+        const cap = standaloneImg[1].trim();
+        elements.push(
+          <figure key={`img-md-${i}`} className="article-media-figure my-5">
+            <img
+              src={safeImg}
+              alt={cap}
+              className="article-inline-image"
+              loading="lazy"
+            />
+            {cap && <figcaption>{cap}</figcaption>}
+          </figure>
+        );
+        i++;
+        continue;
+      }
     }
 
     if (line.startsWith("### ")) {

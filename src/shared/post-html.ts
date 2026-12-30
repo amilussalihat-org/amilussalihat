@@ -30,10 +30,13 @@ const ALLOWED_TAGS = new Set([
   "code",
   "div",
   "span",
+  "figure",
+  "figcaption",
+  "img",
   "a",
 ]);
 
-const VOID_TAGS = new Set(["br", "hr"]);
+const VOID_TAGS = new Set(["br", "hr", "img"]);
 
 function escapeHtml(text: string): string {
   return text
@@ -41,6 +44,132 @@ function escapeHtml(text: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+const YOUTUBE_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+
+function parseYouTubeTimeSeconds(rawTime: string | null): number {
+  if (!rawTime) return 0;
+  const trimmed = rawTime.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Math.max(0, Number.parseInt(trimmed, 10) || 0);
+  }
+  const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/i.exec(trimmed);
+  if (!match) return 0;
+  const h = Number.parseInt(match[1] ?? "0", 10) || 0;
+  const m = Number.parseInt(match[2] ?? "0", 10) || 0;
+  const s = Number.parseInt(match[3] ?? "0", 10) || 0;
+  return h * 3600 + m * 60 + s;
+}
+
+export interface ParsedYouTubeVideo {
+  videoId: string;
+  startSeconds: number;
+  watchUrl: string;
+  embedUrl: string;
+  thumbnailUrl: string;
+}
+
+/**
+ * Parses any YouTube link (watch, youtu.be, shorts, live, embed) or 11-char ID
+ * into validated watch, embed, and thumbnail URLs.
+ */
+export function parseYouTubeUrl(raw: string | null | undefined): ParsedYouTubeVideo | null {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+
+  let videoId = "";
+  let startSeconds = 0;
+
+  if (YOUTUBE_ID_RE.test(trimmed)) {
+    videoId = trimmed;
+  } else {
+    let url: URL;
+    try {
+      url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    const host = url.hostname.toLowerCase().replace(/^www\.|^m\./, "");
+
+    if (host === "youtu.be") {
+      videoId = url.pathname.replace(/^\/+/, "").split("/")[0] ?? "";
+      startSeconds = parseYouTubeTimeSeconds(url.searchParams.get("t") || url.searchParams.get("start"));
+    } else if (host === "youtube.com" || host === "youtube-nocookie.com") {
+      const pathParts = url.pathname.split("/").filter(Boolean);
+      if (url.pathname === "/watch" || url.searchParams.has("v")) {
+        videoId = url.searchParams.get("v") ?? "";
+      } else if (
+        pathParts.length >= 2 &&
+        (pathParts[0] === "embed" || pathParts[0] === "shorts" || pathParts[0] === "live" || pathParts[0] === "v")
+      ) {
+        videoId = pathParts[1] ?? "";
+      }
+      startSeconds = parseYouTubeTimeSeconds(url.searchParams.get("t") || url.searchParams.get("start"));
+    } else {
+      return null;
+    }
+  }
+
+  if (!YOUTUBE_ID_RE.test(videoId)) return null;
+  const watchUrl =
+    startSeconds > 0
+      ? `https://www.youtube.com/watch?v=${videoId}&t=${startSeconds}s`
+      : `https://www.youtube.com/watch?v=${videoId}`;
+  const embedUrl =
+    startSeconds > 0
+      ? `https://www.youtube.com/embed/${videoId}?rel=0&start=${startSeconds}`
+      : `https://www.youtube.com/embed/${videoId}?rel=0`;
+
+  return {
+    videoId,
+    startSeconds,
+    watchUrl,
+    embedUrl,
+    thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+  };
+}
+
+/**
+ * Validates image URLs (Cloudinary HTTPS, relative site paths, or HTTPS images) safely.
+ */
+export function normalizePostImageSrc(raw: string | null | undefined): string | null {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed || /\s/.test(trimmed) || /[<>"]/.test(trimmed)) return null;
+  if (/^(?:javascript|data|vbscript|file):/i.test(trimmed)) return null;
+  if (trimmed.startsWith("/")) return trimmed;
+
+  const upgraded = /^http:\/\/res\.cloudinary\.com\//i.test(trimmed)
+    ? `https://${trimmed.slice("http://".length)}`
+    : trimmed;
+
+  if (/^https:\/\//i.test(upgraded)) return upgraded;
+  if (/^http:\/\/localhost(?::\d+)?\//i.test(upgraded)) return upgraded;
+  if (/^res\.cloudinary\.com\//i.test(upgraded)) return `https://${upgraded}`;
+  return null;
+}
+
+export function isCloudinaryUrl(raw: string | null | undefined): boolean {
+  const normalized = normalizePostImageSrc(raw);
+  return Boolean(normalized && /^https:\/\/res\.cloudinary\.com\//i.test(normalized));
+}
+
+export function buildYouTubeVideoBoxHtml(youtubeUrlOrId: string, caption = ""): string {
+  const parsed = parseYouTubeUrl(youtubeUrlOrId);
+  if (!parsed) return "";
+  const cleanCaption = caption.trim();
+  const labelHtml = cleanCaption ? `${escapeHtml(cleanCaption)} — ` : "";
+  return `<div class="article-video-box" data-youtube-id="${parsed.videoId}" data-youtube-url="${escapeHtml(parsed.watchUrl)}"><p>${labelHtml}<a href="${escapeHtml(parsed.watchUrl)}" target="_blank" rel="noopener noreferrer">ইউটিউবে দেখুন / Open on YouTube</a></p></div>`;
+}
+
+export function extractFirstYouTubeFromHtml(html: string): ParsedYouTubeVideo | null {
+  if (!html) return null;
+  const attrMatch = /data-youtube-id\s*=\s*"([a-zA-Z0-9_-]{11})"/i.exec(html);
+  if (attrMatch?.[1]) {
+    return parseYouTubeUrl(attrMatch[1]);
+  }
+  return null;
 }
 
 const BARE_DOMAIN_RE =
@@ -80,7 +209,7 @@ export function normalizePostLinkHref(raw: string): string | null {
  */
 export function looksLikeHtml(input: string): boolean {
   if (!input) return false;
-  return /<(h[1-6]|p|div|ul|ol|li|blockquote|strong|b|em|i|br|hr|a|pre|code)\b[^>]*>/i.test(
+  return /<(h[1-6]|p|div|ul|ol|li|blockquote|strong|b|em|i|br|hr|a|pre|code|img|figure|figcaption)\b[^>]*>/i.test(
     input
   );
 }
@@ -91,6 +220,7 @@ export function looksLikeHtml(input: string): boolean {
 export function stripHtmlToText(input: string): string {
   if (!input) return "";
   return input
+    .replace(/<div\b[^>]*class\s*=\s*["'][^"']*article-video-box[^"']*["'][^>]*>[\s\S]*?<\/div>/gi, " ")
     .replace(STRIP_WITH_BODY_REGEX, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/gi, " ")
@@ -124,6 +254,12 @@ function convertInlineMarkdown(raw: string): string {
   // Preserve already valid inline HTML tags like <strong> or <em> if mixed
   const escaped = looksLikeHtml(raw) ? raw : escapeHtml(raw);
   return escaped
+    .replace(/!\[([^\]\n]*)\]\(([^)\s]+)\)/g, (_m, alt: string, url: string) => {
+      const normalizedImg = normalizePostImageSrc(url);
+      if (!normalizedImg) return alt;
+      const safeAlt = escapeHtml(alt.trim());
+      return `<img src="${escapeHtml(normalizedImg)}" alt="${safeAlt}" class="article-inline-image" loading="lazy">`;
+    })
     .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (_m, label: string, url: string) => {
       const normalized = normalizePostLinkHref(url);
       if (!normalized) return label;
@@ -158,6 +294,28 @@ export function markdownToHtml(md: string): string {
       blocks.push("<hr>");
       i++;
       continue;
+    }
+
+    const standaloneYouTube = parseYouTubeUrl(line);
+    if (standaloneYouTube) {
+      blocks.push(buildYouTubeVideoBoxHtml(standaloneYouTube.watchUrl));
+      i++;
+      continue;
+    }
+
+    const standaloneImgMatch = /^!\[([^\]\n]*)\]\(([^)\s]+)\)$/.exec(line);
+    if (standaloneImgMatch) {
+      const imgSrc = normalizePostImageSrc(standaloneImgMatch[2]);
+      if (imgSrc) {
+        const cap = standaloneImgMatch[1].trim();
+        blocks.push(
+          cap
+            ? `<figure class="article-media-figure"><img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(cap)}" class="article-inline-image" loading="lazy"><figcaption>${escapeHtml(cap)}</figcaption></figure>`
+            : `<figure class="article-media-figure"><img src="${escapeHtml(imgSrc)}" alt="" class="article-inline-image" loading="lazy"></figure>`
+        );
+        i++;
+        continue;
+      }
     }
 
     if (line.startsWith("### ")) {
@@ -257,9 +415,37 @@ export function sanitizePostHtml(html: string): string {
         : `<a href="${safeHref}">`;
     }
 
+    if (normalizedTag === "img") {
+      const srcMatch = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(rawAttrs || "");
+      const rawSrc = (srcMatch?.[1] ?? srcMatch?.[2] ?? srcMatch?.[3] ?? "").trim();
+      const safeSrc = normalizePostImageSrc(rawSrc);
+      if (!safeSrc) return "";
+      const altMatch = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(rawAttrs || "");
+      const altVal = escapeHtml((altMatch?.[1] ?? altMatch?.[2] ?? "").trim());
+      return `<img src="${escapeHtml(safeSrc)}" alt="${altVal}" class="article-inline-image" loading="lazy">`;
+    }
+
+    if (normalizedTag === "figure") {
+      const classMatch = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(rawAttrs || "");
+      const classList = (classMatch?.[1] ?? classMatch?.[2] ?? "").split(/\s+/);
+      if (classList.includes("article-media-figure")) {
+        return `<figure class="article-media-figure">`;
+      }
+      return "<figure>";
+    }
+
     if (normalizedTag === "div") {
       const classMatch = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(rawAttrs || "");
       const classList = (classMatch?.[1] ?? classMatch?.[2] ?? "").split(/\s+/);
+      if (classList.includes("article-video-box")) {
+        const ytIdMatch = /\bdata-youtube-id\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(rawAttrs || "");
+        const ytUrlMatch = /\bdata-youtube-url\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(rawAttrs || "");
+        const rawYt = (ytUrlMatch?.[1] ?? ytUrlMatch?.[2] ?? ytIdMatch?.[1] ?? ytIdMatch?.[2] ?? "").trim();
+        const parsedYt = parseYouTubeUrl(rawYt);
+        if (parsedYt) {
+          return `<div class="article-video-box" data-youtube-id="${parsedYt.videoId}" data-youtube-url="${escapeHtml(parsedYt.watchUrl)}">`;
+        }
+      }
       if (classList.includes("article-card-box")) {
         return `<div class="article-card-box">`;
       }
@@ -317,9 +503,15 @@ export function autoFormatCleanHtml(raw: string): string {
     .replace(/<p>\s*(<br\s*\/?>)?\s*<\/p>/gi, "")
     .replace(/>[ \t]+</g, ">\n<");
 
+  // Auto-convert bare standalone YouTube link paragraphs to playable video boxes
+  html = html.replace(/<p>\s*(https?:\/\/[^\s<]+)\s*<\/p>/gi, (full, rawUrl: string) => {
+    const parsedYt = parseYouTubeUrl(rawUrl.trim());
+    return parsedYt ? buildYouTubeVideoBoxHtml(parsedYt.watchUrl) : full;
+  });
+
   // Pretty-separate top-level blocks for clean HTML code editor view
   html = html
-    .replace(/(<\/(?:h[1-4]|p|ul|ol|blockquote|div|pre)>|<hr>)(?=<(?:h[1-4]|p|ul|ol|blockquote|div|pre|hr))/gi, "$1\n")
+    .replace(/(<\/(?:h[1-4]|p|ul|ol|blockquote|div|figure|pre)>|<hr>)(?=<(?:h[1-4]|p|ul|ol|blockquote|div|figure|pre|hr))/gi, "$1\n")
     .trim();
 
   return html;

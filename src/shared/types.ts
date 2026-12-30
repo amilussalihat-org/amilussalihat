@@ -1,7 +1,7 @@
 export type SiteLanguage = "bn" | "en";
 export type SiteTheme = "light" | "dark";
 export type RevelationPlace = "makkah" | "madinah";
-export type MemberRole = "member" | "admin";
+export type MemberRole = "member" | "author" | "admin";
 export type MembershipTier = "free" | "supporter" | "patron";
 export type MembershipStatus = "active" | "pending" | "cancelled" | "suspended";
 
@@ -108,12 +108,23 @@ export interface Article {
   category: string;
   tags?: string[];
   cover_image: string;
+  video_url?: string;
   author_name: string;
+  author_member_id?: number | null;
   reading_time_minutes: number;
   is_published: number;
   published_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface AuthorDirectoryEntry {
+  author_member_id: number | null;
+  author_name: string;
+  bio: string;
+  avatar_url: string;
+  article_count: number;
+  latest_published_at: string;
 }
 
 export interface ArticleComment {

@@ -1,9 +1,13 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { Article, ArticleComment } from "../../shared/types";
+import type { Article, ArticleComment, AuthorDirectoryEntry } from "../../shared/types";
 import { buildAutoExcerpt } from "../../shared/post-html";
 import { normalizeArticleRecord, parseArticleTags } from "../../shared/site-settings";
-import type { AppEnv } from "../lib/auth";
+import {
+  type AppEnv,
+  isEditorialRole,
+  resolveActiveMemberProfile,
+} from "../lib/auth";
 import { withEdgeCache } from "../lib/cache";
 import { getCommunityDb } from "../lib/hybrid-db";
 import {
@@ -64,16 +68,23 @@ articleRoutes.get("/articles", (c) =>
 
     let sql = `
       SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(tags, '[]') AS tags,
-             cover_image, author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
+             cover_image, COALESCE(video_url, '') AS video_url, author_name, author_member_id,
+             reading_time_minutes, is_published, published_at, created_at, updated_at
       FROM articles
       WHERE is_published = 1
     `;
     const params: Array<string | number> = [];
     const db = getCommunityDb(c);
+    const authorNameFilter = (c.req.query("author") ?? "").trim();
 
     if (category && category !== "all") {
       sql += " AND category = ?";
       params.push(category);
+    }
+
+    if (authorNameFilter) {
+      sql += ` AND lower(author_name) = lower(?)`;
+      params.push(authorNameFilter);
     }
 
     if (tag && tag !== "all") {
@@ -127,27 +138,87 @@ articleRoutes.get("/articles", (c) =>
   })
 );
 
-// GET /api/articles/:slug - Read a single published article (admins may preview unpublished drafts)
+// GET /api/authors - Public directory of published writers & contributors
+articleRoutes.get("/authors", (c) =>
+  withEdgeCache(c, 3600, async () => {
+    const db = getCommunityDb(c);
+    const authors = await db
+      .all<AuthorDirectoryEntry>(
+        `SELECT a.author_member_id AS author_member_id,
+                a.author_name AS author_name,
+                COALESCE(MAX(m.bio), '') AS bio,
+                COALESCE(MAX(m.avatar_url), '') AS avatar_url,
+                COUNT(*) AS article_count,
+                MAX(COALESCE(a.published_at, a.created_at)) AS latest_published_at
+         FROM articles a
+         LEFT JOIN members m ON m.id = a.author_member_id
+         WHERE a.is_published = 1
+         GROUP BY a.author_member_id, a.author_name
+         ORDER BY article_count DESC, latest_published_at DESC
+         LIMIT 50`
+      )
+      .catch(() =>
+        db.all<AuthorDirectoryEntry>(
+          `SELECT NULL AS author_member_id,
+                  author_name AS author_name,
+                  '' AS bio,
+                  '' AS avatar_url,
+                  COUNT(*) AS article_count,
+                  MAX(COALESCE(published_at, created_at)) AS latest_published_at
+           FROM articles
+           WHERE is_published = 1
+           GROUP BY author_name
+           ORDER BY article_count DESC, latest_published_at DESC
+           LIMIT 50`
+        )
+      );
+    return c.json({ authors });
+  })
+);
+
+// GET /api/articles/:slug - Read a single published article (admins and active authors may preview their own drafts)
 articleRoutes.get("/articles/:slug", async (c) => {
   const slug = c.req.param("slug");
   const authUser = c.get("authUser");
-  const isAdmin = authUser?.role === "admin";
 
   const loadArticle = async () => {
     const db = getCommunityDb(c);
-    const article = await db.first<Article>(
-      `SELECT * FROM articles WHERE slug = ? ${isAdmin ? "" : "AND is_published = 1"} LIMIT 1`,
-      [slug]
-    );
+    const article = await db.first<Article>("SELECT * FROM articles WHERE slug = ? LIMIT 1", [
+      slug,
+    ]);
 
     if (!article) {
+      return c.json({ error: "Article not found." }, 404);
+    }
+
+    let canViewDraft = article.is_published === 1;
+    if (!canViewDraft && authUser) {
+      let effectiveRole = authUser.role;
+      let effectiveMemberId = authUser.memberId;
+      if (!isEditorialRole(effectiveRole)) {
+        const resolved = await resolveActiveMemberProfile(db, authUser);
+        if (!resolved.revoked && resolved.user) {
+          effectiveRole = resolved.user.role;
+          effectiveMemberId = resolved.user.id;
+        }
+      }
+      canViewDraft =
+        effectiveRole === "admin" ||
+        (effectiveRole === "author" &&
+          effectiveMemberId !== null &&
+          article.author_member_id !== undefined &&
+          article.author_member_id !== null &&
+          Number(article.author_member_id) === Number(effectiveMemberId));
+    }
+
+    if (!canViewDraft) {
       return c.json({ error: "Article not found." }, 404);
     }
 
     return c.json({ article: withAutoExcerpt(article) });
   };
 
-  if (isAdmin) {
+  if (authUser) {
     setNoStoreHeaders(c);
     return loadArticle();
   }
@@ -169,12 +240,22 @@ articleRoutes.get("/articles/:slug/comments", async (c) => {
   const isAdmin = authUser?.role === "admin";
 
   const db = getCommunityDb(c);
-  const article = await db.first<{ id: number }>(
-    `SELECT id FROM articles WHERE slug = ? ${isAdmin ? "" : "AND is_published = 1"} LIMIT 1`,
+  const article = await db.first<{ id: number; is_published: number; author_member_id?: number | null }>(
+    "SELECT id, is_published, author_member_id FROM articles WHERE slug = ? LIMIT 1",
     [slug]
   );
 
-  if (!article) {
+  if (
+    !article ||
+    (article.is_published !== 1 &&
+      !isAdmin &&
+      !(
+        authUser?.memberId !== null &&
+        article.author_member_id !== undefined &&
+        article.author_member_id !== null &&
+        Number(article.author_member_id) === Number(authUser?.memberId)
+      ))
+  ) {
     return c.json({ error: "Article not found." }, 404);
   }
 

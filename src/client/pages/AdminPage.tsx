@@ -50,6 +50,7 @@ import { isEditorialTranslationSlug } from "../../shared/quran-search";
 import { DEFAULT_SOCIAL_LINKS, parseArticleTags } from "../../shared/site-settings";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { AdminPageCopyEditor } from "../components/AdminPageCopyEditor";
+import { ArticleMediaInputs } from "../components/ArticleMediaInputs";
 import { RichTextEditor } from "../components/RichTextEditor";
 import { useApp } from "../context/AppContext";
 import { apiFetch, clearClientApiCache } from "../lib/api";
@@ -213,6 +214,8 @@ export function AdminPage() {
     title_bn: "",
     category: "Quranic Reflections",
     tags: [] as string[],
+    cover_image: "",
+    video_url: "",
     author_name: "আমিলুস সালিহাত সম্পাদকীয়",
     excerpt: "",
     content: "",
@@ -230,6 +233,7 @@ export function AdminPage() {
   // Community (Subscribers & Members)
   const [subscribers, setSubscribers] = useState<Subscriber[]>([]);
   const [members, setMembers] = useState<MemberProfile[]>([]);
+  const [memberUpdateToast, setMemberUpdateToast] = useState<string | null>(null);
 
   // Welfare (Funds, Activities, Donations, Volunteers)
   const [funds, setFunds] = useState<DonationFund[]>([]);
@@ -439,6 +443,8 @@ export function AdminPage() {
       title_bn: art.title_bn || art.title,
       category: art.category,
       tags: parseArticleTags(art.tags),
+      cover_image: art.cover_image || "",
+      video_url: art.video_url || "",
       author_name: art.author_name,
       excerpt: existingExcerpt || autoExcerpt,
       content: cleanHtml,
@@ -461,6 +467,8 @@ export function AdminPage() {
       title_bn: "",
       category: availableCategories[0] || "Quranic Reflections",
       tags: [],
+      cover_image: "",
+      video_url: "",
       author_name: "আমিলুস সালিহাত সম্পাদকীয়",
       excerpt: "",
       content: "",
@@ -987,6 +995,18 @@ export function AdminPage() {
       body: JSON.stringify(patch),
     });
     await loadCommunity();
+    if (patch.role === "author") {
+      setMemberUpdateToast(
+        t(
+          "সদস্যকে লেখক (Author) প্রিভিলিজ দেয়া হয়েছে — তিনি এখন /author প্যানেল থেকে পোস্ট দিতে পারবেন।",
+          "Member granted Author privilege — they can now publish posts from /author."
+        )
+      );
+    } else if (patch.role) {
+      setMemberUpdateToast(
+        t("সদস্যের ভূমিকা আপডেট করা হয়েছে।", "Member role updated.")
+      );
+    }
   }
 
   async function handleGenerateMemberResetLink(memberId: number) {
@@ -2622,6 +2642,14 @@ export function AdminPage() {
                 </div>
               </div>
 
+              {/* Cloudinary Photo & Featured YouTube Video */}
+              <ArticleMediaInputs
+                coverImage={articleForm.cover_image}
+                videoUrl={articleForm.video_url}
+                onChangeCoverImage={(cover_image) => setArticleForm({ ...articleForm, cover_image })}
+                onChangeVideoUrl={(video_url) => setArticleForm({ ...articleForm, video_url })}
+              />
+
               <div>
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                   <label className="font-bengali block text-xs font-semibold">
@@ -2670,7 +2698,10 @@ export function AdminPage() {
                   )}
                 </label>
                 {previewMarkdown ? (
-                  <div className="min-h-[340px] rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-6">
+                  <div className="min-h-[340px] rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-6 space-y-4">
+                    {articleForm.video_url && (
+                      <MarkdownRenderer content={articleForm.video_url} />
+                    )}
                     <MarkdownRenderer content={articleForm.content} />
                   </div>
                 ) : (
@@ -2847,9 +2878,37 @@ export function AdminPage() {
           </div>
 
           <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 space-y-4">
-            <h2 className="font-bengali text-lg font-bold">
-              {t("নিবন্ধিত সদস্যবৃন্দ", "Registered Members")} ({localizeDigits(members.length, lang)})
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-bengali text-lg font-bold">
+                {t("নিবন্ধিত সদস্যবৃন্দ", "Registered Members")} ({localizeDigits(members.length, lang)})
+              </h2>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full border border-emerald-700/25 bg-emerald-700/10 px-2.5 py-0.5 font-semibold text-emerald-800 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA]">
+                  {t("লেখক (Author):", "Authors:")}{" "}
+                  {localizeDigits(members.filter((m) => m.role === "author").length, lang)}
+                </span>
+                <span className="rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2.5 py-0.5 font-semibold text-[var(--text-secondary)]">
+                  {t("অ্যাডমিন:", "Admins:")}{" "}
+                  {localizeDigits(members.filter((m) => m.role === "admin").length, lang)}
+                </span>
+              </div>
+            </div>
+            {memberUpdateToast && (
+              <div
+                role="status"
+                data-testid="admin-member-role-status"
+                className="flex items-center justify-between gap-2 rounded-xl border border-emerald-700/25 bg-emerald-700/10 px-3 py-2 text-xs font-semibold text-emerald-800 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]"
+              >
+                <span>✓ {memberUpdateToast}</span>
+                <button
+                  type="button"
+                  onClick={() => setMemberUpdateToast(null)}
+                  className="cursor-pointer opacity-75 hover:opacity-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
             {memberResetLinkInfo && (
               <div className="rounded-xl border border-emerald-600/30 bg-emerald-700/10 p-3.5 space-y-2 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2915,6 +2974,7 @@ export function AdminPage() {
                       <td className="py-2.5 pr-4">
                         <select
                           value={m.role}
+                          data-testid={`member-role-select-${m.id ?? m.email}`}
                           onChange={(e) =>
                             m.id &&
                             void handleMemberUpdate(m.id, {
@@ -2924,6 +2984,7 @@ export function AdminPage() {
                           className="rounded border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-1"
                         >
                           <option value="member">{t("সদস্য (member)", "member")}</option>
+                          <option value="author">{t("লেখক (author)", "author")}</option>
                           <option value="admin">{t("অ্যাডমিন (admin)", "admin")}</option>
                         </select>
                       </td>

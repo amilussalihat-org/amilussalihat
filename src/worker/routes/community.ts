@@ -315,13 +315,13 @@ communityRoutes.post("/auth/login", async (c) => {
     }
   }
 
-  // 2. Check community members table (supports both 'member' and 'admin' roles)
+  // 2. Check community members table (supports 'member', 'author', and 'admin' roles)
   const memberRow = await db.first<{
     id: number;
     email: string;
     full_name: string;
     password_hash: string;
-    role: "member" | "admin";
+    role: "member" | "author" | "admin";
     membership_status: string;
   }>(
     `SELECT id, email, full_name, password_hash, role, membership_status
@@ -421,7 +421,7 @@ communityRoutes.get("/site-settings/public", (c) =>
   )
 );
 
-// GET /api/auth/me - Return current authenticated member/admin or null
+// GET /api/auth/me - Return current authenticated member/author/admin or null
 communityRoutes.get("/auth/me", async (c) => {
   setNoStoreAuthHeaders(c);
   const authUser = c.get("authUser");
@@ -433,6 +433,14 @@ communityRoutes.get("/auth/me", async (c) => {
   if (resolved.revoked) {
     clearSessionCookie(c);
     return c.json({ user: null });
+  }
+  if (resolved.user && resolved.user.id !== null && resolved.user.role !== authUser.role) {
+    await createSession(c, {
+      memberId: resolved.user.id,
+      email: resolved.user.email,
+      fullName: resolved.user.full_name,
+      role: resolved.user.role,
+    });
   }
   return c.json({ user: resolved.user });
 });

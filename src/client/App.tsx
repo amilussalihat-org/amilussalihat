@@ -15,6 +15,9 @@ const ActivitiesPage = lazy(() =>
 const AdminPage = lazy(() =>
   import("./pages/AdminPage").then((m) => ({ default: m.AdminPage }))
 );
+const AuthorPage = lazy(() =>
+  import("./pages/AuthorPage").then((m) => ({ default: m.AuthorPage }))
+);
 const ArticleDetailPage = lazy(() =>
   import("./pages/ArticleDetailPage").then((m) => ({ default: m.ArticleDetailPage }))
 );
@@ -103,6 +106,8 @@ export function AppShellContent() {
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/articles" element={<ArticlesPage />} />
               <Route path="/articles/:slug" element={<ArticleDetailPage />} />
+              <Route path="/author" element={<AuthorPage />} />
+              <Route path="/authors" element={<Navigate to="/author" replace />} />
               <Route path="/admin" element={<AdminPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

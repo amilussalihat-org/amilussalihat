@@ -9,6 +9,7 @@ import {
   LogIn,
   Minus,
   Moon,
+  PenTool,
   Plus,
   ShieldCheck,
   Sun,
@@ -88,6 +89,18 @@ export function MobileHeaderSheets({
                   { to: "/donate", icon: HeartHandshake, bn: "অনুদান ও তহবিল", en: "Donate & Funds" },
                   { to: "/get-involved", icon: Users, bn: "যুক্ত হোন ও সদস্যপদ", en: "Membership & Get Involved" },
                   { to: "/articles", icon: FileText, bn: "প্রবন্ধ ও দাওয়াহ", en: "Articles & Da'wah" },
+                  {
+                    to: "/author",
+                    icon: PenTool,
+                    bn:
+                      user?.role === "author" || user?.role === "admin"
+                        ? "লেখক প্যানেল (পোস্ট লিখুন)"
+                        : "লেখক ও লেখকবৃন্দ",
+                    en:
+                      user?.role === "author" || user?.role === "admin"
+                        ? "Author Studio (Write Post)"
+                        : "Authors & Writers",
+                  },
                   ...(user?.role === "admin"
                     ? [{ to: "/admin", icon: ShieldCheck, bn: "অ্যাডমিন প্যানেল", en: "Admin Panel" }]
                     : []),
