@@ -1346,12 +1346,20 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(res.rootSummary.items[0].matchedPositions).toEqual([3, 4]);
     expect(res.rootSummary.items[1].matchedPositions).toEqual([1, 2]);
 
-    // GTAF Root search works with joined/spaced Arabic, Bangla meaning (including NFD য+় vs য়), & Arabic alphabet letter
+    // GTAF Root search works with joined/spaced Arabic, ordered multi-letter Arabic pad input, phonetic Latin consonants, Bangla meaning (including NFD য+় vs য়), & Arabic alphabet letter
     expect(searchRoots(dataset, "رحم")[0].cleanRoot).toBe("رحم");
     expect(searchRoots(dataset, "ر ح م")[0].cleanRoot).toBe("رحم");
+    expect(searchRoots(dataset, "ر ح")[0].cleanRoot).toBe("رحم");
+    expect(searchRoots(dataset, "ر م")[0].cleanRoot).toBe("رحم");
+    expect(searchRoots(dataset, "rhm")[0].cleanRoot).toBe("رحم");
+    expect(searchRoots(dataset, "r h m")[0].cleanRoot).toBe("رحم");
+    expect(searchRoots(dataset, "rahm")[0].cleanRoot).toBe("رحم");
+    expect(searchRoots(dataset, "Merciful")[0].cleanRoot).toBe("رحم");
+    expect(searchRoots(dataset, "alh")[0].cleanRoot).toBe("اله");
     expect(searchRoots(dataset, "দয়া")[0].cleanRoot).toBe("رحم");
     expect(searchRoots(dataset, "দ\u09AF\u09BCা")[0].cleanRoot).toBe("رحم");
     expect(searchRoots(dataset, "", "ر").map((r) => r.cleanRoot)).toEqual(["رحم"]);
+    expect(searchRoots(dataset, "ا ل ه")[0].cleanRoot).toBe("اله");
 
     // Filtering within a root narrows cleanly by derived base word (lemma)
     const rootFiltered = getRootDetail(dataset, 2, 3);

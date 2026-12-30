@@ -206,6 +206,92 @@ export function grammarBnToEn(grammarBn: string): string {
   return clean;
 }
 
+function foldArabicAlif(text: string): string {
+  return String(text || "").replace(/[أإآٱءؤئ]/g, "ا");
+}
+
+const ARABIC_ROOT_PHONEMES: Record<string, readonly string[]> = {
+  ا: ["a", "e", "i", "o", "u"],
+  ب: ["b"],
+  ت: ["t"],
+  ث: ["th", "s", "t"],
+  ج: ["j", "g"],
+  ح: ["h", "7"],
+  خ: ["kh", "k", "x", "5"],
+  د: ["d"],
+  ذ: ["dh", "th", "z", "d"],
+  ر: ["r"],
+  ز: ["z", "j"],
+  س: ["s", "c"],
+  ش: ["sh", "s"],
+  ص: ["s", "c"],
+  ض: ["d", "z", "dh"],
+  ط: ["t"],
+  ظ: ["z", "zh", "dh"],
+  ع: ["a", "e", "i", "o", "u", "3"],
+  غ: ["gh", "g"],
+  ف: ["f", "ph"],
+  ق: ["q", "k"],
+  ك: ["k", "c", "q"],
+  ل: ["l"],
+  م: ["m"],
+  ن: ["n"],
+  ه: ["h", "a"],
+  و: ["w", "u", "o", "v"],
+  ي: ["y", "i", "e"],
+};
+
+function matchesArabicPhoneticRoot(
+  cleanRoot: string,
+  qLatin: string,
+  allowOptionalVowel: boolean
+): boolean {
+  const foldedRoot = foldArabicAlif(cleanRoot);
+  if (!foldedRoot || !qLatin) return false;
+
+  const matchFrom = (rIdx: number, qIdx: number): boolean => {
+    if (rIdx === foldedRoot.length) {
+      if (qIdx === qLatin.length) return true;
+      if (allowOptionalVowel && qIdx + 1 === qLatin.length && /[aeiou]/.test(qLatin[qIdx])) {
+        return true;
+      }
+      return false;
+    }
+
+    const phonemes = ARABIC_ROOT_PHONEMES[foldedRoot[rIdx]] || [];
+    for (const p of phonemes) {
+      if (qLatin.startsWith(p, qIdx) && matchFrom(rIdx + 1, qIdx + p.length)) {
+        return true;
+      }
+    }
+
+    if (
+      allowOptionalVowel &&
+      qIdx < qLatin.length &&
+      /[aeiou]/.test(qLatin[qIdx])
+    ) {
+      const nextIdx = qIdx + 1;
+      for (const p of phonemes) {
+        if (qLatin.startsWith(p, nextIdx) && matchFrom(rIdx + 1, nextIdx + p.length)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  };
+
+  return matchFrom(0, 0);
+}
+
+function isOrderedSubsequence(needle: string, haystack: string): boolean {
+  let ni = 0;
+  for (let hi = 0; hi < haystack.length && ni < needle.length; hi++) {
+    if (haystack[hi] === needle[ni]) ni++;
+  }
+  return ni === needle.length;
+}
+
 /** Normalizes Latin transliteration (strips macrons/dots like ā/ḥ/ṣ -> a/h/s) */
 export function normalizeTranslitForSearch(text: string): string {
   return String(text || "")
@@ -299,7 +385,7 @@ export function compileConcordanceIndex(dataset: ConcordanceDataset): CompiledCo
 
   for (let rId = 0; rId < dataset.r.length; rId++) {
     const [cleanRoot, formattedRoot, meaningsBn] = dataset.r[rId];
-    const firstChar = cleanRoot.charAt(0);
+    const firstChar = foldArabicAlif(cleanRoot.charAt(0));
     if (firstChar) {
       let arr = rootsByLetter.get(firstChar);
       if (!arr) {
@@ -508,13 +594,14 @@ export function searchRoots(
   const idx = compileConcordanceIndex(dataset);
   const qRaw = normalizeBengaliAndUnicodeSearch(String(rawQuery || ""));
   const qArabic = cleanArabicForConcordance(qRaw);
-  const qArabicFolded = qArabic.replace(/[ءؤئ]/g, "ا");
+  const qArabicFolded = foldArabicAlif(qArabic);
   const qLatin = normalizeTranslitForSearch(qRaw);
   const qLower = foldLatinSearchDiacritics(qRaw).toLowerCase();
+  const isPureLatinRootQuery = qLatin.length >= 2 && /^[a-z0-9'\-\s`ʿʾ]+$/i.test(qRaw);
 
   let candidateIds: number[];
   if (letterFilter) {
-    const cleanLetter = cleanArabicForConcordance(letterFilter).replace(/[ءؤئ]/g, "ا").charAt(0);
+    const cleanLetter = foldArabicAlif(cleanArabicForConcordance(letterFilter)).charAt(0);
     candidateIds = idx.rootsByLetter.get(cleanLetter) || [];
   } else if (!qRaw) {
     candidateIds = dataset.r
@@ -533,18 +620,29 @@ export function searchRoots(
     }
 
     let score = 0;
-    if (qArabic && (cleanRoot === qArabic || (qArabicFolded && cleanRoot === qArabicFolded))) {
+    const cleanFolded = foldArabicAlif(cleanRoot);
+    if (qArabic && (cleanRoot === qArabic || (qArabicFolded && cleanFolded === qArabicFolded))) {
       score = 1_000_000 + idx.rootOcc[rId].length;
     } else if (
       qArabic &&
-      (cleanRoot.startsWith(qArabic) || (qArabicFolded && cleanRoot.startsWith(qArabicFolded)))
+      (cleanRoot.startsWith(qArabic) || (qArabicFolded && cleanFolded.startsWith(qArabicFolded)))
     ) {
       score = 500_000 + idx.rootOcc[rId].length;
     } else if (
       qArabic &&
-      (cleanRoot.includes(qArabic) || (qArabicFolded && cleanRoot.includes(qArabicFolded)))
+      (cleanRoot.includes(qArabic) || (qArabicFolded && cleanFolded.includes(qArabicFolded)))
     ) {
       score = 200_000 + idx.rootOcc[rId].length;
+    } else if (
+      qArabicFolded.length >= 2 &&
+      isOrderedSubsequence(qArabicFolded, cleanFolded)
+    ) {
+      score = 140_000 + idx.rootOcc[rId].length;
+    } else if (
+      isPureLatinRootQuery &&
+      matchesArabicPhoneticRoot(cleanRoot, qLatin, false)
+    ) {
+      score = 180_000 + idx.rootOcc[rId].length;
     } else {
       const searchHay = idx.rootSearchText[rId];
       if (
@@ -552,11 +650,21 @@ export function searchRoots(
         (qLatin.length >= 2 && searchHay.includes(qLatin)) ||
         (qRaw && formattedRoot.includes(qRaw))
       ) {
-        score = 50_000 + idx.rootOcc[rId].length;
+        score = 90_000 + idx.rootOcc[rId].length;
       }
     }
 
     if (score > 0) scored.push({ id: rId, score });
+  }
+
+  // Fallback for vowel-included English phonetic root typing (e.g., "rahm", "shukr", "qalam")
+  if (scored.length === 0 && !qArabic && isPureLatinRootQuery && qLatin.length >= 3) {
+    for (const rId of candidateIds) {
+      const [cleanRoot] = dataset.r[rId];
+      if (matchesArabicPhoneticRoot(cleanRoot, qLatin, true)) {
+        scored.push({ id: rId, score: 35_000 + idx.rootOcc[rId].length });
+      }
+    }
   }
 
   scored.sort((a, b) => b.score - a.score);
@@ -623,7 +731,7 @@ export function searchLemmasAndWords(
   const idx = compileConcordanceIndex(dataset);
   const qRaw = normalizeBengaliAndUnicodeSearch(String(rawQuery || ""));
   const qArabic = cleanArabicForConcordance(qRaw);
-  const qArabicFolded = qArabic.replace(/[ءؤئ]/g, "ا");
+  const qArabicFolded = foldArabicAlif(qArabic);
   const qArabicBare = qArabic.startsWith("ال") && qArabic.length > 3 ? qArabic.slice(2) : qArabic;
   const qLatin = normalizeTranslitForSearch(qRaw);
   const qLower = foldLatinSearchDiacritics(qRaw).toLowerCase();
@@ -638,7 +746,7 @@ export function searchLemmasAndWords(
         continue;
       }
       let score = 0;
-      const cleanFolded = cleanLemma.replace(/[ءؤئ]/g, "ا");
+      const cleanFolded = foldArabicAlif(cleanLemma);
       if (
         qArabic &&
         (cleanLemma === qArabic ||
@@ -703,7 +811,7 @@ export function searchLemmasAndWords(
       continue;
     }
     let score = 0;
-    const cleanFolded = cleanWord.replace(/[ءؤئ]/g, "ا");
+    const cleanFolded = foldArabicAlif(cleanWord);
     if (qArabic && (cleanWord === qArabic || (qArabicFolded && cleanFolded === qArabicFolded))) {
       score = 1_000_000 + count;
     } else if (

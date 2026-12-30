@@ -5,8 +5,10 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Delete,
   Filter,
   GitBranch,
+  Keyboard,
   Layers,
   Loader2,
   Search,
@@ -115,7 +117,9 @@ export function WordConcordanceModal({
   const [browseOpen, setBrowseOpen] = useState<boolean>(!selectedWord);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [letterFilter, setLetterFilter] = useState<string>("");
+  const [arabicPadOpen, setArabicPadOpen] = useState<boolean>(true);
   const modalBodyRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Interactive overrides when searching or drilling down
   const [manualRootId, setManualRootId] = useState<number | null>(null);
@@ -159,6 +163,18 @@ export function WordConcordanceModal({
       setActiveTab(initialTab);
     }
   }, [modalVisible, selectedWord, initialTab]);
+
+  // Auto-focus search input on Desktop when search panel opens so physical keyboard typing works immediately
+  useEffect(() => {
+    if (!modalVisible || !browseOpen || !dataset) return;
+    if (typeof window === "undefined") return;
+    const isDesktop = window.matchMedia?.("(min-width: 640px)")?.matches ?? true;
+    if (!isDesktop) return;
+    const timer = window.setTimeout(() => {
+      searchInputRef.current?.focus({ preventScroll: true });
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [modalVisible, browseOpen, dataset, activeTab]);
 
   // Load static concordance dataset once into browser RAM (0 D1 reads)
   useEffect(() => {
@@ -496,6 +512,11 @@ export function WordConcordanceModal({
     };
   }, [modalVisible, visibleItems, translationsByKey]);
 
+  const activeArabicLetters = useMemo(() => {
+    const clean = cleanArabicForConcordance(searchQuery).replace(/[أإآٱءؤئ]/g, "ا");
+    return new Set(Array.from(clean));
+  }, [searchQuery]);
+
   if (!modalVisible) return null;
 
   const goToAyah = (surahNum: number, ayahNum: number) => {
@@ -543,6 +564,35 @@ export function WordConcordanceModal({
     scrollModalTop();
   };
 
+  const handleArabicKeyPress = (letter: string) => {
+    setLetterFilter("");
+    setSearchQuery((prev) => {
+      const trimmed = prev.trim();
+      if (activeTab === "root") {
+        const existingLetters = cleanArabicForConcordance(trimmed);
+        if (!existingLetters) return letter;
+        return `${Array.from(existingLetters).join(" ")} ${letter}`;
+      }
+      const existingArabic = prev.replace(/[^\u0600-\u06FF\s]/g, "");
+      return `${existingArabic}${letter}`;
+    });
+  };
+
+  const handleSearchBackspace = () => {
+    if (letterFilter) {
+      setLetterFilter("");
+      return;
+    }
+    setSearchQuery((prev) => {
+      if (!prev) return "";
+      const trimmedEnd = prev.replace(/\s+$/, "");
+      if (!trimmedEnd) return "";
+      const chars = Array.from(trimmedEnd);
+      chars.pop();
+      return chars.join("").replace(/\s+$/, "");
+    });
+  };
+
   const formatSurahOptionLabel = (surahNumber: number, count: number) => {
     const s = surahsMap.get(surahNumber);
     const numStr = localizeDigits(surahNumber, lang);
@@ -554,7 +604,7 @@ export function WordConcordanceModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2 sm:p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 p-1.5 sm:p-4 backdrop-blur-xs"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -562,22 +612,25 @@ export function WordConcordanceModal({
       data-testid="word-concordance-modal"
     >
       <div
-        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] shadow-2xl"
+        className="flex h-[94dvh] sm:h-auto sm:max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl sm:rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Modal Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--border-soft)] px-4 py-3.5 sm:px-6">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <Sparkles className="h-4 w-4 text-emerald-700 dark:text-[#E0CEBA]" />
-              <h2 className="font-bengali text-base sm:text-lg font-bold text-[var(--text-primary)]">
-                {t("রুট ও মূল শব্দ অনুসন্ধান (Al-Quran Explorer)", "Root & Base Word Explorer")}
+        <div className="shrink-0 flex items-start justify-between gap-2.5 border-b border-[var(--border-soft)] px-3.5 py-2.5 sm:px-6 sm:py-3.5">
+          <div className="min-w-0 space-y-0.5 sm:space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <Sparkles className="h-4 w-4 text-emerald-700 dark:text-[#E0CEBA] shrink-0" />
+              <h2 className="font-bengali text-sm sm:text-lg font-bold text-[var(--text-primary)] truncate">
+                {t("রুট ও মূল শব্দ অনুসন্ধান", "Root & Base Word Explorer")}
+                <span className="hidden sm:inline font-normal">
+                  {t(" (Al-Quran Explorer)", "")}
+                </span>
               </h2>
-              <span className="rounded-full border border-emerald-700/20 bg-emerald-700/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA]">
+              <span className="hidden sm:inline-flex rounded-full border border-emerald-700/20 bg-emerald-700/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA]">
                 {t("১,৬৪২ রুট • ৫,০৩৬ মূল শব্দ", "1,642 Roots • 5,036 Lemmas")}
               </span>
             </div>
-            <p className="font-bengali text-xs text-[var(--text-secondary)]">
+            <p className={`${browseOpen ? "hidden sm:block" : "block"} font-bengali text-[11px] sm:text-xs text-[var(--text-secondary)]`}>
               {t(
                 "আরবি রুট (রুট-ভিত্তিক রূপান্তর), মূল শব্দ (লেম্মা) বা অর্থ দিয়ে পুরো কুরআনের আয়াত ও শব্দ বিশ্লেষণ খুঁজুন।",
                 "Search all 6,236 Quran verses by Arabic root + derived forms, base word (lemma), transliteration, or meaning."
@@ -620,8 +673,8 @@ export function WordConcordanceModal({
           </div>
         </div>
 
-        {/* 3-Mode GTAF Tab Switcher */}
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/40 px-4 py-2.5 sm:px-6">
+        {/* 3-Mode GTAF Tab Switcher (Single-row compact on mobile so Search Input stays high & visible) */}
+        <div className="shrink-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/40 px-3 py-1.5 sm:px-6 sm:py-2.5">
           <button
             type="button"
             onClick={() => {
@@ -631,14 +684,17 @@ export function WordConcordanceModal({
               if (effectiveRootId === null || effectiveRootId < 0) setBrowseOpen(true);
             }}
             data-testid="concordance-tab-root"
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+            className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${
               activeTab === "root"
                 ? "btn-logo shadow-xs"
                 : "border border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
             <GitBranch className="h-3.5 w-3.5" />
-            <span className="font-bengali">{t("রুট অনুযায়ী (By Root)", "By Root")}</span>
+            <span className="font-bengali">
+              <span className="sm:hidden">{t("রুট (Root)", "By Root")}</span>
+              <span className="hidden sm:inline">{t("রুট অনুযায়ী (By Root)", "By Root")}</span>
+            </span>
           </button>
 
           <button
@@ -650,7 +706,7 @@ export function WordConcordanceModal({
               if (effectiveLemmaId === null || effectiveLemmaId < 0) setBrowseOpen(true);
             }}
             data-testid="concordance-tab-lemma"
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+            className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${
               activeTab === "lemma"
                 ? "btn-logo shadow-xs"
                 : "border border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -658,7 +714,10 @@ export function WordConcordanceModal({
           >
             <Layers className="h-3.5 w-3.5" />
             <span className="font-bengali">
-              {t("মূল শব্দ / লেম্মা (Base Word)", "Base Word (Lemma)")}
+              <span className="sm:hidden">{t("মূল শব্দ", "Base Word")}</span>
+              <span className="hidden sm:inline">
+                {t("মূল শব্দ / লেম্মা (Base Word)", "Base Word (Lemma)")}
+              </span>
             </span>
           </button>
 
@@ -671,21 +730,24 @@ export function WordConcordanceModal({
               if (!activeExactWordView) setBrowseOpen(true);
             }}
             data-testid="concordance-tab-word"
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+            className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${
               activeTab === "word"
                 ? "btn-logo shadow-xs"
                 : "border border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
             <Tag className="h-3.5 w-3.5" />
-            <span className="font-bengali">{t("হুবহু শব্দ (Exact Word)", "Exact Word")}</span>
+            <span className="font-bengali">
+              <span className="sm:hidden">{t("হুবহু শব্দ", "Exact Word")}</span>
+              <span className="hidden sm:inline">{t("হুবহু শব্দ (Exact Word)", "Exact Word")}</span>
+            </span>
           </button>
 
           {selectedWord?.audioUrl && onPlayWordAudio && (
             <button
               type="button"
               onClick={() => onPlayWordAudio(selectedWord.audioUrl!)}
-              className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-emerald-700/25 bg-emerald-700/10 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-700/20 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
+              className="ml-auto shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-emerald-700/25 bg-emerald-700/10 px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-emerald-800 hover:bg-emerald-700/20 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
             >
               <Volume2 className="h-3.5 w-3.5" />
               <span className="font-bengali">{t("উচ্চারণ শুনুন", "Pronounce")}</span>
@@ -693,8 +755,92 @@ export function WordConcordanceModal({
           )}
         </div>
 
+        {/* Pinned Search Input Bar (Always stays visible above scrollable list even when mobile keyboard opens!) */}
+        {browseOpen && dataset && !loadingDataset && !datasetError && (
+          <div className="shrink-0 border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/75 px-3 py-2 sm:px-6 sm:py-3">
+            <div className="relative flex items-center gap-1 rounded-xl border border-emerald-700/30 bg-[var(--bg-surface)] px-2.5 py-0.5 shadow-xs focus-within:border-emerald-700 focus-within:ring-2 focus-within:ring-emerald-700/15 dark:border-[#E0CEBA]/35 dark:focus-within:border-[#E0CEBA]">
+              <Search className="h-4 w-4 text-emerald-700 dark:text-[#E0CEBA] shrink-0" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                inputMode="search"
+                enterKeyHint="search"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                dir="auto"
+                value={searchQuery}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSearchQuery(val);
+                  if (val.trim() && letterFilter) {
+                    setLetterFilter("");
+                  }
+                }}
+                placeholder={
+                  activeTab === "root"
+                    ? t(
+                        "আরবি রুট (رحم / ر ح م), ইংরেজি (rhm, mercy) বা বাংলা (দয়া)...",
+                        "Type root (رحم, rhm), meaning (mercy, দয়া)..."
+                      )
+                    : t(
+                        "আরবি শব্দ (الله), উচ্চারণ (rahman) বা অর্থ (দয়াময়)...",
+                        "Search Arabic word (الله), translit (rahman), or meaning..."
+                      )
+                }
+                className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 focus:outline-none"
+                data-testid="concordance-search-input"
+              />
+              {(searchQuery || letterFilter) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleSearchBackspace}
+                    data-testid="concordance-search-backspace"
+                    title={t("শেষ অক্ষর মুছুন", "Backspace")}
+                    aria-label={t("শেষ অক্ষর মুছুন", "Backspace")}
+                    className="rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10 cursor-pointer shrink-0"
+                  >
+                    <Delete className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setLetterFilter("");
+                    }}
+                    title={t("সার্চ ও ফিল্টার মুছুন", "Clear search and filter")}
+                    aria-label={t("সার্চ ও ফিল্টার মুছুন", "Clear search and filter")}
+                    className="rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-black/5 hover:text-red-600 dark:hover:bg-white/10 cursor-pointer shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setArabicPadOpen((v) => !v)}
+                data-testid="concordance-toggle-keypad"
+                aria-expanded={arabicPadOpen}
+                title={t("আরবি কি-বোর্ড চালু/বন্ধ করুন", "Toggle on-screen Arabic keypad")}
+                className={`ml-0.5 inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                  arabicPadOpen
+                    ? "border-emerald-700/35 bg-emerald-700/10 text-emerald-800 dark:border-[#E0CEBA]/40 dark:bg-white/15 dark:text-[#E0CEBA]"
+                    : "border-[var(--border-soft)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Keyboard className="h-3.5 w-3.5" />
+                <span className="font-bengali hidden sm:inline">
+                  {t("আরবি হরফ", "Arabic Keys")}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Scrollable Content Body */}
-        <div ref={modalBodyRef} className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-4">
+        <div ref={modalBodyRef} className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 sm:px-6 sm:py-4 space-y-4">
           {loadingDataset ? (
             <div className="flex flex-col items-center justify-center py-16 gap-3 text-sm text-[var(--text-secondary)]">
               <Loader2 className="h-7 w-7 animate-spin text-emerald-700 dark:text-[#E0CEBA]" />
@@ -711,53 +857,12 @@ export function WordConcordanceModal({
             </div>
           ) : (
             <>
-              {/* Direct Search & GTAF 28-Letter Arabic Root Index Panel */}
+              {/* On-Screen Arabic Keyboard, Examples & Live Search Results Panel */}
               {browseOpen && dataset && (
                 <div
-                  className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/55 p-3.5 sm:p-4 space-y-3"
+                  className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-subtle)]/55 p-3 sm:p-4 space-y-3"
                   data-testid="concordance-search-panel"
                 >
-                  <div className="relative flex items-center rounded-xl border border-emerald-700/25 bg-[var(--bg-surface)] px-3 py-1 shadow-xs dark:border-[#E0CEBA]/30">
-                    <Search className="h-4 w-4 text-emerald-700 dark:text-[#E0CEBA] shrink-0" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSearchQuery(val);
-                        if (val.trim() && letterFilter) {
-                          setLetterFilter("");
-                        }
-                      }}
-                      placeholder={
-                        activeTab === "root"
-                          ? t(
-                              "আরবি রুট লিখুন (যেমন: رحم বা ر ح م) অথবা অর্থ (দয়া, ক্ষমা, mercy)...",
-                              "Search Arabic root (e.g., رحم or ر ح م) or meaning (mercy, দয়া)..."
-                            )
-                          : t(
-                              "মূল/আরবি শব্দ (যেমন: الله, كتاب), উচ্চারণ (rahman), বা অর্থ (দয়াময়, book)...",
-                              "Search Arabic word (الله, كتاب), transliteration (rahman), or meaning..."
-                            )
-                      }
-                      className="w-full bg-transparent px-2.5 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 focus:outline-none"
-                      data-testid="concordance-search-input"
-                    />
-                    {(searchQuery || letterFilter) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSearchQuery("");
-                          setLetterFilter("");
-                        }}
-                        aria-label={t("সার্চ ও ফিল্টার মুছুন", "Clear search and filter")}
-                        className="rounded-lg px-2 py-1 text-xs text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-
                   {/* Quick Clickable Example Chips */}
                   {!searchQuery && !letterFilter && (
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -781,39 +886,57 @@ export function WordConcordanceModal({
                     </div>
                   )}
 
-                  {/* 28 Arabic Letter Root Index Strip (By Root mode) */}
-                  {activeTab === "root" && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                  {/* 28 Arabic Letter Virtual Keyboard (Tap letters in sequence to type into the Search bar!) */}
+                  {arabicPadOpen && (
+                    <div className="space-y-1.5" data-testid="concordance-arabic-keypad">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
                         <span className="font-bengali font-semibold">
-                          {t(
-                            "আরবি বর্ণমালা অনুযায়ী রুট ব্রাউজ করুন (২৮ হরফ):",
-                            "Browse Roots by Arabic Alphabet:"
-                          )}
+                          {activeTab === "root"
+                            ? t(
+                                "আরবি হরফ ট্যাপ করে সার্চে রুট লিখুন (২৮ হরফ):",
+                                "Tap Arabic letters to type root in Search (28 letters):"
+                              )
+                            : t(
+                                "আরবি হরফ ট্যাপ করে সার্চে শব্দ লিখুন (২৮ হরফ):",
+                                "Tap Arabic letters to type word in Search (28 letters):"
+                              )}
                         </span>
-                        {letterFilter && (
-                          <button
-                            type="button"
-                            onClick={() => setLetterFilter("")}
-                            className="text-emerald-700 dark:text-[#E0CEBA] font-semibold hover:underline cursor-pointer"
-                          >
-                            {t("সকল হরফ দেখান", "Show All Letters")}
-                          </button>
-                        )}
+                        <div className="flex items-center gap-2">
+                          {(searchQuery || letterFilter) && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={handleSearchBackspace}
+                                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-primary)] hover:border-emerald-600/40 cursor-pointer"
+                              >
+                                <Delete className="h-3 w-3" />
+                                <span className="font-bengali">{t("এক অক্ষর মুছুন", "Backspace")}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSearchQuery("");
+                                  setLetterFilter("");
+                                }}
+                                className="text-emerald-700 dark:text-[#E0CEBA] font-semibold hover:underline cursor-pointer"
+                              >
+                                {t("সব দেখান", "Clear")}
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                       <div className="flex flex-wrap gap-1" dir="rtl" lang="ar">
                         {ARABIC_ROOT_ALPHABET.map((letter) => {
-                          const isSel = letterFilter === letter;
+                          const isSel =
+                            letterFilter === letter || activeArabicLetters.has(letter);
                           return (
                             <button
                               key={letter}
                               type="button"
-                              onClick={() => {
-                                setSearchQuery("");
-                                setLetterFilter((prev) => (prev === letter ? "" : letter));
-                              }}
+                              onClick={() => handleArabicKeyPress(letter)}
                               data-testid={`root-letter-${letter}`}
-                              className={`font-arabic flex h-8 w-8 items-center justify-center rounded-lg border text-base font-bold transition-all cursor-pointer ${
+                              className={`font-arabic flex h-8 w-8 items-center justify-center rounded-lg border text-base font-bold transition-all cursor-pointer active:scale-95 ${
                                 isSel
                                   ? "btn-logo shadow-xs"
                                   : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-emerald-600/50 dark:hover:border-[#E0CEBA]/60"
