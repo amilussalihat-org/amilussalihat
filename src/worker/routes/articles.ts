@@ -120,20 +120,30 @@ articleRoutes.get("/articles", (c) =>
         : articlesList;
 
     const categorySet = new Set<string>();
+    const categoryCounts: Record<string, number> = {};
     const tagSet = new Map<string, string>();
+    const tagCounts: Record<string, number> = {};
     for (const row of publishedTaxonomyRows) {
       const cleanCat = (row.category ?? "").trim();
-      if (cleanCat) categorySet.add(cleanCat);
+      if (cleanCat) {
+        categorySet.add(cleanCat);
+        categoryCounts[cleanCat] = (categoryCounts[cleanCat] ?? 0) + 1;
+      }
       for (const tg of parseArticleTags(row.tags)) {
         const key = tg.toLowerCase();
         if (!tagSet.has(key)) tagSet.set(key, tg);
+        const canonicalTag = tagSet.get(key) ?? tg;
+        tagCounts[canonicalTag] = (tagCounts[canonicalTag] ?? 0) + 1;
       }
     }
 
     return c.json({
       articles: filteredArticles.map(withAutoExcerpt),
       categories: Array.from(categorySet).sort((a, b) => a.localeCompare(b)),
+      categoryCounts,
+      totalArticlesCount: publishedTaxonomyRows.length,
       tags: Array.from(tagSet.values()).sort((a, b) => a.localeCompare(b)),
+      tagCounts,
     });
   })
 );

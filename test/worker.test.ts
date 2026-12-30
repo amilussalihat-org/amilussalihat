@@ -3812,6 +3812,15 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     };
     expect(authorsDir.authors.some((a) => a.author_name === "মাওলানা লেখক")).toBe(true);
 
+    const listArticlesRes = await exports.default.fetch("http://example.com/api/articles");
+    expect(listArticlesRes.status).toBe(200);
+    const listArticlesJson = (await listArticlesRes.json()) as {
+      categoryCounts?: Record<string, number>;
+      totalArticlesCount?: number;
+    };
+    expect(listArticlesJson.categoryCounts?.["Quranic Reflections"]).toBeGreaterThanOrEqual(2);
+    expect(listArticlesJson.totalArticlesCount).toBeGreaterThanOrEqual(2);
+
     // 6. Revoking Author privilege blocks /api/author/* immediately even with old cookie
     const demoteRes = await exports.default.fetch(
       `http://example.com/api/admin/members/${regJson.user.id}`,

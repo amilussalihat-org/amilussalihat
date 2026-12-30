@@ -18,6 +18,8 @@ export function ArticlesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [articles, setArticles] = useState<Article[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
+  const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
+  const [totalArticlesCount, setTotalArticlesCount] = useState<number>(0);
   const [availableTags, setAvailableTags] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState(
     () => searchParams.get("category") || "all"
@@ -68,12 +70,20 @@ export function ArticlesPage() {
       if (selectedAuthor.trim()) params.set("author", selectedAuthor.trim());
       if (query.trim()) params.set("q", query.trim());
 
-      apiFetch<{ articles: Article[]; categories: string[]; tags?: string[] }>(
+      apiFetch<{
+        articles: Article[];
+        categories: string[];
+        categoryCounts?: Record<string, number>;
+        totalArticlesCount?: number;
+        tags?: string[];
+      }>(
         `/api/articles?${params.toString()}`
       )
         .then((res) => {
           setArticles(res.articles);
           setCategories(res.categories);
+          setCategoryCounts(res.categoryCounts ?? {});
+          setTotalArticlesCount(res.totalArticlesCount ?? res.articles.length);
           setAvailableTags(res.tags ?? []);
         })
         .finally(() => setLoading(false));
@@ -157,22 +167,46 @@ export function ArticlesPage() {
           <button
             type="button"
             onClick={() => updateCategoryFilter("all")}
-            className={`rounded-full px-4 py-1.5 text-xs font-semibold cursor-pointer ${
+            data-testid="article-category-pill-all"
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold cursor-pointer ${
               selectedCategory === "all" ? "btn-logo" : "btn-logo-outline"
             }`}
           >
-            {t("সকল বিষয়", "All Topics")}
+            <span>{t("সকল বিষয়", "All Topics")}</span>
+            {totalArticlesCount > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                  selectedCategory === "all"
+                    ? "bg-white/20 text-white"
+                    : "bg-emerald-700/12 text-emerald-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+                }`}
+              >
+                {localizeDigits(totalArticlesCount, lang)}
+              </span>
+            )}
           </button>
           {categories.map((cat) => (
             <button
               key={cat}
               type="button"
               onClick={() => updateCategoryFilter(cat)}
-              className={`rounded-full px-4 py-1.5 text-xs font-semibold cursor-pointer ${
+              data-testid={`article-category-pill-${cat}`}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold cursor-pointer ${
                 selectedCategory === cat ? "btn-logo" : "btn-logo-outline"
               }`}
             >
-              {lang === "en" ? instantTranslateBnToEn(cat) : cat}
+              <span>{lang === "en" ? instantTranslateBnToEn(cat) : cat}</span>
+              {typeof categoryCounts[cat] === "number" && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                    selectedCategory === cat
+                      ? "bg-white/20 text-white"
+                      : "bg-emerald-700/12 text-emerald-800 dark:bg-white/15 dark:text-[#E0CEBA]"
+                  }`}
+                >
+                  {localizeDigits(categoryCounts[cat], lang)}
+                </span>
+              )}
             </button>
           ))}
         </div>

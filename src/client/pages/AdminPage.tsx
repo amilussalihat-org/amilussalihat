@@ -2362,9 +2362,12 @@ export function AdminPage() {
                               <button
                                 type="button"
                                 onClick={() => setArticleForm({ ...articleForm, category: cat })}
-                                className="font-medium cursor-pointer"
+                                className="inline-flex items-center gap-1 font-medium cursor-pointer"
                               >
-                                {cat}
+                                <span>{cat}</span>
+                                <span className="rounded-full bg-black/8 dark:bg-white/10 px-1.5 py-0.5 text-[10px] font-bold leading-none opacity-80">
+                                  {localizeDigits(articles.filter((a) => a.category === cat).length, lang)}
+                                </span>
                               </button>
                               <button
                                 type="button"
