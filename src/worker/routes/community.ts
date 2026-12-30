@@ -16,17 +16,19 @@ import {
 } from "../../shared/personal-settings";
 import {
   type AppEnv,
+  clearSessionCookie,
   createSession,
   destroySession,
   getMemberProfileForSession,
   requireAuth,
+  resolveActiveMemberProfile,
+  resolveOrProvisionMemberId,
   setNoStoreAuthHeaders,
 } from "../lib/auth";
 import { hashPassword, timingSafeStringEqual, verifyPassword } from "../lib/crypto";
 import { withEdgeCache } from "../lib/cache";
 import {
   getCommunityDb,
-  type HybridDb,
   isHybridPostgresEnabled,
   isPgCircuitOpen,
   openHyperdrivePostgresDirect,
@@ -201,12 +203,17 @@ communityRoutes.post("/auth/register", async (c) => {
     }
   }
 
-  await createSession(c, {
-    memberId,
-    email,
-    fullName: parsed.data.full_name,
-    role: "member",
-  });
+  const issuedAtMs = Date.now();
+  await createSession(
+    c,
+    {
+      memberId,
+      email,
+      fullName: parsed.data.full_name,
+      role: "member",
+    },
+    issuedAtMs
+  );
 
   const user = await getMemberProfileForSession(db, {
     sessionIdHash: "",
@@ -214,6 +221,7 @@ communityRoutes.post("/auth/register", async (c) => {
     email,
     fullName: parsed.data.full_name,
     role: "member",
+    issuedAtMs,
   });
 
   return c.json({ user }, 201);
@@ -233,7 +241,7 @@ communityRoutes.post("/auth/login", async (c) => {
   const db = getCommunityDb(c);
   const nowIso = db.now();
 
-  // 1. Check Worker secret-backed admin credentials (if configured)
+  // 1. Check Worker secret-backed admin credentials (unless DB password was explicitly reset/changed)
   const envAdminEmail = (c.env.ADMIN_EMAIL ?? "").trim().toLowerCase();
   const envAdminPass = c.env.ADMIN_PASSWORD ?? "";
 
@@ -244,35 +252,66 @@ communityRoutes.post("/auth/login", async (c) => {
     ]);
 
     if (emailMatches && passMatches) {
-      const dbAdmin = await db.first<{ id: number; full_name: string }>(
-        "SELECT id, full_name FROM members WHERE email = ? AND role = 'admin'",
-        [email]
+      const dbAdmin = await db
+        .first<{
+          id: number;
+          full_name: string;
+          password_hash?: string | null;
+          password_updated_at?: string | null;
+        }>(
+          "SELECT id, full_name, password_hash, password_updated_at FROM members WHERE lower(email) = ? AND role = 'admin' LIMIT 1",
+          [email]
+        )
+        .catch(() =>
+          db.first<{
+            id: number;
+            full_name: string;
+            password_hash?: string | null;
+            password_updated_at?: string | null;
+          }>(
+            "SELECT id, full_name, password_hash FROM members WHERE lower(email) = ? AND role = 'admin' LIMIT 1",
+            [email]
+          )
+        );
+
+      const hasNewerDbPassword = Boolean(
+        dbAdmin?.password_updated_at &&
+          dbAdmin.password_hash &&
+          !dbAdmin.password_hash.startsWith("__")
       );
 
-      if (dbAdmin) {
-        try {
-          await db.run("UPDATE members SET last_login_at = ? WHERE id = ?", [nowIso, dbAdmin.id]);
-        } catch {
-          // Non-fatal on read-only fallback
+      if (!hasNewerDbPassword) {
+        if (dbAdmin) {
+          try {
+            await db.run("UPDATE members SET last_login_at = ? WHERE id = ?", [nowIso, dbAdmin.id]);
+          } catch {
+            // Non-fatal on read-only fallback
+          }
         }
+
+        const issuedAtMs = Date.now();
+        await createSession(
+          c,
+          {
+            memberId: dbAdmin?.id ?? null,
+            email,
+            fullName: dbAdmin?.full_name ?? "আমিলুস সালিহাত Admin",
+            role: "admin",
+          },
+          issuedAtMs
+        );
+
+        const user = await getMemberProfileForSession(db, {
+          sessionIdHash: "",
+          memberId: dbAdmin?.id ?? null,
+          email,
+          fullName: dbAdmin?.full_name ?? "আমিলুস সালিহাত Admin",
+          role: "admin",
+          issuedAtMs,
+        });
+
+        return c.json({ user });
       }
-
-      await createSession(c, {
-        memberId: dbAdmin?.id ?? null,
-        email,
-        fullName: dbAdmin?.full_name ?? "আমিলুস সালিহাত Admin",
-        role: "admin",
-      });
-
-      const user = await getMemberProfileForSession(db, {
-        sessionIdHash: "",
-        memberId: dbAdmin?.id ?? null,
-        email,
-        fullName: dbAdmin?.full_name ?? "আমিলুস সালিহাত Admin",
-        role: "admin",
-      });
-
-      return c.json({ user });
     }
   }
 
@@ -287,7 +326,7 @@ communityRoutes.post("/auth/login", async (c) => {
   }>(
     `SELECT id, email, full_name, password_hash, role, membership_status
      FROM members
-     WHERE email = ?`,
+     WHERE lower(email) = ?`,
     [email]
   );
 
@@ -310,12 +349,17 @@ communityRoutes.post("/auth/login", async (c) => {
     // Non-fatal
   }
 
-  await createSession(c, {
-    memberId: memberRow.id,
-    email: memberRow.email,
-    fullName: memberRow.full_name,
-    role: memberRow.role,
-  });
+  const issuedAtMs = Date.now();
+  await createSession(
+    c,
+    {
+      memberId: memberRow.id,
+      email: memberRow.email,
+      fullName: memberRow.full_name,
+      role: memberRow.role,
+    },
+    issuedAtMs
+  );
 
   const user = await getMemberProfileForSession(db, {
     sessionIdHash: "",
@@ -323,6 +367,7 @@ communityRoutes.post("/auth/login", async (c) => {
     email: memberRow.email,
     fullName: memberRow.full_name,
     role: memberRow.role,
+    issuedAtMs,
   });
 
   return c.json({ user });
@@ -384,34 +429,13 @@ communityRoutes.get("/auth/me", async (c) => {
     return c.json({ user: null });
   }
   const db = getCommunityDb(c);
-  const user = await getMemberProfileForSession(db, authUser);
-  return c.json({ user });
+  const resolved = await resolveActiveMemberProfile(db, authUser);
+  if (resolved.revoked) {
+    clearSessionCookie(c);
+    return c.json({ user: null });
+  }
+  return c.json({ user: resolved.user });
 });
-
-async function resolveOrProvisionMemberId(
-  db: HybridDb,
-  authUser: { memberId: number | null; email: string; fullName: string; role: "member" | "admin" },
-  provisionIfMissing = false
-): Promise<number | null> {
-  if (authUser.memberId !== null) return authUser.memberId;
-
-  const emailLower = authUser.email.toLowerCase();
-  const existing = await db.first<{ id: number }>(
-    "SELECT id FROM members WHERE email = ? LIMIT 1",
-    [emailLower]
-  );
-  if (existing) return existing.id;
-
-  if (!provisionIfMissing) return null;
-
-  const nowIso = db.now();
-  return db.insertReturningId(
-    `INSERT INTO members (email, full_name, password_hash, role, membership_tier, membership_status, last_login_at, created_at, updated_at)
-     VALUES (?, ?, '__env_admin__', ?, 'patron', 'active', ?, ?, ?)
-     ON CONFLICT(email) DO UPDATE SET updated_at = ?`,
-    [emailLower, authUser.fullName || "Administrator", authUser.role, nowIso, nowIso, nowIso, nowIso]
-  );
-}
 
 // PATCH /api/member/profile - Update authenticated member profile / tier preference
 communityRoutes.patch("/member/profile", requireAuth, async (c) => {

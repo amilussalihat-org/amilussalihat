@@ -7,6 +7,7 @@ import { closeRequestHybridDb, getCommunityDb, isHybridPostgresEnabled } from ".
 import { hybridLoadQuranStats } from "./lib/quran-overlay-hybrid";
 import { adminRoutes } from "./routes/admin";
 import { articleRoutes } from "./routes/articles";
+import { authRoutes } from "./routes/auth";
 import { communityRoutes } from "./routes/community";
 import { quranRoutes } from "./routes/quran";
 import { sitemapRoutes } from "./routes/sitemap";
@@ -159,6 +160,7 @@ app.get("/api/health", (c) =>
 app.route("/", sitemapRoutes);
 app.route("/api", quranRoutes);
 app.route("/api", articleRoutes);
+app.route("/api", authRoutes);
 app.route("/api", communityRoutes);
 app.route("/api", welfareRoutes);
 app.route("/api/admin", adminRoutes);

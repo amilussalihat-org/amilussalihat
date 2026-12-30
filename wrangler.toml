@@ -48,3 +48,7 @@ ENVIRONMENT = "production"
 # - SESSION_SECRET
 # - ADMIN_EMAIL
 # - ADMIN_PASSWORD
+# - GOOGLE_CLIENT_ID
+# - GOOGLE_CLIENT_SECRET
+# - RESEND_API_KEY (or BREVO_API_KEY)
+# - EMAIL_FROM (e.g., "Amilus Salihat <noreply@amilussalihat.org>")

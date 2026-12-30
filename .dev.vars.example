@@ -4,8 +4,17 @@
 #   npx wrangler secret put SESSION_SECRET
 #   npx wrangler secret put ADMIN_EMAIL
 #   npx wrangler secret put ADMIN_PASSWORD
+#   npx wrangler secret put GOOGLE_CLIENT_ID
+#   npx wrangler secret put GOOGLE_CLIENT_SECRET
+#   npx wrangler secret put RESEND_API_KEY
+#   npx wrangler secret put EMAIL_FROM
 
 ENVIRONMENT=development
 SESSION_SECRET=replace-with-a-long-random-hex-secret-at-least-32-chars
 ADMIN_EMAIL=admin@amilussalihat.org
 ADMIN_PASSWORD=change-this-strong-local-admin-password
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+RESEND_API_KEY=
+BREVO_API_KEY=
+EMAIL_FROM=Amilus Salihat <noreply@amilussalihat.org>

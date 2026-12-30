@@ -25,6 +25,7 @@ import type {
   ActivityPillar,
   Article,
   ArticleComment,
+  AuthProvidersStatus,
   Ayah,
   AyahWord,
   DonationFund,
@@ -40,6 +41,10 @@ import type {
   VolunteerApplication,
   VolunteerStatus,
 } from "../../shared/types";
+import {
+  GoogleSignInButton,
+  formatOAuthErrorMessage,
+} from "../components/GoogleSignInButton";
 import { buildAutoExcerpt, ensureEditorHtml, stripHtmlToText } from "../../shared/post-html";
 import { isEditorialTranslationSlug } from "../../shared/quran-search";
 import { DEFAULT_SOCIAL_LINKS, parseArticleTags } from "../../shared/site-settings";
@@ -115,6 +120,32 @@ export function AdminPage() {
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
+  const [authProviders, setAuthProviders] = useState<AuthProvidersStatus | null>(null);
+  const [memberResetLinkInfo, setMemberResetLinkInfo] = useState<{
+    email: string;
+    resetUrl: string;
+  } | null>(null);
+  const [resetLinkBusyId, setResetLinkBusyId] = useState<number | null>(null);
+  const [resetLinkCopied, setResetLinkCopied] = useState(false);
+
+  const oauthErrorParam = searchParams.get("oauth_error");
+  useEffect(() => {
+    const mapped = formatOAuthErrorMessage(oauthErrorParam, t);
+    if (mapped) setLoginError(mapped);
+  }, [oauthErrorParam, t]);
+
+  useEffect(() => {
+    if (user && user.role === "admin") return;
+    let active = true;
+    apiFetch<AuthProvidersStatus>("/api/auth/providers")
+      .then((res) => {
+        if (active) setAuthProviders(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   // Overview & Sync
   const [stats, setStats] = useState<AdminStats | null>(null);
@@ -958,6 +989,26 @@ export function AdminPage() {
     await loadCommunity();
   }
 
+  async function handleGenerateMemberResetLink(memberId: number) {
+    setResetLinkBusyId(memberId);
+    setResetLinkCopied(false);
+    try {
+      const res = await apiFetch<{ resetUrl: string; email: string }>(
+        `/api/admin/members/${memberId}/reset-link`,
+        { method: "POST" }
+      );
+      setMemberResetLinkInfo({ email: res.email, resetUrl: res.resetUrl });
+    } catch (err) {
+      setLoginError(
+        err instanceof Error
+          ? err.message
+          : t("রিসেট লিংক তৈরি করা যায়নি।", "Could not generate reset link.")
+      );
+    } finally {
+      setResetLinkBusyId(null);
+    }
+  }
+
   function exportSubscribersCsv() {
     triggerCsvDownload(
       "amilussalihat-subscribers.csv",
@@ -1106,6 +1157,24 @@ export function AdminPage() {
             </div>
           )}
 
+          <div className="space-y-3">
+            <GoogleSignInButton
+              nextPath="/admin"
+              googleEnabled={authProviders?.googleEnabled}
+              label={t("Google দিয়ে অ্যাডমিন লগইন করুন", "Sign in with Google")}
+              t={t}
+              onUnavailable={(msg) => setLoginError(msg)}
+              testId="admin-google-signin"
+            />
+            <div className="relative flex items-center py-1">
+              <div className="flex-grow border-t border-[var(--border-soft)]" />
+              <span className="mx-3 shrink-0 text-[11px] font-medium text-[var(--text-secondary)]">
+                {t("অথবা ইমেইল দিয়ে", "or with email")}
+              </span>
+              <div className="flex-grow border-t border-[var(--border-soft)]" />
+            </div>
+          </div>
+
           <form onSubmit={handleAdminLogin} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
@@ -1122,9 +1191,17 @@ export function AdminPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                Admin Password
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+                  Admin Password
+                </label>
+                <Link
+                  to="/get-involved?auth=forgot&next=%2Fadmin"
+                  className="text-xs font-semibold text-emerald-700 hover:underline dark:text-[#E0CEBA]"
+                >
+                  {t("পাসওয়ার্ড ভুলে গেছেন?", "Forgot password?")}
+                </Link>
+              </div>
               <input
                 type="password"
                 required
@@ -2773,15 +2850,54 @@ export function AdminPage() {
             <h2 className="font-bengali text-lg font-bold">
               {t("নিবন্ধিত সদস্যবৃন্দ", "Registered Members")} ({localizeDigits(members.length, lang)})
             </h2>
+            {memberResetLinkInfo && (
+              <div className="rounded-xl border border-emerald-600/30 bg-emerald-700/10 p-3.5 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-emerald-900 dark:text-[#E0CEBA]">
+                    {t("১৫ মিনিটের এক-কালীন পাসওয়ার্ড রিসেট লিংক:", "15-minute single-use password reset link:")}{" "}
+                    ({memberResetLinkInfo.email})
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(memberResetLinkInfo.resetUrl);
+                        setResetLinkCopied(true);
+                        setTimeout(() => setResetLinkCopied(false), 2500);
+                      }}
+                      className="btn-logo rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                    >
+                      {resetLinkCopied ? t("কপি হয়েছে!", "Copied!") : t("লিংক কপি", "Copy Link")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMemberResetLinkInfo(null)}
+                      className="rounded-lg border border-[var(--border-soft)] px-2 py-1 text-[11px] cursor-pointer"
+                    >
+                      {t("বন্ধ করুন", "Close")}
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  readOnly
+                  value={memberResetLinkInfo.resetUrl}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="w-full rounded-lg border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-[11px]"
+                />
+              </div>
+            )}
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-[var(--border-soft)] text-[var(--text-secondary)]">
                   <tr>
                     <th className="py-2 pr-4">{t("নাম", "Name")}</th>
                     <th className="py-2 pr-4">{t("ইমেইল", "Email")}</th>
+                    <th className="py-2 pr-4">{t("মাধ্যম", "Provider")}</th>
                     <th className="py-2 pr-4">{t("ভূমিকা", "Role")}</th>
                     <th className="py-2 pr-4">{t("স্তর", "Tier")}</th>
                     <th className="py-2 pr-4">{t("অবস্থা", "Status")}</th>
+                    <th className="py-2 pr-4">{t("পাসওয়ার্ড", "Reset")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-soft)]/50">
@@ -2791,6 +2907,11 @@ export function AdminPage() {
                         {lang === "en" ? instantTranslateBnToEn(m.full_name) : m.full_name}
                       </td>
                       <td className="py-2.5 pr-4">{m.email}</td>
+                      <td className="py-2.5 pr-4">
+                        <span className="rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[10px] font-semibold">
+                          {m.auth_provider === "google" ? "Google" : "Email"}
+                        </span>
+                      </td>
                       <td className="py-2.5 pr-4">
                         <select
                           value={m.role}
@@ -2840,11 +2961,28 @@ export function AdminPage() {
                           <option value="suspended">{t("স্থগিত (suspended)", "suspended")}</option>
                         </select>
                       </td>
+                      <td className="py-2.5 pr-4">
+                        {m.id && (
+                          <button
+                            type="button"
+                            disabled={resetLinkBusyId === m.id}
+                            onClick={() => void handleGenerateMemberResetLink(m.id!)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11px] font-semibold hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
+                          >
+                            <Link2 className="h-3 w-3" />
+                            <span>
+                              {resetLinkBusyId === m.id
+                                ? "..."
+                                : t("রিসেট লিংক", "Reset Link")}
+                            </span>
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                   {members.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="py-6 text-center text-[var(--text-secondary)]">
+                      <td colSpan={7} className="py-6 text-center text-[var(--text-secondary)]">
                         {t("এখনো কোনো নিবন্ধিত সদস্য নেই।", "No registered members yet.")}
                       </td>
                     </tr>

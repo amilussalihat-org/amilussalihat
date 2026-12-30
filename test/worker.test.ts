@@ -44,11 +44,8 @@ import {
   searchLemmasAndWords,
   searchRoots,
 } from "../src/client/lib/quran-concordance";
-import {
-  mergeSurahWithOverlay,
-  type StaticSurahBundle,
-  type SurahOverlayResponse,
-} from "../src/client/lib/api";
+import { mergeSurahWithOverlay, type StaticSurahBundle, type SurahOverlayResponse } from "../src/client/lib/api";
+import workerApp from "../src/worker/index";
 import {
   buildArabicSearchIndexForms,
   normalizeArabicImlaiPhrase,
@@ -60,7 +57,15 @@ type TestEnv = Env & { TEST_MIGRATIONS: D1Migration[] };
 const testEnv = env as TestEnv;
 
 function extractSessionCookie(res: Response): string {
+  const list =
+    typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
+  for (const entry of list) {
+    const first = entry.split(";")[0]?.trim() ?? "";
+    if (first.startsWith("amilus_session=")) return first;
+  }
   const raw = res.headers.get("set-cookie") ?? "";
+  const match = /amilus_session=[^;,\s]*/.exec(raw);
+  if (match) return match[0];
   return raw.split(";")[0] ?? "";
 }
 
@@ -3227,5 +3232,371 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       pageCopy: Record<string, unknown>;
     };
     expect(afterResetJson.pageCopy).toEqual({});
+  });
+
+  it("supports Google OAuth 2.0 PKCE login, verified account linking, and rejects tampered state or unverified emails", async () => {
+    // 1. Unconfigured environment reports disabled providers cleanly & redirects safely
+    const unconfProviders = await exports.default.fetch("http://example.com/api/auth/providers");
+    expect(unconfProviders.status).toBe(200);
+    const unconfData = (await unconfProviders.json()) as {
+      googleEnabled: boolean;
+      emailResetEnabled: boolean;
+      emailProvider: string;
+    };
+    expect(unconfData.googleEnabled).toBe(false);
+
+    const unconfStart = await exports.default.fetch("http://example.com/api/auth/google/start", {
+      redirect: "manual",
+    });
+    expect(unconfStart.status).toBe(302);
+    expect(unconfStart.headers.get("location")).toContain("oauth_error=google_not_configured");
+
+    // 2. Configured Google OAuth start sets signed HttpOnly state cookie and PKCE S256 challenge
+    const oauthEnv: Env = {
+      ...testEnv,
+      GOOGLE_CLIENT_ID: "google-test-client-id.apps.googleusercontent.com",
+      GOOGLE_CLIENT_SECRET: "google-test-client-secret",
+    };
+
+    const provRes = await workerApp.fetch(
+      new Request("https://www.amilussalihat.org/api/auth/providers"),
+      oauthEnv
+    );
+    expect(provRes.status).toBe(200);
+    const provJson = (await provRes.json()) as { googleEnabled: boolean };
+    expect(provJson.googleEnabled).toBe(true);
+
+    // Attempted open-redirect `next=https://evil.com` must sanitize to `/profile`
+    const startRes = await workerApp.fetch(
+      new Request(
+        "https://www.amilussalihat.org/api/auth/google/start?next=https%3A%2F%2Fevil.com"
+      ),
+      oauthEnv
+    );
+    expect(startRes.status).toBe(302);
+    const location = new URL(startRes.headers.get("location") ?? "https://invalid.local");
+    expect(location.origin).toBe("https://accounts.google.com");
+    expect(location.pathname).toBe("/o/oauth2/v2/auth");
+    expect(location.searchParams.get("client_id")).toBe(oauthEnv.GOOGLE_CLIENT_ID);
+    expect(location.searchParams.get("redirect_uri")).toBe(
+      "https://www.amilussalihat.org/api/auth/google/callback"
+    );
+    expect(location.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(location.searchParams.get("code_challenge")).toBeTruthy();
+
+    const stateParam = location.searchParams.get("state") ?? "";
+    const oauthStateCookie = (startRes.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    expect(oauthStateCookie).toContain("amilus_oauth_state=g1.");
+    expect((startRes.headers.get("set-cookie") ?? "").toLowerCase()).toContain("httponly");
+
+    // 3. Mismatched state or missing cookie must be rejected cleanly
+    const badStateRes = await workerApp.fetch(
+      new Request(
+        `https://www.amilussalihat.org/api/auth/google/callback?code=fake&state=wrong-state`,
+        { headers: { Cookie: oauthStateCookie } }
+      ),
+      oauthEnv
+    );
+    expect(badStateRes.status).toBe(302);
+    expect(badStateRes.headers.get("location")).toContain("oauth_error=invalid_state");
+
+    // 4. Valid Google OAuth callback provisions new member (`has_password: false`) and sets `amilus_session`
+    const originalFetch = globalThis.fetch;
+    let mockVerifiedEmail = true;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      if (url === "https://oauth2.googleapis.com/token") {
+        return new Response(
+          JSON.stringify({ access_token: "mock-google-access-token", token_type: "Bearer" }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url === "https://openidconnect.googleapis.com/v1/userinfo") {
+        return new Response(
+          JSON.stringify({
+            sub: "google-sub-12345",
+            email: "google-user@amilussalihat.org",
+            email_verified: mockVerifiedEmail,
+            name: "Google Reader",
+            picture: "https://lh3.googleusercontent.com/a/default-user",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return originalFetch(input as RequestInfo, init);
+    });
+
+    try {
+      const callbackRes = await workerApp.fetch(
+        new Request(
+          `https://www.amilussalihat.org/api/auth/google/callback?code=auth-code-123&state=${encodeURIComponent(stateParam)}`,
+          { headers: { Cookie: oauthStateCookie } }
+        ),
+        oauthEnv
+      );
+      expect(callbackRes.status).toBe(302);
+      expect(callbackRes.headers.get("location")).toBe("/profile");
+      expect(callbackRes.headers.get("set-cookie") ?? "").toContain("amilus_oauth_state=;");
+      const sessionCookie = extractSessionCookie(callbackRes);
+      expect(sessionCookie).toContain("amilus_session=v1.");
+
+      const meRes = await workerApp.fetch(
+        new Request("https://www.amilussalihat.org/api/auth/me", {
+          headers: { Cookie: sessionCookie },
+        }),
+        oauthEnv
+      );
+      expect(meRes.status).toBe(200);
+      const meJson = (await meRes.json()) as {
+        user: {
+          email: string;
+          auth_provider: string;
+          has_password: boolean;
+          avatar_url: string;
+          email_verified: number;
+        } | null;
+      };
+      expect(meJson.user?.email).toBe("google-user@amilussalihat.org");
+      expect(meJson.user?.auth_provider).toBe("google");
+      expect(meJson.user?.has_password).toBe(false);
+      expect(meJson.user?.email_verified).toBe(1);
+      expect(meJson.user?.avatar_url).toBe("https://lh3.googleusercontent.com/a/default-user");
+
+      // Google-created user can set an email password in profile without `current_password`
+      const setPassRes = await workerApp.fetch(
+        new Request("https://www.amilussalihat.org/api/auth/change-password", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Cookie: sessionCookie,
+          },
+          body: JSON.stringify({ new_password: "GoogleSetPassword123!" }),
+        }),
+        oauthEnv
+      );
+      expect(setPassRes.status).toBe(200);
+      const setPassJson = (await setPassRes.json()) as { user: { has_password: boolean } };
+      expect(setPassJson.user.has_password).toBe(true);
+
+      // And can now sign in with email + newly set password
+      const emailLoginRes = await workerApp.fetch(
+        new Request("https://www.amilussalihat.org/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: "google-user@amilussalihat.org",
+            password: "GoogleSetPassword123!",
+          }),
+        }),
+        oauthEnv
+      );
+      expect(emailLoginRes.status).toBe(200);
+
+      // Unverified email from Google must be rejected
+      mockVerifiedEmail = false;
+      const start2 = await workerApp.fetch(
+        new Request("https://www.amilussalihat.org/api/auth/google/start"),
+        oauthEnv
+      );
+      const state2 = new URL(start2.headers.get("location")!).searchParams.get("state")!;
+      const cookie2 = (start2.headers.get("set-cookie") ?? "").split(";")[0]!;
+      const unverifiedCallback = await workerApp.fetch(
+        new Request(
+          `https://www.amilussalihat.org/api/auth/google/callback?code=code-2&state=${encodeURIComponent(state2)}`,
+          { headers: { Cookie: cookie2 } }
+        ),
+        oauthEnv
+      );
+      expect(unverifiedCallback.status).toBe(302);
+      expect(unverifiedCallback.headers.get("location")).toContain("oauth_error=email_unverified");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("supports single-use email password reset, invalidates prior sessions, and admin reset links", async () => {
+    const emailAddr = "reset-tester@amilussalihat.org";
+    const regRes = await exports.default.fetch("http://example.com/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: emailAddr,
+        full_name: "Reset Tester",
+        password: "OldPassword123!",
+      }),
+    });
+    expect(regRes.status).toBe(201);
+    const oldCookie = extractSessionCookie(regRes);
+    const regData = (await regRes.json()) as { user: { id: number } };
+
+    // 1. Unconfigured email transport rejects forgot-password honestly with 503 EMAIL_NOT_CONFIGURED
+    const noEmailRes = await exports.default.fetch("http://example.com/api/auth/forgot-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: emailAddr }),
+    });
+    expect(noEmailRes.status).toBe(503);
+
+    // 2. With RESEND_API_KEY configured, issues SHA-256 hashed single-use token & sends reset URL
+    const mailEnv: Env = {
+      ...testEnv,
+      RESEND_API_KEY: "re_test_key_12345",
+      EMAIL_FROM: "Amilus Salihat <noreply@amilussalihat.org>",
+    };
+    const originalFetch = globalThis.fetch;
+    let capturedResetUrl = "";
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      if (url === "https://api.resend.com/emails") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { text?: string; to?: string[] };
+        expect(body.to?.[0]).toBe(emailAddr);
+        const match = /https?:\/\/[^\s]+token=([a-f0-9]+)/i.exec(body.text ?? "");
+        capturedResetUrl = match?.[0] ?? "";
+        return new Response(JSON.stringify({ id: "email_123" }), { status: 200 });
+      }
+      return originalFetch(input as RequestInfo, init);
+    });
+
+    try {
+      const forgotRes = await workerApp.fetch(
+        new Request("https://www.amilussalihat.org/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: emailAddr }),
+        }),
+        mailEnv
+      );
+      expect(forgotRes.status).toBe(200);
+      expect(capturedResetUrl).toContain("https://www.amilussalihat.org/get-involved?auth=reset&token=");
+
+      const rawToken = new URL(capturedResetUrl).searchParams.get("token") ?? "";
+      expect(rawToken.length).toBeGreaterThanOrEqual(32);
+
+      // Verify raw token is NOT stored verbatim in D1 (only its SHA-256 hash)
+      const verbatimRow = await testEnv.DB.prepare(
+        "SELECT id FROM password_reset_tokens WHERE token_hash = ?"
+      )
+        .bind(rawToken)
+        .first();
+      expect(verbatimRow).toBeNull();
+
+      // Pre-check verify endpoint reports valid
+      const verifyOk = await workerApp.fetch(
+        new Request(
+          `https://www.amilussalihat.org/api/auth/reset-password/verify?token=${encodeURIComponent(rawToken)}`
+        ),
+        mailEnv
+      );
+      expect(verifyOk.status).toBe(200);
+      const verifyJson = (await verifyOk.json()) as { valid: boolean };
+      expect(verifyJson.valid).toBe(true);
+
+      // Redeem token and reset password
+      const resetRes = await workerApp.fetch(
+        new Request("https://www.amilussalihat.org/api/auth/reset-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: rawToken, new_password: "NewStrongPassword456!" }),
+        }),
+        mailEnv
+      );
+      expect(resetRes.status).toBe(200);
+      const freshCookie = extractSessionCookie(resetRes);
+      expect(freshCookie).toContain("amilus_session=v1.");
+
+      // Prior session cookie created before reset must now be rejected
+      const staleBookmarksRes = await workerApp.fetch(
+        new Request("https://www.amilussalihat.org/api/member/bookmarks", {
+          headers: { Cookie: oldCookie },
+        }),
+        mailEnv
+      );
+      expect(staleBookmarksRes.status).toBe(401);
+
+      const staleMeRes = await workerApp.fetch(
+        new Request("https://www.amilussalihat.org/api/auth/me", {
+          headers: { Cookie: oldCookie },
+        }),
+        mailEnv
+      );
+      expect(((await staleMeRes.json()) as { user: unknown }).user).toBeNull();
+
+      // Newly issued cookie after reset remains authenticated
+      const freshMeRes = await workerApp.fetch(
+        new Request("https://www.amilussalihat.org/api/auth/me", {
+          headers: { Cookie: freshCookie },
+        }),
+        mailEnv
+      );
+      expect(((await freshMeRes.json()) as { user: { email: string } | null }).user?.email).toBe(
+        emailAddr
+      );
+
+      // Token cannot be reused
+      const reuseRes = await workerApp.fetch(
+        new Request("https://www.amilussalihat.org/api/auth/reset-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: rawToken, new_password: "AnotherPassword789!" }),
+        }),
+        mailEnv
+      );
+      expect(reuseRes.status).toBe(400);
+
+      // Old password fails; new password logs in cleanly
+      const oldPassLogin = await exports.default.fetch("http://example.com/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: emailAddr, password: "OldPassword123!" }),
+      });
+      expect(oldPassLogin.status).toBe(401);
+
+      const newPassLogin = await exports.default.fetch("http://example.com/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: emailAddr, password: "NewStrongPassword456!" }),
+      });
+      expect(newPassLogin.status).toBe(200);
+
+      // Authenticated change-password enforces current_password
+      const wrongCurChange = await workerApp.fetch(
+        new Request("https://www.amilussalihat.org/api/auth/change-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Cookie: freshCookie },
+          body: JSON.stringify({
+            current_password: "WrongCurrentPassword!",
+            new_password: "UpdatedPassword789!",
+          }),
+        }),
+        mailEnv
+      );
+      expect(wrongCurChange.status).toBe(403);
+
+      // Admin can generate a 15-minute single-use reset link for any member
+      const adminLogin = await exports.default.fetch("http://example.com/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: testEnv.ADMIN_EMAIL,
+          password: testEnv.ADMIN_PASSWORD,
+        }),
+      });
+      const adminCookie = extractSessionCookie(adminLogin);
+      const adminLinkRes = await workerApp.fetch(
+        new Request(`https://www.amilussalihat.org/api/admin/members/${regData.user.id}/reset-link`, {
+          method: "POST",
+          headers: { Cookie: adminCookie },
+        }),
+        mailEnv
+      );
+      expect(adminLinkRes.status).toBe(200);
+      const adminLinkJson = (await adminLinkRes.json()) as { resetUrl: string; email: string };
+      expect(adminLinkJson.email).toBe(emailAddr);
+      expect(adminLinkJson.resetUrl).toContain(
+        "https://www.amilussalihat.org/get-involved?auth=reset&token="
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

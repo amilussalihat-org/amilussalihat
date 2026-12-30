@@ -6,6 +6,7 @@ import {
   Check,
   Cloud,
   Globe,
+  KeyRound,
   LogIn,
   LogOut,
   Minus,
@@ -65,6 +66,7 @@ const FONT_CONTROLS = [
 export function ProfilePage() {
   const {
     user,
+    setUser,
     authLoading,
     refreshAuth,
     logout,
@@ -92,6 +94,13 @@ export function ProfilePage() {
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [explicitSettingsSaved, setExplicitSettingsSaved] = useState(false);
+
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) {
@@ -152,6 +161,45 @@ export function ProfilePage() {
       );
     } finally {
       setProfileSaving(false);
+    }
+  }
+
+  async function handlePasswordUpdate(e: FormEvent) {
+    e.preventDefault();
+    setPasswordError(null);
+    setPasswordMessage(null);
+    if (newPassword !== confirmNewPassword) {
+      setPasswordError(
+        t("নতুন পাসওয়ার্ড দু'টি মেলেনি।", "New password fields do not match.")
+      );
+      return;
+    }
+    setPasswordSaving(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string; user: MemberProfile }>(
+        "/api/auth/change-password",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            current_password: currentPassword,
+            new_password: newPassword,
+          }),
+        }
+      );
+      setUser(res.user);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setPasswordMessage(res.message);
+      setTimeout(() => setPasswordMessage(null), 4000);
+    } catch (err) {
+      setPasswordError(
+        err instanceof Error
+          ? err.message
+          : t("পাসওয়ার্ড আপডেট করা যায়নি।", "Could not update password.")
+      );
+    } finally {
+      setPasswordSaving(false);
     }
   }
 
@@ -244,8 +292,17 @@ export function ProfilePage() {
       <section className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 sm:p-8 shadow-sm">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
           <div className="flex items-start gap-4">
-            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-emerald-700/12 text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
-              <UserCircle2 className="h-8 w-8" />
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-emerald-700/12 text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
+              {user.avatar_url ? (
+                <img
+                  src={user.avatar_url}
+                  alt={user.full_name}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <UserCircle2 className="h-8 w-8" />
+              )}
             </div>
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -260,6 +317,9 @@ export function ProfilePage() {
                     ADMIN
                   </span>
                 )}
+                <span className="rounded-full border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)]">
+                  {user.auth_provider === "google" ? "Google" : t("ইমেইল", "Email")}
+                </span>
               </div>
               <p className="text-xs sm:text-sm text-[var(--text-secondary)]">{user.email}</p>
               <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-[var(--text-secondary)]">
@@ -888,6 +948,111 @@ export function ProfilePage() {
                   </span>
                 )}
               </div>
+            </form>
+          </section>
+
+          {/* Password & Account Security */}
+          <section className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 sm:p-7 space-y-4">
+            <div className="flex items-center gap-2 border-b border-[var(--border-soft)] pb-3">
+              <KeyRound className="h-4 w-4 text-emerald-700 dark:text-[#E0CEBA]" />
+              <h2 className="font-bengali text-lg font-bold text-[var(--text-primary)]">
+                {user.has_password === false
+                  ? t("ইমেইল লগইনের পাসওয়ার্ড সেট করুন", "Set a Password for Email Login")
+                  : t("পাসওয়ার্ড পরিবর্তন করুন", "Change Password")}
+              </h2>
+            </div>
+
+            {user.has_password === false && (
+              <p className="font-bengali text-xs text-[var(--text-secondary)]">
+                {t(
+                  "আপনার অ্যাকাউন্টটি Google দিয়ে তৈরি। চাইলে এখানে একটি পাসওয়ার্ড সেট করে পরবর্তীতে ইমেইল ও পাসওয়ার্ড দিয়েও লগইন করতে পারবেন।",
+                  "Your account uses Google Sign-In. Set a password below if you also want to sign in with email and password."
+                )}
+              </p>
+            )}
+
+            <form onSubmit={handlePasswordUpdate} className="space-y-3.5">
+              {user.has_password !== false && (
+                <div>
+                  <label
+                    htmlFor="profile-current-password"
+                    className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                  >
+                    {t("বর্তমান পাসওয়ার্ড (Current Password)", "Current Password")}
+                  </label>
+                  <input
+                    id="profile-current-password"
+                    type="password"
+                    required
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="profile-new-password"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                >
+                  {t("নতুন পাসওয়ার্ড (New Password)", "New Password")}
+                </label>
+                <input
+                  id="profile-new-password"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder={t("কমপক্ষে ৮ অক্ষর", "Minimum 8 characters")}
+                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="profile-confirm-new-password"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                >
+                  {t("নতুন পাসওয়ার্ড নিশ্চিত করুন", "Confirm New Password")}
+                </label>
+                <input
+                  id="profile-confirm-new-password"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder={t("একই পাসওয়ার্ড লিখুন", "Re-enter new password")}
+                  className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              {passwordError && (
+                <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/30 dark:text-rose-200">
+                  {passwordError}
+                </div>
+              )}
+
+              {passwordMessage && (
+                <div className="rounded-xl bg-emerald-700/10 px-3 py-2 text-xs font-medium text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
+                  ✓ {passwordMessage}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={passwordSaving}
+                className="btn-logo-outline rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60 cursor-pointer"
+              >
+                {passwordSaving
+                  ? t("সংরক্ষণ হচ্ছে...", "Saving...")
+                  : user.has_password === false
+                    ? t("পাসওয়ার্ড সেট করুন", "Set Password")
+                    : t("পাসওয়ার্ড আপডেট করুন", "Update Password")}
+              </button>
             </form>
           </section>
         </div>

@@ -5,6 +5,7 @@ import { SUPABASE_SCHEMA_STATEMENTS, SUPABASE_SEQUENCE_TABLES } from "./supabase
 
 const HYBRID_TABLES = [
   "members",
+  "password_reset_tokens",
   "sessions",
   "member_bookmarks",
   "subscribers",
@@ -57,14 +58,17 @@ export async function syncDynamicTablesFromD1ToSupabase(
     d1,
     `SELECT id, email, full_name, password_hash, role, membership_tier, membership_status,
             billing_provider, billing_customer_id, bio, preferred_reading_mode,
-            personal_settings_json, last_login_at, created_at, updated_at
+            personal_settings_json, auth_provider, google_sub, avatar_url, email_verified,
+            password_updated_at, last_login_at, created_at, updated_at
      FROM members ORDER BY id ASC`
   ).catch(async () =>
     readD1RowsSafe<Record<string, unknown>>(
       d1,
       `SELECT id, email, full_name, password_hash, role, membership_tier, membership_status,
               billing_provider, billing_customer_id, bio, preferred_reading_mode,
-              '{}' AS personal_settings_json, last_login_at, created_at, updated_at
+              COALESCE(personal_settings_json, '{}') AS personal_settings_json,
+              'email' AS auth_provider, NULL AS google_sub, '' AS avatar_url, 0 AS email_verified,
+              NULL AS password_updated_at, last_login_at, created_at, updated_at
        FROM members ORDER BY id ASC`
     )
   );
@@ -73,8 +77,9 @@ export async function syncDynamicTablesFromD1ToSupabase(
       `INSERT INTO members (
          id, email, full_name, password_hash, role, membership_tier, membership_status,
          billing_provider, billing_customer_id, bio, preferred_reading_mode,
-         personal_settings_json, last_login_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         personal_settings_json, auth_provider, google_sub, avatar_url, email_verified,
+         password_updated_at, last_login_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET
          email = excluded.email,
          full_name = excluded.full_name,
@@ -87,6 +92,11 @@ export async function syncDynamicTablesFromD1ToSupabase(
          bio = excluded.bio,
          preferred_reading_mode = excluded.preferred_reading_mode,
          personal_settings_json = excluded.personal_settings_json,
+         auth_provider = excluded.auth_provider,
+         google_sub = excluded.google_sub,
+         avatar_url = excluded.avatar_url,
+         email_verified = excluded.email_verified,
+         password_updated_at = excluded.password_updated_at,
          last_login_at = excluded.last_login_at,
          updated_at = excluded.updated_at`,
       [
@@ -102,6 +112,11 @@ export async function syncDynamicTablesFromD1ToSupabase(
         r.bio ?? "",
         r.preferred_reading_mode ?? "all",
         r.personal_settings_json ?? "{}",
+        r.auth_provider ?? "email",
+        r.google_sub ?? null,
+        r.avatar_url ?? "",
+        r.email_verified ?? 0,
+        r.password_updated_at ?? null,
         r.last_login_at ?? null,
         r.created_at,
         r.updated_at,
@@ -109,6 +124,23 @@ export async function syncDynamicTablesFromD1ToSupabase(
     );
   }
   migrated.members = memberRows.length;
+
+  // 1b. password_reset_tokens (active unconsumed reset tokens only)
+  const resetTokenRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT id, member_id, email, token_hash, expires_at, used_at, created_at
+     FROM password_reset_tokens WHERE expires_at > ? AND used_at IS NULL`,
+    [new Date().toISOString()]
+  );
+  for (const r of resetTokenRows) {
+    await pgDb.run(
+      `INSERT INTO password_reset_tokens (id, member_id, email, token_hash, expires_at, used_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (token_hash) DO NOTHING`,
+      [r.id, r.member_id ?? null, r.email, r.token_hash, r.expires_at, r.used_at ?? null, r.created_at]
+    );
+  }
+  migrated.password_reset_tokens = resetTokenRows.length;
 
   // 2. active sessions
   const sessionRows = await readD1RowsSafe<Record<string, unknown>>(

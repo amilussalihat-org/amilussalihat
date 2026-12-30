@@ -104,6 +104,7 @@ export function normalizeSqlForD1(sql: string): string {
 
 const MIRROR_SECONDARY_TABLES = new Set([
   "members",
+  "password_reset_tokens",
   "member_bookmarks",
   "subscribers",
   "articles",

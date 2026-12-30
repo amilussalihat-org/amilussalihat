@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
+  ArrowLeft,
   Bookmark,
   CheckCircle2,
   Crown,
   HeartHandshake,
+  KeyRound,
   LogIn,
   Mail,
   Shield,
@@ -14,11 +16,16 @@ import {
   Users,
 } from "lucide-react";
 import type {
+  AuthProvidersStatus,
   MemberBookmark,
   MemberProfile,
   MembershipTier,
   VolunteerRole,
 } from "../../shared/types";
+import {
+  GoogleSignInButton,
+  formatOAuthErrorMessage,
+} from "../components/GoogleSignInButton";
 import { useApp, usePageCopy } from "../context/AppContext";
 import { apiFetch } from "../lib/api";
 import {
@@ -118,21 +125,91 @@ export function MembershipPage() {
 
   // Auth form state
   const authParam = searchParams.get("auth");
-  const [authTab, setAuthTab] = useState<"login" | "register">(
-    authParam === "login" ? "login" : "register"
-  );
+  const resetTokenParam = (searchParams.get("token") ?? "").trim();
+  const oauthErrorParam = searchParams.get("oauth_error");
+  type AuthMode = "login" | "register" | "forgot" | "reset";
+  const resolveAuthModeFromUrl = (rawAuth: string | null, token: string): AuthMode => {
+    if (rawAuth === "reset" || (token.length >= 16 && rawAuth !== "login" && rawAuth !== "register")) {
+      return "reset";
+    }
+    if (rawAuth === "forgot") return "forgot";
+    if (rawAuth === "login") return "login";
+    return "register";
+  };
 
-  useEffect(() => {
-    if (authParam === "login") setAuthTab("login");
-    else if (authParam === "register") setAuthTab("register");
-  }, [authParam]);
+  const [authTab, setAuthTab] = useState<AuthMode>(() =>
+    resolveAuthModeFromUrl(authParam, resetTokenParam)
+  );
+  const [authProviders, setAuthProviders] = useState<AuthProvidersStatus | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [selectedTier, setSelectedTier] = useState<MembershipTier>("free");
   const [subscribeToo, setSubscribeToo] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
+
+  // Forgot & Reset Password state
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [resetTokenStatus, setResetTokenStatus] = useState<
+    "idle" | "checking" | "valid" | "invalid" | "expired" | "used"
+  >("idle");
+
+  useEffect(() => {
+    const nextMode = resolveAuthModeFromUrl(authParam, resetTokenParam);
+    setAuthTab(nextMode);
+  }, [authParam, resetTokenParam]);
+
+  useEffect(() => {
+    const mappedOAuthErr = formatOAuthErrorMessage(oauthErrorParam, t);
+    if (mappedOAuthErr) {
+      setAuthError(mappedOAuthErr);
+      setAuthNotice(null);
+    }
+  }, [oauthErrorParam, t]);
+
+  useEffect(() => {
+    if (user) return;
+    let active = true;
+    apiFetch<AuthProvidersStatus>("/api/auth/providers")
+      .then((res) => {
+        if (active) setAuthProviders(res);
+      })
+      .catch(() => {
+        // Non-fatal fallback
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (authTab !== "reset" || user) return;
+    if (!resetTokenParam || resetTokenParam.length < 16) {
+      setResetTokenStatus("invalid");
+      return;
+    }
+    let active = true;
+    setResetTokenStatus("checking");
+    apiFetch<{ valid: boolean; reason?: "invalid" | "expired" | "used" }>(
+      `/api/auth/reset-password/verify?token=${encodeURIComponent(resetTokenParam)}`
+    )
+      .then((res) => {
+        if (!active) return;
+        setResetTokenStatus(res.valid ? "valid" : (res.reason ?? "invalid"));
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message.toLowerCase() : "";
+        setResetTokenStatus(msg.includes("expired") ? "expired" : "invalid");
+      });
+    return () => {
+      active = false;
+    };
+  }, [authTab, resetTokenParam, user]);
 
   // Member profile & bookmarks state
   const [bookmarks, setBookmarks] = useState<MemberBookmark[]>([]);
@@ -181,6 +258,7 @@ export function MembershipPage() {
     e.preventDefault();
     setAuthSubmitting(true);
     setAuthError(null);
+    setAuthNotice(null);
     try {
       const res =
         authTab === "register"
@@ -209,6 +287,65 @@ export function MembershipPage() {
         err instanceof Error
           ? err.message
           : t("সাইন-ইন সম্পন্ন করা যায়নি।", "Authentication failed.")
+      );
+    } finally {
+      setAuthSubmitting(false);
+    }
+  }
+
+  async function handleForgotPasswordSubmit(e: FormEvent) {
+    e.preventDefault();
+    setAuthSubmitting(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>("/api/auth/forgot-password", {
+        method: "POST",
+        body: JSON.stringify({ email: forgotEmail }),
+      });
+      setAuthNotice(res.message);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : t("পাসওয়ার্ড রিসেট অনুরোধ পাঠানো যায়নি।", "Could not request password reset.")
+      );
+    } finally {
+      setAuthSubmitting(false);
+    }
+  }
+
+  async function handleResetPasswordSubmit(e: FormEvent) {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthNotice(null);
+    if (newPassword !== confirmNewPassword) {
+      setAuthError(
+        t("নতুন পাসওয়ার্ড দু'টি মেলেনি।", "The two password fields do not match.")
+      );
+      return;
+    }
+    setAuthSubmitting(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string; user: MemberProfile }>(
+        "/api/auth/reset-password",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            token: resetTokenParam,
+            new_password: newPassword,
+          }),
+        }
+      );
+      setUser(res.user);
+      await refreshAuth();
+      const nextTarget = getSafeNextPath(searchParams.get("next")) || "/profile";
+      navigate(nextTarget, { replace: true });
+    } catch (err) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : t("পাসওয়ার্ড রিসেট করা যায়নি।", "Could not reset password.")
       );
     } finally {
       setAuthSubmitting(false);
@@ -682,151 +819,379 @@ export function MembershipPage() {
             </div>
           ) : (
             <div className="rounded-3xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-6 sm:p-8 space-y-6">
-              <div className="flex rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthTab("register");
-                    setAuthError(null);
-                  }}
-                  className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold cursor-pointer ${
-                    authTab === "register"
-                      ? "btn-logo"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  <UserPlus className="h-4 w-4" />
-                  <span>{t("নতুন সদস্য নিবন্ধন (Register)", "Register New Account")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthTab("login");
-                    setAuthError(null);
-                  }}
-                  className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold cursor-pointer ${
-                    authTab === "login"
-                      ? "btn-logo"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  <LogIn className="h-4 w-4" />
-                  <span>{t("সাইন ইন (Sign In)", "Sign In")}</span>
-                </button>
-              </div>
-
-              <form
-                onSubmit={handleAuthSubmit}
-                toolname={authTab === "register" ? "register_member_account" : "sign_in_member_account"}
-                tooldescription={
-                  authTab === "register"
-                    ? "Create a new Amilus Salihat member account."
-                    : "Sign in to an existing Amilus Salihat member account."
-                }
-                className="space-y-4"
-              >
-                {authTab === "register" && (
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                      {t("পূর্ণ নাম (Full Name)", "Full Name")}
-                    </label>
-                    <input
-                      type="text"
-                      name="full_name"
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder={t("আপনার নাম লিখুন", "Enter your full name")}
-                      toolparamdescription="Member full name"
-                      className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
-                    />
+              {authTab === "forgot" ? (
+                <div className="space-y-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
+                        <KeyRound className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <h3 className="font-bengali text-lg font-bold">
+                          {t("পাসওয়ার্ড রিসেট করুন", "Reset Your Password")}
+                        </h3>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {t("ইমেইলে নিরাপদ রিসেট লিংক পাঠানো হবে", "Receive a single-use password reset link")}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab("login");
+                        setAuthError(null);
+                        setAuthNotice(null);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-soft)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      <span>{t("ফিরুন", "Back")}</span>
+                    </button>
                   </div>
-                )}
 
-                <div>
-                  <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                    {t("ইমেইল (Email Address)", "Email Address")}
-                  </label>
-                  <input
-                    type="email"
-                    name="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@example.com"
-                    toolparamdescription="Account email address"
-                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
-                  />
-                </div>
+                  {authProviders && !authProviders.emailResetEnabled && (
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 text-xs text-amber-900 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA] space-y-1">
+                      <p className="font-semibold">
+                        {t(
+                          "ইমেইল ডেলিভারি সার্ভিস এখনো কনফিগার করা হয়নি",
+                          "Email Delivery Service Not Configured Yet"
+                        )}
+                      </p>
+                      <p>
+                        {t(
+                          "পাসওয়ার্ড রিসেট ইমেইল পাঠাতে সাইট অ্যাডমিনকে RESEND_API_KEY বা BREVO_API_KEY যুক্ত করতে হবে। জরুরি ক্ষেত্রে অ্যাডমিন প্যানেল থেকে এক-কালীন রিসেট লিংক সংগ্রহ করা যাবে, অথবা Google দিয়ে সরাসরি লগইন করতে পারবেন।",
+                          "The site admin must set RESEND_API_KEY or BREVO_API_KEY to send automated emails. Meanwhile, an admin can generate a one-time reset link from the Admin Dashboard, or you can sign in directly with Google."
+                        )}
+                      </p>
+                    </div>
+                  )}
 
-                <div>
-                  <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                    {t("পাসওয়ার্ড (Password)", "Password")}
-                  </label>
-                  <input
-                    type="password"
-                    name="password"
-                    required
-                    minLength={authTab === "register" ? 8 : 1}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={t("কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড", "Minimum 8 characters")}
-                    toolparamdescription="Account password (at least 8 characters when registering)"
-                    className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
-                  />
-                </div>
-
-                {authTab === "register" && (
-                  <>
+                  <form onSubmit={handleForgotPasswordSubmit} className="space-y-4">
                     <div>
                       <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                        {t("সদস্যপদ স্তর নির্বাচন (Membership Tier)", "Select Membership Tier")}
+                        {t("নিবন্ধিত ইমেইল (Registered Email)", "Registered Email Address")}
                       </label>
-                      <select
-                        name="membership_tier"
-                        value={selectedTier}
-                        onChange={(e) => setSelectedTier(e.target.value as MembershipTier)}
-                        toolparamdescription="Initial membership tier"
-                        className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
-                      >
-                        <option value="free">Free Reader (Active immediately)</option>
-                        <option value="supporter">Supporter (Extensible tier)</option>
-                        <option value="patron">Patron (Extensible tier)</option>
-                      </select>
-                    </div>
-                    <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                       <input
-                        type="checkbox"
-                        name="subscribe_newsletter"
-                        checked={subscribeToo}
-                        onChange={(e) => setSubscribeToo(e.target.checked)}
-                        toolparamdescription="Whether to also subscribe to email newsletter updates"
+                        type="email"
+                        required
+                        value={forgotEmail}
+                        onChange={(e) => setForgotEmail(e.target.value)}
+                        placeholder="name@example.com"
+                        className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
                       />
-                      <span>
-                        {t("সাপ্তাহিক নিউজলেটারেও যুক্ত হতে চাই", "Also subscribe to weekly newsletter")}
+                    </div>
+
+                    {authError && (
+                      <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:border dark:border-white/30 dark:bg-white/10 dark:text-[#E0CEBA]">
+                        {authError}
+                      </p>
+                    )}
+
+                    {authNotice && (
+                      <p className="rounded-xl bg-emerald-700/10 px-3 py-2.5 text-xs font-medium text-emerald-800 dark:border dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA]">
+                        {authNotice}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={authSubmitting}
+                      className="btn-logo w-full rounded-xl py-3 text-sm disabled:opacity-60 cursor-pointer"
+                    >
+                      {authSubmitting
+                        ? t("পাঠানো হচ্ছে...", "Sending...")
+                        : t("রিসেট লিংক পাঠান", "Send Reset Link")}
+                    </button>
+                  </form>
+                </div>
+              ) : authTab === "reset" ? (
+                <div className="space-y-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-700/10 text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
+                        <KeyRound className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <h3 className="font-bengali text-lg font-bold">
+                          {t("নতুন পাসওয়ার্ড সেট করুন", "Set a New Password")}
+                        </h3>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {t("কমপক্ষে ৮ অক্ষরের শক্তিশালী পাসওয়ার্ড দিন", "Choose a strong password of at least 8 characters")}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {resetTokenStatus === "checking" ? (
+                    <p className="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-4 py-4 text-xs text-[var(--text-secondary)]">
+                      {t("রিসেট লিংক যাচাই করা হচ্ছে...", "Verifying password reset link...")}
+                    </p>
+                  ) : resetTokenStatus === "invalid" ||
+                    resetTokenStatus === "expired" ||
+                    resetTokenStatus === "used" ? (
+                    <div className="space-y-4">
+                      <p className="rounded-xl bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:border dark:border-white/30 dark:bg-white/10 dark:text-[#E0CEBA]">
+                        {resetTokenStatus === "used"
+                          ? t(
+                              "এই পাসওয়ার্ড রিসেট লিংকটি ইতিমধ্যেই ব্যবহৃত হয়ে গেছে।",
+                              "This password reset link has already been used."
+                            )
+                          : t(
+                              "পাসওয়ার্ড রিসেট লিংকটি অবৈধ অথবা এর ১৫ মিনিট মেয়াদ শেষ হয়ে গেছে।",
+                              "This password reset link is invalid or has expired."
+                            )}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthTab("forgot");
+                          setAuthError(null);
+                          setAuthNotice(null);
+                        }}
+                        className="btn-logo w-full rounded-xl py-2.5 text-xs font-semibold cursor-pointer"
+                      >
+                        {t("নতুন রিসেট লিংক অনুরোধ করুন", "Request a New Reset Link")}
+                      </button>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleResetPasswordSubmit} className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                          {t("নতুন পাসওয়ার্ড (New Password)", "New Password")}
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          minLength={8}
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          placeholder={t("কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড", "Minimum 8 characters")}
+                          className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                          {t("নতুন পাসওয়ার্ড নিশ্চিত করুন (Confirm Password)", "Confirm New Password")}
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          minLength={8}
+                          value={confirmNewPassword}
+                          onChange={(e) => setConfirmNewPassword(e.target.value)}
+                          placeholder={t("একই পাসওয়ার্ড পুনরায় লিখুন", "Re-enter new password")}
+                          className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                        />
+                      </div>
+
+                      {authError && (
+                        <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:border dark:border-white/30 dark:bg-white/10 dark:text-[#E0CEBA]">
+                          {authError}
+                        </p>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={authSubmitting}
+                        className="btn-logo w-full rounded-xl py-3 text-sm disabled:opacity-60 cursor-pointer"
+                      >
+                        {authSubmitting
+                          ? t("সংরক্ষণ হচ্ছে...", "Saving...")
+                          : t("নতুন পাসওয়ার্ড সেট ও সাইন-ইন করুন", "Update Password & Sign In")}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="flex rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab("register");
+                        setAuthError(null);
+                        setAuthNotice(null);
+                      }}
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold cursor-pointer ${
+                        authTab === "register"
+                          ? "btn-logo"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      <UserPlus className="h-4 w-4" />
+                      <span>{t("নতুন সদস্য নিবন্ধন (Register)", "Register New Account")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab("login");
+                        setAuthError(null);
+                        setAuthNotice(null);
+                      }}
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold cursor-pointer ${
+                        authTab === "login"
+                          ? "btn-logo"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      <LogIn className="h-4 w-4" />
+                      <span>{t("সাইন ইন (Sign In)", "Sign In")}</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    <GoogleSignInButton
+                      nextPath={getSafeNextPath(searchParams.get("next")) || "/profile"}
+                      googleEnabled={authProviders?.googleEnabled}
+                      label={
+                        authTab === "register"
+                          ? t("Google দিয়ে দ্রুত অ্যাকাউন্ট খুলুন", "Continue with Google")
+                          : t("Google দিয়ে লগইন করুন", "Sign in with Google")
+                      }
+                      t={t}
+                      onUnavailable={(msg) => setAuthError(msg)}
+                    />
+                    <div className="relative flex items-center py-1">
+                      <div className="flex-grow border-t border-[var(--border-soft)]" />
+                      <span className="mx-3 shrink-0 text-[11px] font-medium text-[var(--text-secondary)]">
+                        {t("অথবা ইমেইল দিয়ে", "or with email")}
                       </span>
-                    </label>
-                  </>
-                )}
+                      <div className="flex-grow border-t border-[var(--border-soft)]" />
+                    </div>
+                  </div>
 
-                {authError && (
-                  <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:border dark:border-white/30 dark:bg-white/10 dark:text-[#E0CEBA]">
-                    {authError}
-                  </p>
-                )}
+                  <form
+                    onSubmit={handleAuthSubmit}
+                    toolname={authTab === "register" ? "register_member_account" : "sign_in_member_account"}
+                    tooldescription={
+                      authTab === "register"
+                        ? "Create a new Amilus Salihat member account."
+                        : "Sign in to an existing Amilus Salihat member account."
+                    }
+                    className="space-y-4"
+                  >
+                    {authTab === "register" && (
+                      <div>
+                        <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                          {t("পূর্ণ নাম (Full Name)", "Full Name")}
+                        </label>
+                        <input
+                          type="text"
+                          name="full_name"
+                          required
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          placeholder={t("আপনার নাম লিখুন", "Enter your full name")}
+                          toolparamdescription="Member full name"
+                          className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                        />
+                      </div>
+                    )}
 
-                <button
-                  type="submit"
-                  disabled={authSubmitting}
-                  className="btn-logo w-full rounded-xl py-3 text-sm disabled:opacity-60 cursor-pointer"
-                >
-                  {authSubmitting
-                    ? t("প্রক্রিয়াধীন...", "Processing...")
-                    : authTab === "register"
-                    ? t("সদস্য অ্যাকাউন্ট তৈরি করুন", "Create Member Account")
-                    : t("সাইন ইন করুন", "Sign In")}
-                </button>
-              </form>
+                    <div>
+                      <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                        {t("ইমেইল (Email Address)", "Email Address")}
+                      </label>
+                      <input
+                        type="email"
+                        name="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="name@example.com"
+                        toolparamdescription="Account email address"
+                        className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+                          {t("পাসওয়ার্ড (Password)", "Password")}
+                        </label>
+                        {authTab === "login" && (
+                          <button
+                            type="button"
+                            data-testid="forgot-password-link"
+                            onClick={() => {
+                              setForgotEmail(email);
+                              setAuthTab("forgot");
+                              setAuthError(null);
+                              setAuthNotice(null);
+                            }}
+                            className="text-xs font-semibold text-emerald-700 hover:underline dark:text-[#E0CEBA] cursor-pointer"
+                          >
+                            {t("পাসওয়ার্ড ভুলে গেছেন?", "Forgot password?")}
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="password"
+                        name="password"
+                        required
+                        minLength={authTab === "register" ? 8 : 1}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={t("কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড", "Minimum 8 characters")}
+                        toolparamdescription="Account password (at least 8 characters when registering)"
+                        className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+
+                    {authTab === "register" && (
+                      <>
+                        <div>
+                          <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                            {t("সদস্যপদ স্তর নির্বাচন (Membership Tier)", "Select Membership Tier")}
+                          </label>
+                          <select
+                            name="membership_tier"
+                            value={selectedTier}
+                            onChange={(e) => setSelectedTier(e.target.value as MembershipTier)}
+                            toolparamdescription="Initial membership tier"
+                            className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm"
+                          >
+                            <option value="free">Free Reader (Active immediately)</option>
+                            <option value="supporter">Supporter (Extensible tier)</option>
+                            <option value="patron">Patron (Extensible tier)</option>
+                          </select>
+                        </div>
+                        <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            name="subscribe_newsletter"
+                            checked={subscribeToo}
+                            onChange={(e) => setSubscribeToo(e.target.checked)}
+                            toolparamdescription="Whether to also subscribe to email newsletter updates"
+                          />
+                          <span>
+                            {t("সাপ্তাহিক নিউজলেটারেও যুক্ত হতে চাই", "Also subscribe to weekly newsletter")}
+                          </span>
+                        </label>
+                      </>
+                    )}
+
+                    {authError && (
+                      <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:border dark:border-white/30 dark:bg-white/10 dark:text-[#E0CEBA]">
+                        {authError}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={authSubmitting}
+                      className="btn-logo w-full rounded-xl py-3 text-sm disabled:opacity-60 cursor-pointer"
+                    >
+                      {authSubmitting
+                        ? t("প্রক্রিয়াধীন...", "Processing...")
+                        : authTab === "register"
+                        ? t("সদস্য অ্যাকাউন্ট তৈরি করুন", "Create Member Account")
+                        : t("সাইন ইন করুন", "Sign In")}
+                    </button>
+                  </form>
+                </>
+              )}
             </div>
           )}
         </div>

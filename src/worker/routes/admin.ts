@@ -12,7 +12,13 @@ import type {
   Subscriber,
   VolunteerApplication,
 } from "../../shared/types";
-import { type AppEnv, requireAdmin } from "../lib/auth";
+import {
+  type AppEnv,
+  PASSWORD_RESET_TTL_MINUTES,
+  issuePasswordResetToken,
+  requireAdmin,
+  resolveCanonicalBaseUrl,
+} from "../lib/auth";
 import { purgeEdgeCache } from "../lib/cache";
 import { isD1QuotaError, runWithCommentsTable } from "../lib/comments";
 import {
@@ -1485,14 +1491,60 @@ adminRoutes.get("/subscribers", async (c) => {
 
 adminRoutes.get("/members", async (c) => {
   const db = getCommunityDb(c);
-  const members = await db.all<MemberProfile>(
-    `SELECT id, email, full_name, role, membership_tier, membership_status,
-            billing_provider, bio, preferred_reading_mode, last_login_at, created_at
-     FROM members
-     ORDER BY created_at DESC
-     LIMIT 500`
-  );
+  const members = await db
+    .all<MemberProfile>(
+      `SELECT id, email, full_name, role, membership_tier, membership_status,
+              billing_provider, bio, preferred_reading_mode,
+              auth_provider, avatar_url, email_verified,
+              last_login_at, created_at
+       FROM members
+       ORDER BY created_at DESC
+       LIMIT 500`
+    )
+    .catch(() =>
+      db.all<MemberProfile>(
+        `SELECT id, email, full_name, role, membership_tier, membership_status,
+                billing_provider, bio, preferred_reading_mode, last_login_at, created_at
+         FROM members
+         ORDER BY created_at DESC
+         LIMIT 500`
+      )
+    );
   return c.json({ members });
+});
+
+adminRoutes.post("/members/:id/reset-link", async (c) => {
+  const memberId = Number.parseInt(c.req.param("id"), 10);
+  if (!Number.isInteger(memberId) || memberId <= 0) {
+    return c.json({ error: "Invalid Member ID." }, 400);
+  }
+
+  const db = getCommunityDb(c);
+  const member = await db.first<{ id: number; email: string; membership_status: string }>(
+    "SELECT id, email, membership_status FROM members WHERE id = ? LIMIT 1",
+    [memberId]
+  );
+  if (!member) {
+    return c.json({ error: "Member not found." }, 404);
+  }
+  if (member.membership_status === "suspended") {
+    return c.json({ error: "Cannot issue a reset link for a suspended account." }, 403);
+  }
+
+  const { rawToken, expiresAt } = await issuePasswordResetToken(db, {
+    memberId: member.id,
+    email: member.email,
+    ttlMinutes: PASSWORD_RESET_TTL_MINUTES,
+  });
+
+  const baseUrl = resolveCanonicalBaseUrl(c);
+  const resetUrl = `${baseUrl}/get-involved?auth=reset&token=${encodeURIComponent(rawToken)}`;
+  return c.json({
+    resetUrl,
+    expiresAt,
+    email: member.email,
+    expiresMinutes: PASSWORD_RESET_TTL_MINUTES,
+  });
 });
 
 adminRoutes.patch("/members/:id", async (c) => {
@@ -1535,12 +1587,23 @@ adminRoutes.patch("/members/:id", async (c) => {
     await db.run(`UPDATE members SET ${updates.join(", ")} WHERE id = ?`, params);
   }
 
-  const member = await db.first<MemberProfile>(
-    `SELECT id, email, full_name, role, membership_tier, membership_status,
-            billing_provider, bio, preferred_reading_mode, last_login_at, created_at
-     FROM members WHERE id = ?`,
-    [memberId]
-  );
+  const member = await db
+    .first<MemberProfile>(
+      `SELECT id, email, full_name, role, membership_tier, membership_status,
+              billing_provider, bio, preferred_reading_mode,
+              auth_provider, avatar_url, email_verified,
+              last_login_at, created_at
+       FROM members WHERE id = ?`,
+      [memberId]
+    )
+    .catch(() =>
+      db.first<MemberProfile>(
+        `SELECT id, email, full_name, role, membership_tier, membership_status,
+                billing_provider, bio, preferred_reading_mode, last_login_at, created_at
+         FROM members WHERE id = ?`,
+        [memberId]
+      )
+    );
 
   return c.json({ member });
 });

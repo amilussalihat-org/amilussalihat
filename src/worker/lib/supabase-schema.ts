@@ -12,13 +12,37 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     bio TEXT NOT NULL DEFAULT '',
     preferred_reading_mode TEXT NOT NULL DEFAULT 'all',
     personal_settings_json TEXT NOT NULL DEFAULT '{}',
+    auth_provider TEXT NOT NULL DEFAULT 'email',
+    google_sub TEXT DEFAULT NULL,
+    avatar_url TEXT NOT NULL DEFAULT '',
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    password_updated_at TEXT DEFAULT NULL,
     last_login_at TEXT,
     created_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
     updated_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
   )`,
+  `ALTER TABLE members ADD COLUMN IF NOT EXISTS auth_provider TEXT NOT NULL DEFAULT 'email'`,
+  `ALTER TABLE members ADD COLUMN IF NOT EXISTS google_sub TEXT DEFAULT NULL`,
+  `ALTER TABLE members ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE members ADD COLUMN IF NOT EXISTS email_verified INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE members ADD COLUMN IF NOT EXISTS password_updated_at TEXT DEFAULT NULL`,
   `CREATE INDEX IF NOT EXISTS idx_members_email ON members(email)`,
   `CREATE INDEX IF NOT EXISTS idx_members_role ON members(role)`,
   `CREATE INDEX IF NOT EXISTS idx_members_created ON members(created_at DESC, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_members_google_sub ON members(google_sub)`,
+
+  `CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    id BIGSERIAL PRIMARY KEY,
+    member_id BIGINT REFERENCES members(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    used_at TEXT DEFAULT NULL,
+    created_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_email ON password_reset_tokens(lower(email), created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_expires ON password_reset_tokens(expires_at)`,
+  `ALTER TABLE password_reset_tokens ENABLE ROW LEVEL SECURITY`,
 
   `CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -446,6 +470,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
 
 export const SUPABASE_SEQUENCE_TABLES: readonly string[] = [
   "members",
+  "password_reset_tokens",
   "member_bookmarks",
   "subscribers",
   "articles",

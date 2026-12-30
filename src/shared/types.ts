@@ -151,6 +151,12 @@ export interface UserPersonalSettings {
   updated_at?: string;
 }
 
+export interface AuthProvidersStatus {
+  googleEnabled: boolean;
+  emailResetEnabled: boolean;
+  emailProvider: "resend" | "brevo" | "none";
+}
+
 export interface MemberProfile {
   id: number | null;
   email: string;
@@ -162,6 +168,10 @@ export interface MemberProfile {
   bio?: string;
   preferred_reading_mode?: string;
   personal_settings?: UserPersonalSettings;
+  auth_provider?: "email" | "google" | string;
+  avatar_url?: string;
+  email_verified?: number;
+  has_password?: boolean;
   last_login_at?: string | null;
   created_at?: string;
 }
