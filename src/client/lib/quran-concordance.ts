@@ -1,4 +1,8 @@
 import { cleanArabicForConcordance } from "../../shared/arabic-normalize";
+import {
+  foldLatinSearchDiacritics,
+  normalizeBengaliAndUnicodeSearch,
+} from "../../shared/quran-search";
 
 export { cleanArabicForConcordance };
 
@@ -306,16 +310,17 @@ export function compileConcordanceIndex(dataset: ConcordanceDataset): CompiledCo
     }
     rootUniqueAyahs[rId] = countUniqueAyahsFromCodes(rootOcc[rId]);
 
+    const rootMeaningsNorm = normalizeBengaliAndUnicodeSearch(meaningsBn);
     // Include root Bangla meanings + lemma meanings for fast bilingual root search
     const childGlosses: string[] = [];
     const childLemmas = lemmasByRoot[rId] || [];
     for (let k = 0; k < Math.min(childLemmas.length, 10); k++) {
       const lm = dataset.l[childLemmas[k]];
-      if (lm[4]) childGlosses.push(lm[4]);
-      if (lm[5]) childGlosses.push(lm[5]);
+      if (lm[4]) childGlosses.push(normalizeBengaliAndUnicodeSearch(lm[4]));
+      if (lm[5]) childGlosses.push(foldLatinSearchDiacritics(lm[5]));
       if (lm[3]) childGlosses.push(normalizeTranslitForSearch(lm[3]));
     }
-    rootSearchText[rId] = `${cleanRoot} ${formattedRoot} ${meaningsBn} ${childGlosses.join(" ")}`.toLowerCase();
+    rootSearchText[rId] = `${cleanRoot} ${formattedRoot} ${rootMeaningsNorm} ${childGlosses.join(" ")}`.toLowerCase();
   }
 
   for (const [, arr] of rootsByLetter.entries()) {
@@ -501,14 +506,15 @@ export function searchRoots(
   limit = 60
 ): RootSearchHit[] {
   const idx = compileConcordanceIndex(dataset);
-  const qRaw = String(rawQuery || "").trim();
+  const qRaw = normalizeBengaliAndUnicodeSearch(String(rawQuery || ""));
   const qArabic = cleanArabicForConcordance(qRaw);
+  const qArabicFolded = qArabic.replace(/[ءؤئ]/g, "ا");
   const qLatin = normalizeTranslitForSearch(qRaw);
-  const qLower = qRaw.toLowerCase();
+  const qLower = foldLatinSearchDiacritics(qRaw).toLowerCase();
 
   let candidateIds: number[];
   if (letterFilter) {
-    const cleanLetter = cleanArabicForConcordance(letterFilter).charAt(0);
+    const cleanLetter = cleanArabicForConcordance(letterFilter).replace(/[ءؤئ]/g, "ا").charAt(0);
     candidateIds = idx.rootsByLetter.get(cleanLetter) || [];
   } else if (!qRaw) {
     candidateIds = dataset.r
@@ -527,11 +533,17 @@ export function searchRoots(
     }
 
     let score = 0;
-    if (qArabic && cleanRoot === qArabic) {
+    if (qArabic && (cleanRoot === qArabic || (qArabicFolded && cleanRoot === qArabicFolded))) {
       score = 1_000_000 + idx.rootOcc[rId].length;
-    } else if (qArabic && cleanRoot.startsWith(qArabic)) {
+    } else if (
+      qArabic &&
+      (cleanRoot.startsWith(qArabic) || (qArabicFolded && cleanRoot.startsWith(qArabicFolded)))
+    ) {
       score = 500_000 + idx.rootOcc[rId].length;
-    } else if (qArabic && cleanRoot.includes(qArabic)) {
+    } else if (
+      qArabic &&
+      (cleanRoot.includes(qArabic) || (qArabicFolded && cleanRoot.includes(qArabicFolded)))
+    ) {
       score = 200_000 + idx.rootOcc[rId].length;
     } else {
       const searchHay = idx.rootSearchText[rId];
@@ -609,11 +621,12 @@ export function searchLemmasAndWords(
   limit = 60
 ): WordSearchHit[] {
   const idx = compileConcordanceIndex(dataset);
-  const qRaw = String(rawQuery || "").trim();
+  const qRaw = normalizeBengaliAndUnicodeSearch(String(rawQuery || ""));
   const qArabic = cleanArabicForConcordance(qRaw);
+  const qArabicFolded = qArabic.replace(/[ءؤئ]/g, "ا");
   const qArabicBare = qArabic.startsWith("ال") && qArabic.length > 3 ? qArabic.slice(2) : qArabic;
   const qLatin = normalizeTranslitForSearch(qRaw);
-  const qLower = qRaw.toLowerCase();
+  const qLower = foldLatinSearchDiacritics(qRaw).toLowerCase();
 
   if (mode === "lemma") {
     const scored: Array<{ id: number; score: number }> = [];
@@ -625,15 +638,30 @@ export function searchLemmasAndWords(
         continue;
       }
       let score = 0;
-      if (qArabic && (cleanLemma === qArabic || cleanLemma === qArabicBare)) {
+      const cleanFolded = cleanLemma.replace(/[ءؤئ]/g, "ا");
+      if (
+        qArabic &&
+        (cleanLemma === qArabic ||
+          cleanLemma === qArabicBare ||
+          (qArabicFolded && cleanFolded === qArabicFolded))
+      ) {
         score = 1_000_000 + count;
-      } else if (qArabic && (cleanLemma.startsWith(qArabic) || cleanLemma.startsWith(qArabicBare))) {
+      } else if (
+        qArabic &&
+        (cleanLemma.startsWith(qArabic) ||
+          cleanLemma.startsWith(qArabicBare) ||
+          (qArabicFolded && cleanFolded.startsWith(qArabicFolded)))
+      ) {
         score = 500_000 + count;
-      } else if (qArabic && cleanLemma.includes(qArabicBare || qArabic)) {
+      } else if (
+        qArabic &&
+        (cleanLemma.includes(qArabicBare || qArabic) ||
+          (qArabicFolded && cleanFolded.includes(qArabicFolded)))
+      ) {
         score = 200_000 + count;
       } else {
         const trNorm = idx.lemmaSearchTranslit[lId] || "";
-        const bnLower = bn.toLowerCase();
+        const bnLower = normalizeBengaliAndUnicodeSearch(bn).toLowerCase();
         const enLower = en.toLowerCase();
         if (qLatin.length >= 2 && (trNorm === qLatin || trNorm === `l${qLatin}`)) {
           score = 800_000 + count;
@@ -675,19 +703,29 @@ export function searchLemmasAndWords(
       continue;
     }
     let score = 0;
-    if (qArabic && cleanWord === qArabic) {
+    const cleanFolded = cleanWord.replace(/[ءؤئ]/g, "ا");
+    if (qArabic && (cleanWord === qArabic || (qArabicFolded && cleanFolded === qArabicFolded))) {
       score = 1_000_000 + count;
-    } else if (qArabic && (cleanWord.startsWith(qArabic) || cleanWord === qArabicBare)) {
+    } else if (
+      qArabic &&
+      (cleanWord.startsWith(qArabic) ||
+        cleanWord === qArabicBare ||
+        (qArabicFolded && cleanFolded.startsWith(qArabicFolded)))
+    ) {
       score = 500_000 + count;
-    } else if (qArabic && cleanWord.includes(qArabic)) {
+    } else if (
+      qArabic &&
+      (cleanWord.includes(qArabic) || (qArabicFolded && cleanFolded.includes(qArabicFolded)))
+    ) {
       score = 200_000 + count;
     } else {
       const trNorm = idx.formSearchTranslit[fId] || "";
+      const bnLower = normalizeBengaliAndUnicodeSearch(bn).toLowerCase();
       if (qLatin.length >= 2 && trNorm === qLatin) {
         score = 800_000 + count;
       } else if (qLatin.length >= 2 && trNorm.includes(qLatin)) {
         score = 120_000 + count;
-      } else if (qLower && (bn.toLowerCase().includes(qLower) || en.toLowerCase().includes(qLower))) {
+      } else if (qLower && (bnLower.includes(qLower) || en.toLowerCase().includes(qLower))) {
         score = 80_000 + count;
       }
     }

@@ -403,7 +403,7 @@ communityRoutes.get("/site-settings/page-copy", (c) =>
       const pageCopy = await loadPageCopy(db);
       return c.json({ pageCopy });
     },
-    { browserMaxAge: 120 }
+    { browserMaxAge: 0 }
   )
 );
 
@@ -417,7 +417,7 @@ communityRoutes.get("/site-settings/public", (c) =>
       const settings = await loadPublicSiteSettings(db);
       return c.json(settings);
     },
-    { browserMaxAge: 120 }
+    { browserMaxAge: 0 }
   )
 );
 

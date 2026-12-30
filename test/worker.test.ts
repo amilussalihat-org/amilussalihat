@@ -1346,10 +1346,11 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(res.rootSummary.items[0].matchedPositions).toEqual([3, 4]);
     expect(res.rootSummary.items[1].matchedPositions).toEqual([1, 2]);
 
-    // GTAF Root search works with joined/spaced Arabic, Bangla meaning, & Arabic alphabet letter
+    // GTAF Root search works with joined/spaced Arabic, Bangla meaning (including NFD য+় vs য়), & Arabic alphabet letter
     expect(searchRoots(dataset, "رحم")[0].cleanRoot).toBe("رحم");
     expect(searchRoots(dataset, "ر ح م")[0].cleanRoot).toBe("رحم");
     expect(searchRoots(dataset, "দয়া")[0].cleanRoot).toBe("رحم");
+    expect(searchRoots(dataset, "দ\u09AF\u09BCা")[0].cleanRoot).toBe("رحم");
     expect(searchRoots(dataset, "", "ر").map((r) => r.cleanRoot)).toEqual(["رحم"]);
 
     // Filtering within a root narrows cleanly by derived base word (lemma)
@@ -1362,6 +1363,20 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(searchLemmasAndWords(dataset, "rahman", "lemma")[0].cleanWord).toBe("رحمن");
     expect(searchLemmasAndWords(dataset, "Gracious", "lemma")[0].cleanWord).toBe("رحمن");
     expect(searchLemmasAndWords(dataset, "দয়ালু", "word")[0].cleanWord).toBe("الرحيم");
+    expect(searchLemmasAndWords(dataset, "দ\u09AF\u09BCালু", "word")[0].cleanWord).toBe("الرحيم");
+
+    // Arabic Hamza-to-Alef folding lets keyboard queries like `س ء ل` match normalized root `سال`
+    const hamzaDataset: ConcordanceDataset = {
+      v: 2,
+      a: [[1, 1, "سَأَلَ"]],
+      r: [["سال", "س ا ل", "প্রশ্ন করা"]],
+      g: ["Verb"],
+      l: [["سال", "سَأَلَ", 0, "saala", "জিজ্ঞাসা করা", "asked"]],
+      f: [["سال", "سَأَلَ", 0, "saala", "জিজ্ঞাসা করা", "asked"]],
+      m: [[0, 0]],
+    };
+    expect(searchRoots(hamzaDataset, "س ء ل")[0].cleanRoot).toBe("سال");
+    expect(searchLemmasAndWords(hamzaDataset, "سأل", "lemma")[0].cleanWord).toBe("سال");
 
     const batchRes = await exports.default.fetch(
       "http://example.com/api/ayahs/by-keys?keys=1:1,1:3,bad-key,1:1"

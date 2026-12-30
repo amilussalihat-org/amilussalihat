@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowUp,
   CheckCircle2,
   MousePointerClick,
   RefreshCw,
@@ -50,6 +51,8 @@ export function AdminPageCopyEditor() {
     type: "success" | "error";
     text: string;
   } | null>(null);
+  const selectorPanelRef = useRef<HTMLElement | null>(null);
+  const editorPanelRef = useRef<HTMLDivElement | null>(null);
 
   const loadFromServer = useCallback(async () => {
     setLoading(true);
@@ -245,7 +248,7 @@ export function AdminPageCopyEditor() {
   const pageModifiedCount = Object.keys(draft[activeSection.id] ?? {}).length;
 
   return (
-    <div className="space-y-6" data-testid="admin-page-copy-editor">
+    <div className="min-w-0 space-y-6 overflow-x-hidden" data-testid="admin-page-copy-editor">
       {/* Top Info & Global Actions Banner */}
       <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -329,14 +332,25 @@ export function AdminPageCopyEditor() {
       </div>
 
       {/* Main Layout: Page Sidebar + Active Page Items */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Page Selector */}
-        <aside className="lg:col-span-3 space-y-2">
-          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-3 space-y-1.5">
-            <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-              {t("পেইজ নির্বাচন করুন", "Select Page")} ({PAGE_COPY_CATALOG.length})
+        <aside ref={selectorPanelRef} className="min-w-0 lg:col-span-3 space-y-2 scroll-mt-24">
+          <div className="min-w-0 overflow-hidden rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-2.5 sm:p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 px-1 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+              <span>
+                {t("পেইজ নির্বাচন করুন", "Select Page")} ({PAGE_COPY_CATALOG.length})
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  editorPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+                }
+                className="lg:hidden rounded-lg bg-emerald-700/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA] cursor-pointer"
+              >
+                {t("এডিটে যান ↓", "Jump to Fields ↓")}
+              </button>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1.5">
+            <div className="grid min-w-0 grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1.5">
               {PAGE_COPY_CATALOG.map((sec) => {
                 const modCount = Object.keys(draft[sec.id] ?? {}).length;
                 const active = sec.id === activeSection.id;
@@ -348,14 +362,22 @@ export function AdminPageCopyEditor() {
                     onClick={() => {
                       setSelectedPageId(sec.id);
                       setSearchQuery("");
+                      if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                        requestAnimationFrame(() => {
+                          editorPanelRef.current?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "start",
+                          });
+                        });
+                      }
                     }}
-                    className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition-all cursor-pointer ${
+                    className={`flex w-full min-w-0 items-center justify-between gap-1.5 overflow-hidden rounded-xl px-2.5 py-2 sm:px-3 text-left text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${
                       active
                         ? "btn-logo shadow-xs"
-                        : "hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                        : "hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-soft)]/50 lg:border-transparent"
                     }`}
                   >
-                    <span className="font-bengali truncate">
+                    <span className="min-w-0 flex-1 font-bengali truncate">
                       {lang === "en" ? sec.titleEn : sec.titleBn}
                     </span>
                     <span
@@ -379,14 +401,30 @@ export function AdminPageCopyEditor() {
         </aside>
 
         {/* Right: Editable Controls for Selected Page */}
-        <div className="lg:col-span-9 space-y-4">
+        <div
+          ref={editorPanelRef}
+          id="page-copy-editor-panel"
+          className="min-w-0 lg:col-span-9 space-y-4 scroll-mt-24"
+        >
           {/* Active Page Filter + Search Header */}
-          <div className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-4">
+          <div className="min-w-0 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)]">
-                  {lang === "en" ? activeSection.titleEn : activeSection.titleBn}
-                </h3>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-bengali text-lg font-bold text-[var(--text-primary)]">
+                    {lang === "en" ? activeSection.titleEn : activeSection.titleBn}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      selectorPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+                    }
+                    className="lg:hidden inline-flex items-center gap-1 rounded-lg border border-[var(--border-soft)] px-2 py-1 text-[10px] font-semibold text-[var(--text-secondary)] cursor-pointer shrink-0"
+                  >
+                    <ArrowUp className="h-3 w-3" />
+                    <span>{t("পেইজ বদল", "Change Page")}</span>
+                  </button>
+                </div>
                 <p className="text-xs text-[var(--text-secondary)]">
                   {lang === "en" ? activeSection.descEn : activeSection.descBn}
                 </p>

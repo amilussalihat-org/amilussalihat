@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowUpRight,
@@ -115,6 +115,7 @@ export function WordConcordanceModal({
   const [browseOpen, setBrowseOpen] = useState<boolean>(!selectedWord);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [letterFilter, setLetterFilter] = useState<string>("");
+  const modalBodyRef = useRef<HTMLDivElement | null>(null);
 
   // Interactive overrides when searching or drilling down
   const [manualRootId, setManualRootId] = useState<number | null>(null);
@@ -506,6 +507,12 @@ export function WordConcordanceModal({
     }
   };
 
+  const scrollModalTop = () => {
+    requestAnimationFrame(() => {
+      modalBodyRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  };
+
   const selectRoot = (rootId: number, derivedLemma: number | null = null) => {
     setActiveTab("root");
     setManualRootId(rootId);
@@ -513,6 +520,7 @@ export function WordConcordanceModal({
     setSurahFilter("all");
     setPage(1);
     setBrowseOpen(false);
+    scrollModalTop();
   };
 
   const selectLemma = (lemmaId: number) => {
@@ -522,6 +530,7 @@ export function WordConcordanceModal({
     setSurahFilter("all");
     setPage(1);
     setBrowseOpen(false);
+    scrollModalTop();
   };
 
   const selectExactWord = (formId: number | undefined, cleanWord: string) => {
@@ -531,6 +540,7 @@ export function WordConcordanceModal({
     setSurahFilter("all");
     setPage(1);
     setBrowseOpen(false);
+    scrollModalTop();
   };
 
   const formatSurahOptionLabel = (surahNumber: number, count: number) => {
@@ -587,10 +597,15 @@ export function WordConcordanceModal({
               }`}
             >
               <Search className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline font-bengali">
-                {browseOpen
-                  ? t("সার্চ লুকান", "Hide Search")
-                  : t("নতুন রুট/শব্দ খুঁজুন", "Search Root / Word")}
+              <span className="font-bengali">
+                <span className="sm:hidden">
+                  {browseOpen ? t("লুকান", "Hide") : t("খুঁজুন", "Search")}
+                </span>
+                <span className="hidden sm:inline">
+                  {browseOpen
+                    ? t("সার্চ লুকান", "Hide Search")
+                    : t("নতুন রুট/শব্দ খুঁজুন", "Search Root / Word")}
+                </span>
               </span>
             </button>
 
@@ -679,7 +694,7 @@ export function WordConcordanceModal({
         </div>
 
         {/* Scrollable Content Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-4">
+        <div ref={modalBodyRef} className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-4">
           {loadingDataset ? (
             <div className="flex flex-col items-center justify-center py-16 gap-3 text-sm text-[var(--text-secondary)]">
               <Loader2 className="h-7 w-7 animate-spin text-emerald-700 dark:text-[#E0CEBA]" />
@@ -707,7 +722,13 @@ export function WordConcordanceModal({
                     <input
                       type="text"
                       value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSearchQuery(val);
+                        if (val.trim() && letterFilter) {
+                          setLetterFilter("");
+                        }
+                      }}
                       placeholder={
                         activeTab === "root"
                           ? t(
@@ -722,10 +743,14 @@ export function WordConcordanceModal({
                       className="w-full bg-transparent px-2.5 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 focus:outline-none"
                       data-testid="concordance-search-input"
                     />
-                    {searchQuery && (
+                    {(searchQuery || letterFilter) && (
                       <button
                         type="button"
-                        onClick={() => setSearchQuery("")}
+                        onClick={() => {
+                          setSearchQuery("");
+                          setLetterFilter("");
+                        }}
+                        aria-label={t("সার্চ ও ফিল্টার মুছুন", "Clear search and filter")}
                         className="rounded-lg px-2 py-1 text-xs text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5" />
@@ -783,9 +808,10 @@ export function WordConcordanceModal({
                             <button
                               key={letter}
                               type="button"
-                              onClick={() =>
-                                setLetterFilter((prev) => (prev === letter ? "" : letter))
-                              }
+                              onClick={() => {
+                                setSearchQuery("");
+                                setLetterFilter((prev) => (prev === letter ? "" : letter));
+                              }}
                               data-testid={`root-letter-${letter}`}
                               className={`font-arabic flex h-8 w-8 items-center justify-center rounded-lg border text-base font-bold transition-all cursor-pointer ${
                                 isSel
@@ -801,9 +827,33 @@ export function WordConcordanceModal({
                     </div>
                   )}
 
+                  {/* Result count & tap cue */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                    <span className="font-bengali font-medium">
+                      {activeTab === "root"
+                        ? letterFilter
+                          ? t(
+                              `'${letterFilter}' দিয়ে রুট পাওয়া গেছে (${localizeDigits(rootSearchHits.length, lang)}টি) — আয়াত দেখতে কার্ডে ট্যাপ করুন`,
+                              `Roots starting with '${letterFilter}' (${rootSearchHits.length}) — tap any card to view Ayahs`
+                            )
+                          : t(
+                              `মিলিত রুট (${localizeDigits(rootSearchHits.length, lang)}টি) — আয়াত দেখতে কার্ডে ট্যাপ করুন`,
+                              `Matching roots (${rootSearchHits.length}) — tap any card to view Ayahs`
+                            )
+                        : t(
+                            `মিলিত শব্দ (${localizeDigits(wordSearchHits.length, lang)}টি) — আয়াত দেখতে কার্ডে ট্যাপ করুন`,
+                            `Matching words (${wordSearchHits.length}) — tap any card to view Ayahs`
+                          )}
+                    </span>
+                  </div>
+
                   {/* Matching Search Results Cards */}
                   {activeTab === "root" ? (
-                    <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+                    <div
+                      className={`grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 ${
+                        activeRootDetail ? "max-h-56 overflow-y-auto pr-1" : ""
+                      }`}
+                    >
                       {rootSearchHits.map((hit) => {
                         const isSelected = effectiveRootId === hit.rootId;
                         return (
@@ -866,7 +916,11 @@ export function WordConcordanceModal({
                       )}
                     </div>
                   ) : (
-                    <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+                    <div
+                      className={`grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 ${
+                        activeSummary?.items.length ? "max-h-56 overflow-y-auto pr-1" : ""
+                      }`}
+                    >
                       {wordSearchHits.map((hit) => {
                         const isSelected =
                           activeTab === "lemma"
