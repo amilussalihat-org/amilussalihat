@@ -14,6 +14,7 @@ import {
   Users,
 } from "lucide-react";
 import type { Article, DonationFund, SiteLanguage, SocialActivity } from "../../shared/types";
+import { parseArticleCategories } from "../../shared/site-settings";
 import { ActivityCard } from "./ActivityCard";
 import { FundCard } from "./FundCard";
 import { prefetchSurah } from "../lib/api";
@@ -576,10 +577,19 @@ export function HomeBelowFold({
               className="flex flex-col justify-between rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-5 transition-all hover:-translate-y-0.5 hover:border-emerald-600/50 hover:shadow-md dark:hover:border-white/40 dark:hover:shadow-lg"
             >
               <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
-                    {lang === "en" ? instantTranslateBnToEnCached(article.category) : article.category}
-                  </span>
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {parseArticleCategories(article.categories, article.category)
+                      .slice(0, 2)
+                      .map((cat) => (
+                        <span
+                          key={cat}
+                          className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]"
+                        >
+                          {lang === "en" ? instantTranslateBnToEnCached(cat) : cat}
+                        </span>
+                      ))}
+                  </div>
                   <span className="text-[var(--text-secondary)]">
                     {formatNumber(article.reading_time_minutes, lang)}{" "}
                     {t("মিনিট পাঠ", "min read")}

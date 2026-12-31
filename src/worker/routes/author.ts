@@ -1,12 +1,17 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { Article } from "../../shared/types";
-import { normalizeArticleRecord } from "../../shared/site-settings";
+import {
+  ADMIN_OFFICIAL_CATEGORY,
+  isReservedAdminCategory,
+  normalizeArticleRecord,
+} from "../../shared/site-settings";
 import { type AppEnv, type AuthSession, requireAuthorOrAdmin } from "../lib/auth";
 import {
   articleInputSchema,
   createArticleRecord,
   purgeArticlesAndFeedsCache,
+  resolveAuthorPersonalCategoryName,
   toggleArticlePublishRecord,
   updateArticleRecord,
 } from "../lib/article-service";
@@ -32,7 +37,8 @@ authorRoutes.get("/articles", async (c) => {
 
   const db = getCommunityDb(c);
   const scope = (c.req.query("scope") ?? "").trim();
-  const isAllAdmin = user.role === "admin" && scope !== "mine";
+  const isAdmin = user.role === "admin";
+  const isAllAdmin = isAdmin && scope !== "mine";
 
   const [articles, taxonomies] = await Promise.all([
     isAllAdmin
@@ -43,8 +49,12 @@ authorRoutes.get("/articles", async (c) => {
             [user.memberId]
           )
         : Promise.resolve([] as Article[]),
-    listArticleTaxonomies(db),
+    listArticleTaxonomies(db, { includeReservedAdmin: isAdmin }),
   ]);
+
+  const personalCategory = isAdmin
+    ? ADMIN_OFFICIAL_CATEGORY
+    : resolveAuthorPersonalCategoryName(user.fullName, user.memberId);
 
   return c.json({
     articles: articles.map((a) => normalizeArticleRecord(a)),
@@ -55,6 +65,7 @@ authorRoutes.get("/articles", async (c) => {
       full_name: user.fullName,
       email: user.email,
       role: user.role,
+      category_name: personalCategory,
     },
   });
 });
@@ -75,11 +86,16 @@ authorRoutes.post("/articles", async (c) => {
   const db = getCommunityDb(c);
   const result = await createArticleRecord(c, db, parsed.data, {
     authorMemberId: user.memberId,
+    actorRole: user.role,
+    memberFullName: user.fullName,
     fallbackAuthorName: user.fullName || "আমিলুস সালিহাত লেখক",
   });
 
   if (result.status !== 201 || !result.article) {
-    return c.json({ error: result.error ?? "Failed to create article." }, 503);
+    return c.json(
+      { error: result.error ?? "Failed to create article." },
+      result.status === 403 ? 403 : 503
+    );
   }
   return c.json({ article: result.article }, 201);
 });
@@ -115,10 +131,16 @@ authorRoutes.put("/articles/:id", async (c) => {
   }
 
   const result = await updateArticleRecord(c, db, existing, parsed.data, {
+    actorRole: user.role,
+    actorMemberId: user.memberId,
+    memberFullName: user.fullName,
     fallbackAuthorName: user.fullName,
   });
   if (result.status !== 200 || !result.article) {
-    return c.json({ error: result.error ?? "Failed to update article." }, 503);
+    return c.json(
+      { error: result.error ?? "Failed to update article." },
+      result.status === 403 ? 403 : 503
+    );
   }
   return c.json({ article: result.article });
 });
@@ -181,6 +203,11 @@ authorRoutes.delete("/articles/:id", async (c) => {
 
 // POST /api/author/taxonomies - Allow authorized Authors to create tags or categories while writing
 authorRoutes.post("/taxonomies", async (c) => {
+  const user = c.get("authUser");
+  if (!user) {
+    return c.json({ error: "Authentication required." }, 401);
+  }
+
   const body = await c.req.json().catch(() => null);
   const parsed = z
     .object({
@@ -192,8 +219,18 @@ authorRoutes.post("/taxonomies", async (c) => {
     return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid category or tag." }, 400);
   }
 
+  const isAdmin = user.role === "admin";
+  if (!isAdmin && parsed.data.kind === "category" && isReservedAdminCategory(parsed.data.name)) {
+    return c.json(
+      {
+        error: `লেখক হিসেবে "${ADMIN_OFFICIAL_CATEGORY}" ক্যাটাগরি তৈরি বা ব্যবহার করা যাবে না।`,
+      },
+      403
+    );
+  }
+
   const db = getCommunityDb(c);
   const created = await createArticleTaxonomyItem(db, parsed.data.kind, parsed.data.name);
-  const taxonomies = await listArticleTaxonomies(db);
+  const taxonomies = await listArticleTaxonomies(db, { includeReservedAdmin: isAdmin });
   return c.json({ ok: true, created, ...taxonomies }, 201);
 });

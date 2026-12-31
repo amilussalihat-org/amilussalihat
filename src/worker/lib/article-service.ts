@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { z } from "zod";
-import type { Article } from "../../shared/types";
+import type { Article, MemberRole } from "../../shared/types";
 import {
   buildAutoExcerpt,
   looksLikeHtml,
@@ -10,8 +10,13 @@ import {
   stripHtmlToText,
 } from "../../shared/post-html";
 import {
+  ADMIN_OFFICIAL_CATEGORY,
+  isReservedAdminCategory,
   normalizeArticleRecord,
+  normalizeCategoryName,
+  parseArticleCategories,
   parseArticleTags,
+  serializeArticleCategories,
   serializeArticleTags,
 } from "../../shared/site-settings";
 import type { AppEnv } from "./auth";
@@ -23,10 +28,80 @@ import {
   isPgCircuitOpen,
   openHyperdrivePostgresDirect,
 } from "./hybrid-db";
-import { upsertArticleTaxonomies } from "./site-store";
+import { runWithArticleCategoriesSchema, upsertArticleTaxonomies } from "./site-store";
 import { warmArticleTranslations } from "./translator";
 
 export const DEFAULT_EDITORIAL_AUTHOR = "আমিলুস সালিহাত সম্পাদকীয়";
+
+export function resolveAuthorPersonalCategoryName(
+  rawFullName: string,
+  memberId?: number | null
+): string {
+  const clean = normalizeCategoryName(rawFullName);
+  if (clean && !isReservedAdminCategory(clean)) {
+    return clean;
+  }
+  return memberId ? `লেখক #${memberId}` : "";
+}
+
+export function resolveArticleCategoriesForActor(opts: {
+  actorRole: MemberRole;
+  memberId: number | null;
+  memberFullName?: string;
+  authorName?: string;
+  inputCategory?: string;
+  inputCategories?: unknown;
+  existingArticle?: Article | null;
+}):
+  | { ok: true; primaryCategory: string; categories: string[] }
+  | { ok: false; error: string } {
+  const submittedPrimary = normalizeCategoryName(opts.inputCategory);
+  const submittedList = parseArticleCategories(opts.inputCategories, submittedPrimary);
+
+  if (opts.actorRole !== "admin") {
+    if (submittedList.some((cat) => isReservedAdminCategory(cat))) {
+      return {
+        ok: false,
+        error: `লেখক হিসেবে "${ADMIN_OFFICIAL_CATEGORY}" ক্যাটাগরিতে পোস্ট করা যাবে না। এটি শুধুমাত্র অ্যাডমিনের জন্য সংরক্ষিত।`,
+      };
+    }
+    const authorCategory = resolveAuthorPersonalCategoryName(
+      opts.memberFullName || opts.authorName || "",
+      opts.memberId
+    );
+    const merged = parseArticleCategories([
+      ...submittedList,
+      ...(authorCategory ? [authorCategory] : []),
+    ]);
+    const primaryCategory =
+      submittedPrimary || merged[0] || authorCategory || "Quranic Reflections";
+    const categories = parseArticleCategories(merged, primaryCategory);
+    return {
+      ok: true,
+      primaryCategory,
+      categories: categories.length > 0 ? categories : [primaryCategory],
+    };
+  }
+
+  const isAdminOwnedArticle =
+    !opts.existingArticle ||
+    opts.existingArticle.author_member_id == null ||
+    (opts.memberId !== null &&
+      Number(opts.existingArticle.author_member_id) === Number(opts.memberId));
+
+  const combined = isAdminOwnedArticle
+    ? parseArticleCategories([...submittedList, ADMIN_OFFICIAL_CATEGORY])
+    : submittedList;
+
+  const fallback = isAdminOwnedArticle ? ADMIN_OFFICIAL_CATEGORY : "Quranic Reflections";
+  const primaryCategory = submittedPrimary || combined[0] || fallback;
+  const categories = parseArticleCategories(combined, primaryCategory);
+  return {
+    ok: true,
+    primaryCategory,
+    categories: categories.length > 0 ? categories : [primaryCategory],
+  };
+}
 
 export const articleInputSchema = z
   .object({
@@ -35,7 +110,8 @@ export const articleInputSchema = z
     title_bn: z.string().trim().max(240).optional().default(""),
     excerpt: z.string().trim().max(2000).optional().default(""),
     content: z.string().trim().min(2, "প্রবন্ধের মূল লেখা অন্তত ২ অক্ষরের হতে হবে।"),
-    category: z.string().trim().max(80).optional().default("Quranic Reflections"),
+    category: z.string().trim().max(80).optional().default(""),
+    categories: z.union([z.array(z.string().trim().max(80)), z.string()]).optional().default([]),
     tags: z.union([z.array(z.string().trim().max(50)), z.string()]).optional().default([]),
     cover_image: z.string().trim().max(800).optional().default(""),
     video_url: z.string().trim().max(500).optional().default(""),
@@ -154,18 +230,37 @@ export async function createArticleRecord(
   c: Context<AppEnv>,
   db: HybridDb,
   d: ParsedArticleInput,
-  opts: { authorMemberId: number | null; fallbackAuthorName?: string }
+  opts: {
+    authorMemberId: number | null;
+    actorRole?: MemberRole;
+    memberFullName?: string;
+    fallbackAuthorName?: string;
+  }
 ): Promise<{
-  status: 201 | 503;
-  article?: Omit<Article, "tags"> & { tags: string[] };
+  status: 201 | 403 | 503;
+  article?: Omit<Article, "tags" | "categories"> & { categories: string[]; tags: string[] };
   error?: string;
 }> {
   const titleBn = d.title_bn;
   const title = d.title || titleBn;
-  const category = d.category || "Quranic Reflections";
+  const actorRole: MemberRole = opts.actorRole ?? "admin";
+  const authorName = d.author_name?.trim() || opts.fallbackAuthorName || DEFAULT_EDITORIAL_AUTHOR;
+  const resolvedCategories = resolveArticleCategoriesForActor({
+    actorRole,
+    memberId: opts.authorMemberId,
+    memberFullName: opts.memberFullName,
+    authorName,
+    inputCategory: d.category,
+    inputCategories: d.categories,
+  });
+  if (!resolvedCategories.ok) {
+    return { status: 403, error: resolvedCategories.error };
+  }
+  const category = resolvedCategories.primaryCategory;
+  const categories = resolvedCategories.categories;
+  const serializedCategories = serializeArticleCategories(categories, category);
   const parsedTags = parseArticleTags(d.tags);
   const serializedTags = serializeArticleTags(parsedTags);
-  const authorName = d.author_name?.trim() || opts.fallbackAuthorName || DEFAULT_EDITORIAL_AUTHOR;
   const coverImage = d.cover_image.trim() ? (normalizePostImageSrc(d.cover_image) ?? "") : "";
   const parsedVideo = d.video_url.trim() ? parseYouTubeUrl(d.video_url) : null;
   const videoUrl = parsedVideo ? parsedVideo.watchUrl : "";
@@ -183,32 +278,35 @@ export async function createArticleRecord(
   const publishedAt = d.is_published ? nowIso : null;
 
   try {
-    const newId = await db.insertReturningId(
-      `INSERT INTO articles (
-         slug, title, title_bn, excerpt, content, category, tags, cover_image, video_url,
-         author_name, author_member_id, reading_time_minutes, is_published, published_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        slug,
-        title,
-        titleBn,
-        finalExcerpt,
-        cleanContent,
-        category,
-        serializedTags,
-        coverImage,
-        videoUrl,
-        authorName,
-        opts.authorMemberId,
-        readingTime,
-        d.is_published ? 1 : 0,
-        publishedAt,
-        nowIso,
-        nowIso,
-      ]
+    const newId = await runWithArticleCategoriesSchema(db, () =>
+      db.insertReturningId(
+        `INSERT INTO articles (
+           slug, title, title_bn, excerpt, content, category, categories, tags, cover_image, video_url,
+           author_name, author_member_id, reading_time_minutes, is_published, published_at, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          slug,
+          title,
+          titleBn,
+          finalExcerpt,
+          cleanContent,
+          category,
+          serializedCategories,
+          serializedTags,
+          coverImage,
+          videoUrl,
+          authorName,
+          opts.authorMemberId,
+          readingTime,
+          d.is_published ? 1 : 0,
+          publishedAt,
+          nowIso,
+          nowIso,
+        ]
+      )
     );
 
-    await upsertArticleTaxonomies(db, category, parsedTags);
+    await upsertArticleTaxonomies(db, categories, parsedTags);
     const article = await db.first<Article>("SELECT * FROM articles WHERE id = ?", [newId]);
     if (!article) {
       return { status: 503, error: "Article creation could not be verified." };
@@ -235,19 +333,39 @@ export async function updateArticleRecord(
   db: HybridDb,
   existing: Article,
   d: ParsedArticleInput,
-  opts: { fallbackAuthorName?: string }
+  opts: {
+    actorRole?: MemberRole;
+    actorMemberId?: number | null;
+    memberFullName?: string;
+    fallbackAuthorName?: string;
+  }
 ): Promise<{
-  status: 200 | 503;
-  article?: Omit<Article, "tags"> & { tags: string[] };
+  status: 200 | 403 | 503;
+  article?: Omit<Article, "tags" | "categories"> & { categories: string[]; tags: string[] };
   error?: string;
 }> {
   const titleBn = d.title_bn;
   const title = d.title || titleBn || existing.title;
-  const category = d.category || "Quranic Reflections";
-  const parsedTags = parseArticleTags(d.tags);
-  const serializedTags = serializeArticleTags(parsedTags);
+  const actorRole: MemberRole = opts.actorRole ?? "admin";
   const authorName =
     d.author_name?.trim() || existing.author_name || opts.fallbackAuthorName || DEFAULT_EDITORIAL_AUTHOR;
+  const resolvedCategories = resolveArticleCategoriesForActor({
+    actorRole,
+    memberId: opts.actorMemberId ?? null,
+    memberFullName: opts.memberFullName,
+    authorName,
+    inputCategory: d.category,
+    inputCategories: d.categories,
+    existingArticle: existing,
+  });
+  if (!resolvedCategories.ok) {
+    return { status: 403, error: resolvedCategories.error };
+  }
+  const category = resolvedCategories.primaryCategory;
+  const categories = resolvedCategories.categories;
+  const serializedCategories = serializeArticleCategories(categories, category);
+  const parsedTags = parseArticleTags(d.tags);
+  const serializedTags = serializeArticleTags(parsedTags);
   const coverImage = d.cover_image.trim() ? (normalizePostImageSrc(d.cover_image) ?? "") : "";
   const parsedVideo = d.video_url.trim() ? parseYouTubeUrl(d.video_url) : null;
   const videoUrl = parsedVideo ? parsedVideo.watchUrl : "";
@@ -272,43 +390,47 @@ export async function updateArticleRecord(
     isPublishedInt === 1 ? existing.published_at || nowIso : existing.published_at;
 
   try {
-    await db.run(
-      `UPDATE articles SET
-         slug = ?,
-         title = ?,
-         title_bn = ?,
-         excerpt = ?,
-         content = ?,
-         category = ?,
-         tags = ?,
-         cover_image = ?,
-         video_url = ?,
-         author_name = ?,
-         reading_time_minutes = ?,
-         is_published = ?,
-         published_at = ?,
-         updated_at = ?
-       WHERE id = ?`,
-      [
-        nextSlug,
-        title,
-        titleBn,
-        finalExcerpt,
-        cleanContent,
-        category,
-        serializedTags,
-        coverImage,
-        videoUrl,
-        authorName,
-        readingTime,
-        isPublishedInt,
-        publishedAt,
-        nowIso,
-        existing.id,
-      ]
+    await runWithArticleCategoriesSchema(db, () =>
+      db.run(
+        `UPDATE articles SET
+           slug = ?,
+           title = ?,
+           title_bn = ?,
+           excerpt = ?,
+           content = ?,
+           category = ?,
+           categories = ?,
+           tags = ?,
+           cover_image = ?,
+           video_url = ?,
+           author_name = ?,
+           reading_time_minutes = ?,
+           is_published = ?,
+           published_at = ?,
+           updated_at = ?
+         WHERE id = ?`,
+        [
+          nextSlug,
+          title,
+          titleBn,
+          finalExcerpt,
+          cleanContent,
+          category,
+          serializedCategories,
+          serializedTags,
+          coverImage,
+          videoUrl,
+          authorName,
+          readingTime,
+          isPublishedInt,
+          publishedAt,
+          nowIso,
+          existing.id,
+        ]
+      )
     );
 
-    await upsertArticleTaxonomies(db, category, parsedTags);
+    await upsertArticleTaxonomies(db, categories, parsedTags);
     const article = await db.first<Article>("SELECT * FROM articles WHERE id = ?", [existing.id]);
     if (!article) {
       return { status: 503, error: "Article update could not be verified." };

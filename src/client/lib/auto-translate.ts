@@ -33,6 +33,7 @@ function normalizeLookupKey(text: string): string {
  */
 const EXACT_PAIRS: ReadonlyArray<[string, string]> = [
   // Authors & generic names
+  ["আমিলুস সালিহাত/Amilus Salihat", "Amilus Salihat"],
   ["আমিলুস সালিহাত সম্পাদকীয়", "Amilus Salihat Editorial"],
   ["আমিলুস সালিহাত সম্পাদকীয়", "Amilus Salihat Editorial"],
   ["আমিলুস সালিহাত গবেষণা দল", "Amilus Salihat Research Team"],

@@ -772,6 +772,7 @@ export async function warmArticleTranslations(
     title?: string;
     title_bn?: string;
     category?: string;
+    categories?: string[];
     tags?: string[];
     excerpt?: string;
     author_name?: string;
@@ -787,6 +788,9 @@ export async function warmArticleTranslations(
   };
 
   pushText(article.category);
+  for (const cat of article.categories ?? []) {
+    pushText(cat);
+  }
   pushText(article.title || article.title_bn);
   if (article.title_bn && article.title_bn !== article.title) {
     pushText(article.title_bn);

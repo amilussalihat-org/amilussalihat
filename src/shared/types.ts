@@ -106,6 +106,7 @@ export interface Article {
   excerpt: string;
   content: string;
   category: string;
+  categories?: string[];
   tags?: string[];
   cover_image: string;
   video_url?: string;

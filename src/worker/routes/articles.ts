@@ -2,7 +2,11 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { Article, ArticleComment, AuthorDirectoryEntry } from "../../shared/types";
 import { buildAutoExcerpt } from "../../shared/post-html";
-import { normalizeArticleRecord, parseArticleTags } from "../../shared/site-settings";
+import {
+  normalizeArticleRecord,
+  parseArticleCategories,
+  parseArticleTags,
+} from "../../shared/site-settings";
 import {
   type AppEnv,
   isEditorialRole,
@@ -10,6 +14,7 @@ import {
 } from "../lib/auth";
 import { withEdgeCache } from "../lib/cache";
 import { getCommunityDb } from "../lib/hybrid-db";
+import { runWithArticleCategoriesSchema } from "../lib/site-store";
 import {
   isD1QuotaError,
   issueMathChallenge,
@@ -67,7 +72,8 @@ articleRoutes.get("/articles", (c) =>
     const offset = Math.max(0, Number.parseInt(c.req.query("offset") ?? "0", 10) || 0);
 
     let sql = `
-      SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(tags, '[]') AS tags,
+      SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(categories, '[]') AS categories,
+             COALESCE(tags, '[]') AS tags,
              cover_image, COALESCE(video_url, '') AS video_url, author_name, author_member_id,
              reading_time_minutes, is_published, published_at, created_at, updated_at
       FROM articles
@@ -78,8 +84,19 @@ articleRoutes.get("/articles", (c) =>
     const authorNameFilter = (c.req.query("author") ?? "").trim();
 
     if (category && category !== "all") {
-      sql += " AND category = ?";
-      params.push(category);
+      const safeCatLike = category
+        .replace(/[%_"]/g, " ")
+        .trim()
+        .slice(0, 12)
+        .replace(/[\uD800-\uDBFF]$/, "")
+        .trim();
+      if (safeCatLike) {
+        sql += ` AND (lower(category) = lower(?) OR COALESCE(categories, '[]') ${db.ilike} ?)`;
+        params.push(category, `%${safeCatLike}%`);
+      } else {
+        sql += " AND lower(category) = lower(?)";
+        params.push(category);
+      }
     }
 
     if (authorNameFilter) {
@@ -88,7 +105,12 @@ articleRoutes.get("/articles", (c) =>
     }
 
     if (tag && tag !== "all") {
-      const safeTagLike = tag.replace(/[%_]/g, " ").trim().slice(0, 50);
+      const safeTagLike = tag
+        .replace(/[%_"]/g, " ")
+        .trim()
+        .slice(0, 12)
+        .replace(/[\uD800-\uDBFF]$/, "")
+        .trim();
       if (safeTagLike) {
         sql += ` AND COALESCE(tags, '[]') ${db.ilike} ?`;
         params.push(`%${safeTagLike}%`);
@@ -105,29 +127,40 @@ articleRoutes.get("/articles", (c) =>
     sql += " ORDER BY COALESCE(published_at, created_at) DESC LIMIT ? OFFSET ?";
     params.push(limit, offset);
 
-    const [articlesList, publishedTaxonomyRows] = await Promise.all([
-      db.all<Article>(sql, params),
-      db.all<{ category: string; tags: string }>(
-        "SELECT category, COALESCE(tags, '[]') AS tags FROM articles WHERE is_published = 1"
-      ),
-    ]);
+    const [articlesList, publishedTaxonomyRows] = await runWithArticleCategoriesSchema(db, () =>
+      Promise.all([
+        db.all<Article>(sql, params),
+        db.all<{ category: string; categories?: string; tags: string }>(
+          "SELECT category, COALESCE(categories, '[]') AS categories, COALESCE(tags, '[]') AS tags FROM articles WHERE is_published = 1"
+        ),
+      ])
+    );
 
-    const filteredArticles =
-      tag && tag !== "all"
-        ? articlesList.filter((item) =>
-            parseArticleTags(item.tags).some((tg) => tg.toLowerCase() === tag.toLowerCase())
-          )
-        : articlesList;
+    const filteredArticles = articlesList.filter((item) => {
+      if (category && category !== "all") {
+        const cats = parseArticleCategories(item.categories, item.category);
+        if (!cats.some((cItem) => cItem.toLowerCase() === category.toLowerCase())) {
+          return false;
+        }
+      }
+      if (tag && tag !== "all") {
+        if (!parseArticleTags(item.tags).some((tg) => tg.toLowerCase() === tag.toLowerCase())) {
+          return false;
+        }
+      }
+      return true;
+    });
 
-    const categorySet = new Set<string>();
+    const categorySet = new Map<string, string>();
     const categoryCounts: Record<string, number> = {};
     const tagSet = new Map<string, string>();
     const tagCounts: Record<string, number> = {};
     for (const row of publishedTaxonomyRows) {
-      const cleanCat = (row.category ?? "").trim();
-      if (cleanCat) {
-        categorySet.add(cleanCat);
-        categoryCounts[cleanCat] = (categoryCounts[cleanCat] ?? 0) + 1;
+      for (const cleanCat of parseArticleCategories(row.categories, row.category)) {
+        const catKey = cleanCat.toLowerCase();
+        if (!categorySet.has(catKey)) categorySet.set(catKey, cleanCat);
+        const canonicalCat = categorySet.get(catKey) ?? cleanCat;
+        categoryCounts[canonicalCat] = (categoryCounts[canonicalCat] ?? 0) + 1;
       }
       for (const tg of parseArticleTags(row.tags)) {
         const key = tg.toLowerCase();
@@ -139,7 +172,7 @@ articleRoutes.get("/articles", (c) =>
 
     return c.json({
       articles: filteredArticles.map(withAutoExcerpt),
-      categories: Array.from(categorySet).sort((a, b) => a.localeCompare(b)),
+      categories: Array.from(categorySet.values()).sort((a, b) => a.localeCompare(b)),
       categoryCounts,
       totalArticlesCount: publishedTaxonomyRows.length,
       tags: Array.from(tagSet.values()).sort((a, b) => a.localeCompare(b)),

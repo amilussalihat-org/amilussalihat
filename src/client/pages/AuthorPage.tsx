@@ -19,7 +19,12 @@ import {
   X,
 } from "lucide-react";
 import { buildAutoExcerpt, ensureEditorHtml } from "../../shared/post-html";
-import { parseArticleTags } from "../../shared/site-settings";
+import {
+  ADMIN_OFFICIAL_CATEGORY,
+  isReservedAdminCategory,
+  parseArticleCategories,
+  parseArticleTags,
+} from "../../shared/site-settings";
 import type { Article, AuthorDirectoryEntry } from "../../shared/types";
 import { ArticleMediaInputs } from "../components/ArticleMediaInputs";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
@@ -39,6 +44,7 @@ export function AuthorPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const canWrite = user?.role === "author" || user?.role === "admin";
+  const isAdminUser = user?.role === "admin";
 
   const [authorsDirectory, setAuthorsDirectory] = useState<AuthorDirectoryEntry[]>([]);
   const [directoryLoading, setDirectoryLoading] = useState(true);
@@ -46,6 +52,7 @@ export function AuthorPage() {
   const [articles, setArticles] = useState<Article[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(false);
   const [statusFilter, setStatusFilter] = useState<"all" | "published" | "draft">("all");
+  const [authorCategoryName, setAuthorCategoryName] = useState("");
   const [availableCategories, setAvailableCategories] = useState<string[]>([
     "Quranic Reflections",
   ]);
@@ -68,7 +75,8 @@ export function AuthorPage() {
     slug: "",
     title: "",
     title_bn: "",
-    category: "Quranic Reflections",
+    category: "",
+    categories: [] as string[],
     tags: [] as string[],
     cover_image: "",
     video_url: "",
@@ -77,6 +85,36 @@ export function AuthorPage() {
     content: "",
     is_published: true,
   });
+
+  const personalAutoCategory = useMemo(() => {
+    if (isAdminUser) return ADMIN_OFFICIAL_CATEGORY;
+    if (authorCategoryName && !isReservedAdminCategory(authorCategoryName)) {
+      return authorCategoryName;
+    }
+    const cleanFullName = (user?.full_name ?? "").replace(/\s+/g, " ").trim();
+    if (cleanFullName && !isReservedAdminCategory(cleanFullName)) {
+      return cleanFullName;
+    }
+    return user?.id ? `লেখক #${user.id}` : "";
+  }, [isAdminUser, authorCategoryName, user?.full_name, user?.id]);
+
+  const visibleCategories = useMemo(() => {
+    const base = parseArticleCategories(
+      [
+        ...(personalAutoCategory ? [personalAutoCategory] : []),
+        ...availableCategories,
+        ...articleForm.categories,
+      ],
+      articleForm.category
+    );
+    return isAdminUser ? base : base.filter((cat) => !isReservedAdminCategory(cat));
+  }, [
+    isAdminUser,
+    personalAutoCategory,
+    availableCategories,
+    articleForm.categories,
+    articleForm.category,
+  ]);
 
   useEffect(() => {
     setDirectoryLoading(true);
@@ -87,10 +125,35 @@ export function AuthorPage() {
   }, []);
 
   useEffect(() => {
-    if (user?.full_name && editingArticleId === "new" && !articleForm.author_name) {
-      setArticleForm((prev) => ({ ...prev, author_name: user.full_name }));
-    }
-  }, [user, editingArticleId, articleForm.author_name]);
+    if (!user) return;
+    setArticleForm((prev) => {
+      const nextAuthorName =
+        editingArticleId === "new" && !prev.author_name && user.full_name
+          ? user.full_name
+          : prev.author_name;
+      const nextCategory =
+        editingArticleId === "new" && !prev.category && personalAutoCategory
+          ? personalAutoCategory
+          : prev.category;
+      const nextCategories =
+        editingArticleId === "new" && prev.categories.length === 0 && personalAutoCategory
+          ? [personalAutoCategory]
+          : prev.categories;
+      if (
+        nextAuthorName === prev.author_name &&
+        nextCategory === prev.category &&
+        nextCategories === prev.categories
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        author_name: nextAuthorName,
+        category: nextCategory,
+        categories: nextCategories,
+      };
+    });
+  }, [user, editingArticleId, personalAutoCategory]);
 
   const loadAuthorArticles = useCallback(async () => {
     if (!canWrite) return;
@@ -100,9 +163,19 @@ export function AuthorPage() {
         articles: Article[];
         categories: string[];
         tags: string[];
+        author?: { category_name?: string };
       }>("/api/author/articles?scope=mine");
       setArticles(res.articles ?? []);
-      if (res.categories?.length) setAvailableCategories(res.categories);
+      if (res.author?.category_name) {
+        setAuthorCategoryName(res.author.category_name);
+      }
+      if (res.categories) {
+        setAvailableCategories(
+          isAdminUser
+            ? res.categories
+            : res.categories.filter((c) => !isReservedAdminCategory(c))
+        );
+      }
       if (res.tags) setAvailableTags(res.tags);
     } catch (err) {
       setArticleStatus({
@@ -112,7 +185,7 @@ export function AuthorPage() {
     } finally {
       setLoadingPosts(false);
     }
-  }, [canWrite, t]);
+  }, [canWrite, isAdminUser, t]);
 
   useEffect(() => {
     if (canWrite) {
@@ -124,13 +197,18 @@ export function AuthorPage() {
     const cleanHtml = ensureEditorHtml(art.content);
     const existingExcerpt = art.excerpt.trim();
     const autoExcerpt = buildAutoExcerpt(cleanHtml || art.content);
+    const rawCats = parseArticleCategories(art.categories, art.category);
+    const safeCats = isAdminUser ? rawCats : rawCats.filter((c) => !isReservedAdminCategory(c));
+    const safePrimary =
+      safeCats[0] || personalAutoCategory || (!isAdminUser ? "" : ADMIN_OFFICIAL_CATEGORY);
     setEditingArticleId(art.id);
     setExcerptAutoSynced(!existingExcerpt || existingExcerpt === autoExcerpt);
     setArticleForm({
       slug: art.slug,
       title: art.title !== art.title_bn ? art.title : "",
       title_bn: art.title_bn || art.title,
-      category: art.category || "Quranic Reflections",
+      category: safePrimary,
+      categories: safeCats,
       tags: parseArticleTags(art.tags),
       cover_image: art.cover_image || "",
       video_url: art.video_url || "",
@@ -141,7 +219,7 @@ export function AuthorPage() {
     });
     setArticleStatus(null);
     setPreviewMode(false);
-  }, [user?.full_name]);
+  }, [isAdminUser, personalAutoCategory, user?.full_name]);
 
   useEffect(() => {
     const requestedId = Number.parseInt(searchParams.get("articleId") ?? "", 10);
@@ -159,11 +237,14 @@ export function AuthorPage() {
     setEditingArticleId("new");
     setExcerptAutoSynced(true);
     setPreviewMode(false);
+    const defaultCat =
+      personalAutoCategory || visibleCategories[0] || (isAdminUser ? ADMIN_OFFICIAL_CATEGORY : "Quranic Reflections");
     setArticleForm({
       slug: "",
       title: "",
       title_bn: "",
-      category: availableCategories[0] || "Quranic Reflections",
+      category: defaultCat,
+      categories: defaultCat ? [defaultCat] : [],
       tags: [],
       cover_image: "",
       video_url: "",
@@ -173,6 +254,25 @@ export function AuthorPage() {
       is_published: true,
     });
     setArticleStatus(null);
+  }
+
+  function toggleFormCategory(catName: string) {
+    if (!isAdminUser && isReservedAdminCategory(catName)) return;
+    setArticleForm((prev) => {
+      const current = parseArticleCategories(prev.categories, prev.category);
+      const exists = current.some((c) => c.toLowerCase() === catName.toLowerCase());
+      const nextList = exists
+        ? current.filter((c) => c.toLowerCase() !== catName.toLowerCase())
+        : [...current, catName];
+      const withAuto = personalAutoCategory
+        ? parseArticleCategories([...nextList, personalAutoCategory])
+        : nextList;
+      return {
+        ...prev,
+        category: withAuto[0] || catName,
+        categories: withAuto,
+      };
+    });
   }
 
   function toggleFormTag(tagName: string) {
@@ -190,14 +290,34 @@ export function AuthorPage() {
   async function handleCreateCategory() {
     const clean = newCategoryName.trim();
     if (!clean || creatingTaxonomy) return;
+    if (!isAdminUser && isReservedAdminCategory(clean)) {
+      setArticleStatus({
+        type: "error",
+        text: t(
+          `লেখক হিসেবে "${ADMIN_OFFICIAL_CATEGORY}" ক্যাটাগরি তৈরি বা ব্যবহার করা যাবে না।`,
+          `Authors cannot create or post to "${ADMIN_OFFICIAL_CATEGORY}".`
+        ),
+      });
+      return;
+    }
     setCreatingTaxonomy(true);
     try {
       const res = await apiFetch<{ created: string; categories: string[]; tags: string[] }>(
         "/api/author/taxonomies",
         { method: "POST", body: JSON.stringify({ kind: "category", name: clean }) }
       );
-      setAvailableCategories(res.categories);
-      setArticleForm((prev) => ({ ...prev, category: res.created }));
+      setAvailableCategories(
+        isAdminUser
+          ? res.categories
+          : res.categories.filter((c) => !isReservedAdminCategory(c))
+      );
+      setArticleForm((prev) => {
+        const nextCats = parseArticleCategories(
+          [...prev.categories, res.created, ...(personalAutoCategory ? [personalAutoCategory] : [])],
+          res.created
+        );
+        return { ...prev, category: res.created, categories: nextCats };
+      });
       setNewCategoryName("");
     } catch (err) {
       setArticleStatus({
@@ -248,12 +368,18 @@ export function AuthorPage() {
       const titleBn = articleForm.title_bn.trim();
       const extraTags = parseArticleTags(newTagInput);
       const mergedTags = parseArticleTags([...articleForm.tags, ...extraTags]);
+      const resolvedPrimary = articleForm.category.trim() || personalAutoCategory || "Quranic Reflections";
+      const mergedCategories = parseArticleCategories(
+        [...articleForm.categories, ...(personalAutoCategory ? [personalAutoCategory] : [])],
+        resolvedPrimary
+      ).filter((c) => isAdminUser || !isReservedAdminCategory(c));
       const payload = {
         ...articleForm,
         title: editingArticleId === "new" ? "" : articleForm.title,
         title_bn: titleBn,
         excerpt: articleForm.excerpt.trim() || buildAutoExcerpt(articleForm.content),
-        category: articleForm.category.trim() || "Quranic Reflections",
+        category: resolvedPrimary,
+        categories: mergedCategories,
         tags: mergedTags,
         author_name: articleForm.author_name.trim() || user?.full_name || "আমিলুস সালিহাত লেখক",
         slug: articleForm.slug.trim(),
@@ -566,21 +692,84 @@ export function AuthorPage() {
 
                 <div className="space-y-2">
                   <label className="font-bengali block text-xs font-semibold">
-                    {t("বিভাগ (Category) *", "Category *")}
+                    {t("বিভাগসমূহ (Categories) *", "Categories *")}
                   </label>
+                  {personalAutoCategory && (
+                    <div
+                      data-testid="author-auto-category-badge"
+                      className="rounded-xl border border-emerald-700/25 bg-emerald-700/8 px-3 py-1.5 text-[11px] font-medium text-emerald-900 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA]"
+                    >
+                      {isAdminUser
+                        ? t(
+                            `স্বয়ংক্রিয় অ্যাডমিন ক্যাটাগরি: "${personalAutoCategory}" (অ্যাডমিন পোস্টে স্বয়ংক্রিয়ভাবে যুক্ত হবে)`,
+                            `Auto Admin Category: "${personalAutoCategory}" (automatically included)`
+                          )
+                        : t(
+                            `স্বয়ংক্রিয় লেখক ক্যাটাগরি: "${personalAutoCategory}" (আপনার নামে ক্যাটাগরি স্বয়ংক্রিয় তৈরি/যুক্ত হবে)`,
+                            `Auto Author Category: "${personalAutoCategory}" (automatically included on save)`
+                          )}
+                    </div>
+                  )}
                   <select
-                    value={articleForm.category}
-                    onChange={(e) => setArticleForm({ ...articleForm, category: e.target.value })}
+                    value={articleForm.category || personalAutoCategory}
+                    onChange={(e) => {
+                      const chosen = e.target.value;
+                      setArticleForm((prev) => ({
+                        ...prev,
+                        category: chosen,
+                        categories: parseArticleCategories(
+                          [
+                            ...prev.categories,
+                            chosen,
+                            ...(personalAutoCategory ? [personalAutoCategory] : []),
+                          ],
+                          chosen
+                        ),
+                      }));
+                    }}
+                    data-testid="author-category-select"
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm font-medium"
                   >
-                    {Array.from(
-                      new Set([articleForm.category, ...availableCategories].filter(Boolean))
-                    ).map((cat) => (
+                    {visibleCategories.map((cat) => (
                       <option key={cat} value={cat}>
                         {cat}
                       </option>
                     ))}
                   </select>
+                  {visibleCategories.length > 0 && (
+                    <div
+                      className="flex flex-wrap gap-1.5"
+                      data-testid="author-category-chips"
+                    >
+                      {visibleCategories.map((cat) => {
+                        const isAuto =
+                          Boolean(personalAutoCategory) &&
+                          cat.toLowerCase() === personalAutoCategory.toLowerCase();
+                        const selected =
+                          isAuto ||
+                          parseArticleCategories(articleForm.categories, articleForm.category).some(
+                            (c) => c.toLowerCase() === cat.toLowerCase()
+                          );
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => {
+                              if (!isAuto) toggleFormCategory(cat);
+                            }}
+                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                              selected
+                                ? "border-emerald-700 bg-emerald-700/15 text-emerald-900 dark:border-[#E0CEBA] dark:bg-white/15 dark:text-[#E0CEBA]"
+                                : "border-[var(--border-soft)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-emerald-600/40"
+                            }`}
+                          >
+                            {selected ? `✓ ${cat}` : `+ ${cat}`}
+                            {isAuto ? ` (${t("স্বয়ংক্রিয়", "Auto")})` : ""}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                   <div className="flex gap-1.5">
                     <input
                       type="text"
@@ -592,13 +781,15 @@ export function AuthorPage() {
                           void handleCreateCategory();
                         }
                       }}
-                      placeholder={t("নতুন বিভাগ...", "New category...")}
+                      data-testid="author-new-category-input"
+                      placeholder={t("নতুন বিভাগ তৈরি...", "New category...")}
                       className="flex-1 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs"
                     />
                     <button
                       type="button"
                       disabled={!newCategoryName.trim() || creatingTaxonomy}
                       onClick={() => void handleCreateCategory()}
+                      data-testid="author-create-category-btn"
                       className="btn-logo-outline inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
                     >
                       <Plus className="h-3.5 w-3.5" />

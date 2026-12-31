@@ -1,10 +1,15 @@
 import {
+  ADMIN_OFFICIAL_CATEGORY,
   DEFAULT_SOCIAL_LINKS,
   SOCIAL_LINKS_SETTING_KEY,
   type SocialLinksSettings,
+  isReservedAdminCategory,
+  normalizeCategoryName,
+  parseArticleCategories,
   parseArticleTags,
   parseSocialLinksJson,
   sanitizeSocialLinks,
+  serializeArticleCategories,
   serializeArticleTags,
 } from "../../shared/site-settings";
 import {
@@ -58,6 +63,35 @@ export async function runWithTaxonomiesTable<T>(
          UNIQUE (kind, name)
        )`
     );
+    return await fn();
+  }
+}
+
+export async function runWithArticleCategoriesSchema<T>(
+  db: HybridDb,
+  fn: () => Promise<T>
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isMissingColumnOrTableError(err)) throw err;
+    try {
+      await db.run(
+        db.isPostgres
+          ? "ALTER TABLE articles ADD COLUMN IF NOT EXISTS categories TEXT NOT NULL DEFAULT '[]'"
+          : "ALTER TABLE articles ADD COLUMN categories TEXT NOT NULL DEFAULT '[]'"
+      );
+    } catch {
+      // Ignore duplicate column error if another worker added it concurrently
+    }
+    await runWithTaxonomiesTable(db, () =>
+      db.run(
+        `INSERT INTO article_taxonomies (kind, name, created_at)
+         VALUES ('category', ?, ?)
+         ON CONFLICT(kind, name) DO NOTHING`,
+        [ADMIN_OFFICIAL_CATEGORY, db.now()]
+      )
+    ).catch(() => {});
     return await fn();
   }
 }
@@ -159,29 +193,38 @@ export async function loadPublicSiteSettings(
 }
 
 export async function listArticleTaxonomies(
-  db: HybridDb
+  db: HybridDb,
+  opts?: { includeReservedAdmin?: boolean }
 ): Promise<{ categories: string[]; tags: string[] }> {
+  const includeReservedAdmin = opts?.includeReservedAdmin !== false;
   const [savedRows, articleRows] = await Promise.all([
     runWithTaxonomiesTable(db, () =>
       db.all<{ kind: "category" | "tag"; name: string }>(
         "SELECT kind, name FROM article_taxonomies ORDER BY name ASC"
       )
     ).catch(() => [] as Array<{ kind: "category" | "tag"; name: string }>),
-    db
-      .all<{ category: string; tags?: string }>(
-        "SELECT category, COALESCE(tags, '[]') AS tags FROM articles"
+    runWithArticleCategoriesSchema(db, () =>
+      db.all<{ category: string; categories?: string; tags?: string }>(
+        "SELECT category, COALESCE(categories, '[]') AS categories, COALESCE(tags, '[]') AS tags FROM articles"
       )
-      .catch(async () =>
-        db.all<{ category: string }>("SELECT DISTINCT category FROM articles")
-      ),
+    ).catch(async () =>
+      db
+        .all<{ category: string; tags?: string }>(
+          "SELECT category, COALESCE(tags, '[]') AS tags FROM articles"
+        )
+        .catch(async () =>
+          db.all<{ category: string }>("SELECT DISTINCT category FROM articles")
+        )
+    ),
   ]);
 
   const catSet = new Map<string, string>();
   const tagSet = new Map<string, string>();
 
   const addCat = (raw: string) => {
-    const clean = raw.replace(/\s+/g, " ").trim();
+    const clean = normalizeCategoryName(raw);
     if (!clean) return;
+    if (!includeReservedAdmin && isReservedAdminCategory(clean)) return;
     const key = clean.toLowerCase();
     if (!catSet.has(key)) catSet.set(key, clean);
   };
@@ -192,12 +235,20 @@ export async function listArticleTaxonomies(
     if (!tagSet.has(key)) tagSet.set(key, clean);
   };
 
+  if (includeReservedAdmin) {
+    addCat(ADMIN_OFFICIAL_CATEGORY);
+  }
   for (const row of savedRows) {
     if (row.kind === "category") addCat(row.name);
     else if (row.kind === "tag") addTag(row.name);
   }
   for (const row of articleRows) {
-    addCat(row.category ?? "");
+    for (const cat of parseArticleCategories(
+      "categories" in row ? row.categories : [],
+      row.category
+    )) {
+      addCat(cat);
+    }
     if ("tags" in row) {
       for (const tg of parseArticleTags(row.tags)) {
         addTag(tg);
@@ -213,7 +264,7 @@ export async function listArticleTaxonomies(
 
 export async function upsertArticleTaxonomies(
   db: HybridDb,
-  category: string,
+  categoryOrCategories: string | string[],
   tags: string[]
 ): Promise<void> {
   const nowIso = db.now();
@@ -228,7 +279,9 @@ export async function upsertArticleTaxonomies(
     entries.push({ kind, name: clean });
   };
 
-  pushUnique("category", category, 80);
+  for (const cat of parseArticleCategories(categoryOrCategories)) {
+    pushUnique("category", cat, 80);
+  }
   for (const tg of parseArticleTags(tags)) {
     pushUnique("tag", tg, 50);
   }
@@ -285,6 +338,9 @@ export async function renameArticleTaxonomyItem(
   if (!cleanOld || !cleanNew) {
     throw new Error("Taxonomy name cannot be empty.");
   }
+  if (kind === "category" && (isReservedAdminCategory(cleanOld) || isReservedAdminCategory(cleanNew))) {
+    throw new Error(`"${ADMIN_OFFICIAL_CATEGORY}" মূল অ্যাডমিন ক্যাটাগরি পরিবর্তন করা যাবে না।`);
+  }
   if (cleanOld === cleanNew) {
     return cleanNew;
   }
@@ -307,10 +363,30 @@ export async function renameArticleTaxonomyItem(
   });
 
   if (kind === "category") {
-    await db.run(
-      "UPDATE articles SET category = ?, updated_at = ? WHERE lower(category) = lower(?)",
-      [cleanNew, nowIso, cleanOld]
+    const oldLower = cleanOld.toLowerCase();
+    const rows = await runWithArticleCategoriesSchema(db, () =>
+      db.all<{ id: number; category: string; categories: string }>(
+        "SELECT id, category, COALESCE(categories, '[]') AS categories FROM articles"
+      )
     );
+    for (const row of rows) {
+      const currentCats = parseArticleCategories(row.categories, row.category);
+      const matchesOld =
+        row.category.trim().toLowerCase() === oldLower ||
+        currentCats.some((c) => c.toLowerCase() === oldLower);
+      if (!matchesOld) continue;
+      const nextCats = parseArticleCategories(
+        currentCats.map((c) => (c.toLowerCase() === oldLower ? cleanNew : c))
+      );
+      const nextPrimary =
+        row.category.trim().toLowerCase() === oldLower
+          ? cleanNew
+          : row.category.trim() || nextCats[0] || cleanNew;
+      await db.run(
+        "UPDATE articles SET category = ?, categories = ?, updated_at = ? WHERE id = ?",
+        [nextPrimary, serializeArticleCategories(nextCats, nextPrimary), nowIso, row.id]
+      );
+    }
   } else {
     const rows = await db
       .all<{ id: number; tags: string }>(
@@ -342,6 +418,9 @@ export async function deleteArticleTaxonomyItem(
 ): Promise<void> {
   const clean = name.replace(/\s+/g, " ").trim();
   if (!clean) return;
+  if (kind === "category" && isReservedAdminCategory(clean)) {
+    throw new Error(`"${ADMIN_OFFICIAL_CATEGORY}" মূল অ্যাডমিন ক্যাটাগরি মুছে ফেলা যাবে না।`);
+  }
   const targetLower = clean.toLowerCase();
 
   await runWithTaxonomiesTable(db, () =>
@@ -356,12 +435,18 @@ export async function deleteArticleTaxonomyItem(
 
   const nowIso = db.now();
   if (kind === "category") {
-    const affected = await db
-      .all<{ id: number }>(
-        "SELECT id FROM articles WHERE lower(category) = lower(?)",
-        [clean]
+    const rows = await runWithArticleCategoriesSchema(db, () =>
+      db.all<{ id: number; category: string; categories: string }>(
+        "SELECT id, category, COALESCE(categories, '[]') AS categories FROM articles"
       )
-      .catch(() => [] as Array<{ id: number }>);
+    );
+    const affected = rows.filter((row) => {
+      const cats = parseArticleCategories(row.categories, row.category);
+      return (
+        row.category.trim().toLowerCase() === targetLower ||
+        cats.some((c) => c.toLowerCase() === targetLower)
+      );
+    });
     if (affected.length > 0) {
       const remainingCats = await runWithTaxonomiesTable(db, () =>
         db.all<{ name: string }>(
@@ -371,13 +456,25 @@ export async function deleteArticleTaxonomyItem(
       const preferred = remainingCats.find(
         (c) => c.name.toLowerCase() !== targetLower
       )?.name;
-      const fallback =
+      const defaultFallback =
         preferred ||
-        (targetLower !== "quranic reflections" ? "Quranic Reflections" : "General");
-      await db.run(
-        "UPDATE articles SET category = ?, updated_at = ? WHERE lower(category) = lower(?)",
-        [fallback, nowIso, clean]
-      );
+        (targetLower !== "quranic reflections" ? "Quranic Reflections" : ADMIN_OFFICIAL_CATEGORY);
+
+      for (const row of affected) {
+        const remainingForArticle = parseArticleCategories(row.categories, row.category).filter(
+          (c) => c.toLowerCase() !== targetLower
+        );
+        const nextPrimary =
+          row.category.trim().toLowerCase() === targetLower
+            ? remainingForArticle[0] || defaultFallback
+            : row.category.trim() || remainingForArticle[0] || defaultFallback;
+        const nextCategories =
+          remainingForArticle.length > 0 ? remainingForArticle : [nextPrimary];
+        await db.run(
+          "UPDATE articles SET category = ?, categories = ?, updated_at = ? WHERE id = ?",
+          [nextPrimary, serializeArticleCategories(nextCategories, nextPrimary), nowIso, row.id]
+        );
+      }
     }
   } else {
     const rows = await db

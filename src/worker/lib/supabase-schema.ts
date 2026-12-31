@@ -94,6 +94,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     excerpt TEXT NOT NULL DEFAULT '',
     content TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT 'Quranic Reflections',
+    categories TEXT NOT NULL DEFAULT '[]',
     tags TEXT NOT NULL DEFAULT '[]',
     cover_image TEXT NOT NULL DEFAULT '',
     video_url TEXT NOT NULL DEFAULT '',
@@ -105,6 +106,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
     created_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
     updated_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
   )`,
+  `ALTER TABLE articles ADD COLUMN IF NOT EXISTS categories TEXT NOT NULL DEFAULT '[]'`,
   `ALTER TABLE articles ADD COLUMN IF NOT EXISTS tags TEXT NOT NULL DEFAULT '[]'`,
   `ALTER TABLE articles ADD COLUMN IF NOT EXISTS video_url TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE articles ADD COLUMN IF NOT EXISTS author_member_id BIGINT DEFAULT NULL`,
@@ -133,6 +135,7 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_article_taxonomies_kind ON article_taxonomies(kind, name)`,
   `CREATE INDEX IF NOT EXISTS idx_article_taxonomies_name_kind ON article_taxonomies(name ASC, kind)`,
   `CREATE INDEX IF NOT EXISTS idx_article_taxonomies_kind_lower ON article_taxonomies(kind, lower(name))`,
+  `INSERT INTO article_taxonomies (kind, name) VALUES ('category', 'আমিলুস সালিহাত/Amilus Salihat') ON CONFLICT (kind, name) DO NOTHING`,
 
   `CREATE TABLE IF NOT EXISTS article_comments (
     id BIGSERIAL PRIMARY KEY,

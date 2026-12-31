@@ -47,7 +47,13 @@ import {
 } from "../components/GoogleSignInButton";
 import { buildAutoExcerpt, ensureEditorHtml, stripHtmlToText } from "../../shared/post-html";
 import { isEditorialTranslationSlug } from "../../shared/quran-search";
-import { DEFAULT_SOCIAL_LINKS, parseArticleTags } from "../../shared/site-settings";
+import {
+  ADMIN_OFFICIAL_CATEGORY,
+  DEFAULT_SOCIAL_LINKS,
+  isReservedAdminCategory,
+  parseArticleCategories,
+  parseArticleTags,
+} from "../../shared/site-settings";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { AdminPageCopyEditor } from "../components/AdminPageCopyEditor";
 import { ArticleMediaInputs } from "../components/ArticleMediaInputs";
@@ -189,6 +195,7 @@ export function AdminPage() {
   // Articles Manager
   const [articles, setArticles] = useState<Article[]>([]);
   const [availableCategories, setAvailableCategories] = useState<string[]>([
+    ADMIN_OFFICIAL_CATEGORY,
     "Quranic Reflections",
     "Social Welfare",
     "Taqwa & Character",
@@ -212,7 +219,8 @@ export function AdminPage() {
     slug: "",
     title: "",
     title_bn: "",
-    category: "Quranic Reflections",
+    category: ADMIN_OFFICIAL_CATEGORY,
+    categories: [ADMIN_OFFICIAL_CATEGORY] as string[],
     tags: [] as string[],
     cover_image: "",
     video_url: "",
@@ -442,6 +450,7 @@ export function AdminPage() {
       title: art.title !== art.title_bn ? art.title : "",
       title_bn: art.title_bn || art.title,
       category: art.category,
+      categories: parseArticleCategories(art.categories, art.category),
       tags: parseArticleTags(art.tags),
       cover_image: art.cover_image || "",
       video_url: art.video_url || "",
@@ -465,7 +474,8 @@ export function AdminPage() {
       slug: "",
       title: "",
       title_bn: "",
-      category: availableCategories[0] || "Quranic Reflections",
+      category: ADMIN_OFFICIAL_CATEGORY,
+      categories: [ADMIN_OFFICIAL_CATEGORY],
       tags: [],
       cover_image: "",
       video_url: "",
@@ -492,7 +502,14 @@ export function AdminPage() {
       );
       setAvailableCategories(res.categories);
       setAvailableTags(res.tags);
-      setArticleForm((prev) => ({ ...prev, category: res.created }));
+      setArticleForm((prev) => ({
+        ...prev,
+        category: res.created,
+        categories: parseArticleCategories(
+          [...prev.categories, res.created, ADMIN_OFFICIAL_CATEGORY],
+          res.created
+        ),
+      }));
       setNewCategoryName("");
     } catch (err) {
       setArticleStatus({
@@ -581,14 +598,28 @@ export function AdminPage() {
       }
       const oldLower = oldName.toLowerCase();
       if (kind === "category") {
-        setArticleForm((prev) => ({
-          ...prev,
-          category: prev.category.toLowerCase() === oldLower ? res.renamed : prev.category,
-        }));
+        setArticleForm((prev) => {
+          const nextPrimary = prev.category.toLowerCase() === oldLower ? res.renamed : prev.category;
+          const nextList = parseArticleCategories(
+            prev.categories.map((c) => (c.toLowerCase() === oldLower ? res.renamed : c)),
+            nextPrimary
+          );
+          return {
+            ...prev,
+            category: nextPrimary,
+            categories: nextList,
+          };
+        });
         setArticles((prev) =>
-          prev.map((a) =>
-            a.category.toLowerCase() === oldLower ? { ...a, category: res.renamed } : a
-          )
+          prev.map((a) => ({
+            ...a,
+            category: a.category.toLowerCase() === oldLower ? res.renamed : a.category,
+            categories: parseArticleCategories(
+              parseArticleCategories(a.categories, a.category).map((c) =>
+                c.toLowerCase() === oldLower ? res.renamed : c
+              )
+            ),
+          }))
         );
         setArticleStatus({
           type: "success",
@@ -645,13 +676,18 @@ export function AdminPage() {
 
       const targetLower = name.toLowerCase();
       if (kind === "category") {
-        setArticleForm((prev) => ({
-          ...prev,
-          category:
+        setArticleForm((prev) => {
+          const remaining = prev.categories.filter((c) => c.toLowerCase() !== targetLower);
+          const nextPrimary =
             prev.category.toLowerCase() === targetLower
-              ? nextCats[0] || "Quranic Reflections"
-              : prev.category,
-        }));
+              ? remaining[0] || nextCats[0] || ADMIN_OFFICIAL_CATEGORY
+              : prev.category;
+          return {
+            ...prev,
+            category: nextPrimary,
+            categories: parseArticleCategories(remaining, nextPrimary),
+          };
+        });
         setArticleStatus({
           type: "success",
           text: t(`ক্যাটাগরি "${name}" মুছে ফেলা হয়েছে।`, `Category "${name}" deleted.`),
@@ -914,12 +950,24 @@ export function AdminPage() {
           : "";
       const extraTypedTags = parseArticleTags(newTagInput);
       const mergedTags = parseArticleTags([...articleForm.tags, ...extraTypedTags]);
+      const isAdminOwned =
+        !editingExisting ||
+        editingExisting.author_member_id == null ||
+        (user?.id != null && Number(editingExisting.author_member_id) === Number(user.id));
+      const mergedCategories = parseArticleCategories(
+        [
+          ...articleForm.categories,
+          ...(isAdminOwned ? [ADMIN_OFFICIAL_CATEGORY] : []),
+        ],
+        articleForm.category.trim() || ADMIN_OFFICIAL_CATEGORY
+      );
       const body = {
         ...articleForm,
         title: keepLegacyEnTitle,
         title_bn: titleBn,
         excerpt: articleForm.excerpt.trim() || buildAutoExcerpt(articleForm.content),
-        category: articleForm.category.trim() || "Quranic Reflections",
+        category: articleForm.category.trim() || ADMIN_OFFICIAL_CATEGORY,
+        categories: mergedCategories,
         tags: mergedTags,
         author_name: articleForm.author_name.trim() || "আমিলুস সালিহাত সম্পাদকীয়",
         slug: articleForm.slug.trim(),
@@ -2216,16 +2264,39 @@ export function AdminPage() {
                 </div>
                 <div className="space-y-2">
                   <label className="font-bengali block text-xs font-semibold">
-                    {t("বিভাগ (Category) *", "Category *")}
+                    {t("বিভাগসমূহ (Categories) *", "Categories *")}
                   </label>
+                  <div
+                    data-testid="admin-auto-category-badge"
+                    className="rounded-xl border border-emerald-700/25 bg-emerald-700/8 px-3 py-1.5 text-[11px] font-medium text-emerald-900 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA]"
+                  >
+                    {t(
+                      `স্বয়ংক্রিয় অ্যাডমিন ক্যাটাগরি: "${ADMIN_OFFICIAL_CATEGORY}" (অ্যাডমিন পোস্টে স্বয়ংক্রিয়ভাবে যুক্ত হবে)`,
+                      `Auto Admin Category: "${ADMIN_OFFICIAL_CATEGORY}" (included automatically on Admin posts)`
+                    )}
+                  </div>
                   <select
                     value={articleForm.category}
-                    onChange={(e) => setArticleForm({ ...articleForm, category: e.target.value })}
+                    onChange={(e) => {
+                      const chosen = e.target.value;
+                      setArticleForm((prev) => ({
+                        ...prev,
+                        category: chosen,
+                        categories: parseArticleCategories(
+                          [...prev.categories, chosen, ADMIN_OFFICIAL_CATEGORY],
+                          chosen
+                        ),
+                      }));
+                    }}
                     data-testid="article-category-select"
                     className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-canvas)] px-3 py-2 text-sm font-medium"
                   >
                     {Array.from(
-                      new Set([articleForm.category, ...availableCategories].filter(Boolean))
+                      new Set(
+                        [ADMIN_OFFICIAL_CATEGORY, articleForm.category, ...availableCategories].filter(
+                          Boolean
+                        )
+                      )
                     ).map((cat) => (
                       <option key={cat} value={cat}>
                         {cat}
@@ -2263,19 +2334,41 @@ export function AdminPage() {
                     <div className="rounded-xl border border-[var(--border-soft)]/80 bg-[var(--bg-canvas)]/55 p-2.5 space-y-1.5">
                       <p className="font-bengali text-[11px] font-medium text-[var(--text-secondary)]">
                         {t(
-                          "ক্যাটাগরি এডিট বা ডিলিট করুন (ট্যাপ করে নির্বাচন করুন):",
-                          "Manage categories (Click to select, Edit or Delete):"
+                          "ক্যাটাগরি যুক্ত/বাদ দিন, এডিট বা ডিলিট করুন:",
+                          "Toggle categories, edit or delete:"
                         )}
                       </p>
                       <div className="flex flex-wrap gap-1.5" data-testid="category-manager-list">
                         {availableCategories.map((cat) => {
-                          const isSelected = articleForm.category === cat;
+                          const isReserved = isReservedAdminCategory(cat);
+                          const editingExisting =
+                            typeof editingArticleId === "number"
+                              ? articles.find((a) => a.id === editingArticleId)
+                              : undefined;
+                          const isLockedAuto =
+                            isReserved &&
+                            (!editingExisting ||
+                              editingExisting.author_member_id == null ||
+                              (user?.id != null &&
+                                Number(editingExisting.author_member_id) === Number(user.id)));
+                          const selectedCats = parseArticleCategories(
+                            articleForm.categories,
+                            articleForm.category
+                          );
+                          const isSelected =
+                            isLockedAuto ||
+                            selectedCats.some((c) => c.toLowerCase() === cat.toLowerCase());
                           const isEditing =
                             editingTaxonomy?.kind === "category" &&
                             editingTaxonomy.oldName === cat;
                           const isDeleting =
                             deletingTaxonomy?.kind === "category" &&
                             deletingTaxonomy.name === cat;
+                          const catCount = articles.filter((a) =>
+                            parseArticleCategories(a.categories, a.category).some(
+                              (c) => c.toLowerCase() === cat.toLowerCase()
+                            )
+                          ).length;
 
                           if (isEditing) {
                             return (
@@ -2361,46 +2454,82 @@ export function AdminPage() {
                             >
                               <button
                                 type="button"
-                                onClick={() => setArticleForm({ ...articleForm, category: cat })}
+                                onClick={() => {
+                                  if (isLockedAuto) {
+                                    setArticleForm((prev) => ({ ...prev, category: cat }));
+                                    return;
+                                  }
+                                  setArticleForm((prev) => {
+                                    const current = parseArticleCategories(
+                                      prev.categories,
+                                      prev.category
+                                    );
+                                    const exists = current.some(
+                                      (c) => c.toLowerCase() === cat.toLowerCase()
+                                    );
+                                    const nextList = exists
+                                      ? current.filter((c) => c.toLowerCase() !== cat.toLowerCase())
+                                      : [...current, cat];
+                                    const ensured = isReserved
+                                      ? nextList
+                                      : parseArticleCategories([
+                                          ...nextList,
+                                          ...(isLockedAuto ? [ADMIN_OFFICIAL_CATEGORY] : []),
+                                        ]);
+                                    const nextPrimary =
+                                      !exists
+                                        ? cat
+                                        : ensured[0] || ADMIN_OFFICIAL_CATEGORY;
+                                    return {
+                                      ...prev,
+                                      category: nextPrimary,
+                                      categories: ensured.length > 0 ? ensured : [nextPrimary],
+                                    };
+                                  });
+                                }}
                                 className="inline-flex items-center gap-1 font-medium cursor-pointer"
                               >
-                                <span>{cat}</span>
+                                <span>{isSelected ? `✓ ${cat}` : cat}</span>
                                 <span className="rounded-full bg-black/8 dark:bg-white/10 px-1.5 py-0.5 text-[10px] font-bold leading-none opacity-80">
-                                  {localizeDigits(articles.filter((a) => a.category === cat).length, lang)}
+                                  {localizeDigits(catCount, lang)}
                                 </span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setDeletingTaxonomy(null);
-                                  setEditingTaxonomy({ kind: "category", oldName: cat });
-                                  setEditingTaxonomyValue(cat);
-                                }}
-                                data-testid={`edit-category-${cat}`}
-                                title={t(`"${cat}" এডিট করুন`, `Edit "${cat}"`)}
-                                aria-label={t(`ক্যাটাগরি এডিট ${cat}`, `Edit category ${cat}`)}
-                                className="rounded-full p-1 text-[var(--text-secondary)] hover:bg-black/10 hover:text-[var(--text-primary)] dark:hover:bg-white/15 cursor-pointer"
-                              >
-                                <Pencil className="h-3 w-3" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={availableCategories.length <= 1}
-                                onClick={() => {
-                                  setEditingTaxonomy(null);
-                                  setDeletingTaxonomy({ kind: "category", name: cat });
-                                }}
-                                data-testid={`delete-category-${cat}`}
-                                title={
-                                  availableCategories.length <= 1
-                                    ? t("অন্তত একটি ক্যাটাগরি থাকতে হবে", "Keep at least one category")
-                                    : t(`"${cat}" ডিলিট করুন`, `Delete "${cat}"`)
-                                }
-                                aria-label={t(`ক্যাটাগরি ডিলিট ${cat}`, `Delete category ${cat}`)}
-                                className="rounded-full p-1 text-rose-600/80 hover:bg-rose-500/15 hover:text-rose-700 dark:text-rose-300 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </button>
+                              {!isReserved && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDeletingTaxonomy(null);
+                                      setEditingTaxonomy({ kind: "category", oldName: cat });
+                                      setEditingTaxonomyValue(cat);
+                                    }}
+                                    data-testid={`edit-category-${cat}`}
+                                    title={t(`"${cat}" এডিট করুন`, `Edit "${cat}"`)}
+                                    aria-label={t(`ক্যাটাগরি এডিট ${cat}`, `Edit category ${cat}`)}
+                                    className="rounded-full p-1 text-[var(--text-secondary)] hover:bg-black/10 hover:text-[var(--text-primary)] dark:hover:bg-white/15 cursor-pointer"
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={availableCategories.length <= 1}
+                                    onClick={() => {
+                                      setEditingTaxonomy(null);
+                                      setDeletingTaxonomy({ kind: "category", name: cat });
+                                    }}
+                                    data-testid={`delete-category-${cat}`}
+                                    title={
+                                      availableCategories.length <= 1
+                                        ? t("অন্তত একটি ক্যাটাগরি থাকতে হবে", "Keep at least one category")
+                                        : t(`"${cat}" ডিলিট করুন`, `Delete "${cat}"`)
+                                    }
+                                    aria-label={t(`ক্যাটাগরি ডিলিট ${cat}`, `Delete category ${cat}`)}
+                                    className="rounded-full p-1 text-rose-600/80 hover:bg-rose-500/15 hover:text-rose-700 dark:text-rose-300 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </>
+                              )}
                             </div>
                           );
                         })}

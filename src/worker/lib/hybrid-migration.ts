@@ -218,14 +218,16 @@ export async function syncDynamicTablesFromD1ToSupabase(
   // 5. articles
   const articleRows = await readD1RowsSafe<Record<string, unknown>>(
     d1,
-    `SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(tags, '[]') AS tags,
+    `SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(categories, '[]') AS categories,
+            COALESCE(tags, '[]') AS tags,
             cover_image, COALESCE(video_url, '') AS video_url, author_name, author_member_id,
             reading_time_minutes, is_published, published_at, created_at, updated_at
      FROM articles ORDER BY id ASC`
   ).catch(async () =>
     readD1RowsSafe<Record<string, unknown>>(
       d1,
-      `SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(tags, '[]') AS tags, cover_image,
+      `SELECT id, slug, title, title_bn, excerpt, content, category, '[]' AS categories,
+              COALESCE(tags, '[]') AS tags, cover_image,
               '' AS video_url, author_name, NULL AS author_member_id, reading_time_minutes, is_published, published_at, created_at, updated_at
        FROM articles ORDER BY id ASC`
     )
@@ -233,9 +235,9 @@ export async function syncDynamicTablesFromD1ToSupabase(
   for (const r of articleRows) {
     await pgDb.run(
       `INSERT INTO articles (
-         id, slug, title, title_bn, excerpt, content, category, tags, cover_image,
+         id, slug, title, title_bn, excerpt, content, category, categories, tags, cover_image,
          video_url, author_name, author_member_id, reading_time_minutes, is_published, published_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET
          slug = excluded.slug,
          title = excluded.title,
@@ -243,6 +245,7 @@ export async function syncDynamicTablesFromD1ToSupabase(
          excerpt = excluded.excerpt,
          content = excluded.content,
          category = excluded.category,
+         categories = excluded.categories,
          tags = excluded.tags,
          cover_image = excluded.cover_image,
          video_url = excluded.video_url,
@@ -260,6 +263,7 @@ export async function syncDynamicTablesFromD1ToSupabase(
         r.excerpt ?? "",
         r.content,
         r.category ?? "Quranic Reflections",
+        typeof r.categories === "string" ? r.categories : "[]",
         typeof r.tags === "string" ? r.tags : "[]",
         r.cover_image ?? "",
         r.video_url ?? "",

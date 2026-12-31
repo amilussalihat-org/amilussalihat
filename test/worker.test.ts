@@ -768,6 +768,7 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
         title_bn: string;
         excerpt: string;
         category: string;
+        categories?: string[];
         author_name: string;
       };
     };
@@ -775,7 +776,8 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(created.article.title).toBe("আখলাক ও ধৈর্যের অনুশীলন");
     expect(created.article.excerpt).toBe("সবর ও তাকওয়া মুমিনের পাথেয়।");
     expect(created.article.slug).toMatch(/^article-[a-z0-9]+$/);
-    expect(created.article.category).toBe("Quranic Reflections");
+    expect(created.article.category).toBe("আমিলুস সালিহাত/Amilus Salihat");
+    expect(created.article.categories).toContain("আমিলুস সালিহাত/Amilus Salihat");
     expect(created.article.author_name).toBe("আমিলুস সালিহাত সম্পাদকীয়");
 
     const updateRes = await exports.default.fetch(
@@ -3843,5 +3845,195 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       headers: { Cookie: regCookie },
     });
     expect(revokedRes.status).toBe(403);
+  });
+
+  it("enforces Admin official category, auto-creates Author name categories, supports manual categories/tags, and hides/blocks Admin category for Authors", async () => {
+    const adminLogin = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    expect(adminLogin.status).toBe(200);
+    const adminCookie = extractSessionCookie(adminLogin);
+
+    // 1. Admin taxonomies include "আমিলুস সালিহাত/Amilus Salihat" and block deleting it
+    const adminTaxRes = await exports.default.fetch("http://example.com/api/admin/taxonomies", {
+      headers: { Cookie: adminCookie },
+    });
+    expect(adminTaxRes.status).toBe(200);
+    const adminTaxJson = (await adminTaxRes.json()) as { categories: string[] };
+    expect(adminTaxJson.categories).toContain("আমিলুস সালিহাত/Amilus Salihat");
+
+    const delAdminCatRes = await exports.default.fetch("http://example.com/api/admin/taxonomies", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ kind: "category", name: "আমিলুস সালিহাত/Amilus Salihat" }),
+    });
+    expect(delAdminCatRes.status).toBe(400);
+
+    // 2. Admin posts with an extra manual category + manual tags -> auto-attached to "আমিলুস সালিহাত/Amilus Salihat"
+    const adminManualRes = await exports.default.fetch("http://example.com/api/admin/articles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        title_bn: "অ্যাডমিনের দ্বৈত ক্যাটাগরি পোস্ট",
+        content: "<p>অ্যাডমিনের পোস্ট স্বয়ংক্রিয়ভাবে আমিলুস সালিহাত ক্যাটাগরিতে যুক্ত হবে।</p>",
+        category: "অ্যাডমিন-বিষয়ক",
+        tags: ["নীতিমালা"],
+        is_published: true,
+      }),
+    });
+    expect(adminManualRes.status).toBe(201);
+    const adminManualJson = (await adminManualRes.json()) as {
+      article: { id: number; slug: string; category: string; categories: string[]; tags: string[] };
+    };
+    expect(adminManualJson.article.categories).toContain("আমিলুস সালিহাত/Amilus Salihat");
+    expect(adminManualJson.article.categories).toContain("অ্যাডমিন-বিষয়ক");
+    expect(adminManualJson.article.tags).toEqual(["নীতিমালা"]);
+
+    // 3. Create a member & grant Author privilege
+    const authorEmail = `cat-author-${Date.now()}@example.com`;
+    const authorFullName = "উস্তায হাসান মাহমুদ";
+    const regRes = await exports.default.fetch("http://example.com/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: authorEmail,
+        full_name: authorFullName,
+        password: "AuthorPassword123",
+      }),
+    });
+    expect(regRes.status).toBe(201);
+    const authorCookie = extractSessionCookie(regRes);
+    const regJson = (await regRes.json()) as { user: { id: number } };
+
+    const grantRes = await exports.default.fetch(
+      `http://example.com/api/admin/members/${regJson.user.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ role: "author" }),
+      }
+    );
+    expect(grantRes.status).toBe(200);
+
+    // 4. Author GET /api/author/articles MUST NOT expose "আমিলুস সালিহাত/Amilus Salihat"
+    const authorGetRes = await exports.default.fetch("http://example.com/api/author/articles", {
+      headers: { Cookie: authorCookie },
+    });
+    expect(authorGetRes.status).toBe(200);
+    const authorGetJson = (await authorGetRes.json()) as {
+      categories: string[];
+      author?: { category_name?: string };
+    };
+    expect(authorGetJson.categories).not.toContain("আমিলুস সালিহাত/Amilus Salihat");
+    expect(authorGetJson.author?.category_name).toBe(authorFullName);
+
+    // 5. Author CANNOT create or post into "আমিলুস সালিহাত/Amilus Salihat" (even with whitespace variation)
+    const authorBadTaxRes = await exports.default.fetch("http://example.com/api/author/taxonomies", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: authorCookie },
+      body: JSON.stringify({ kind: "category", name: "আমিলুস সালিহাত / Amilus Salihat" }),
+    });
+    expect(authorBadTaxRes.status).toBe(403);
+
+    const authorBadPostRes = await exports.default.fetch("http://example.com/api/author/articles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: authorCookie },
+      body: JSON.stringify({
+        title_bn: "নিষিদ্ধ ক্যাটাগরি টেস্ট",
+        content: "<p>অবৈধ চেষ্টা</p>",
+        category: "আমিলুস সালিহাত/Amilus Salihat",
+        is_published: true,
+      }),
+    });
+    expect(authorBadPostRes.status).toBe(403);
+
+    // 6. Author creates a manual category & tag and publishes -> Author's own name category is auto-created & attached
+    const authorGoodCatRes = await exports.default.fetch("http://example.com/api/author/taxonomies", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: authorCookie },
+      body: JSON.stringify({ kind: "category", name: "তাযকিয়া ও চরিত্র" }),
+    });
+    expect(authorGoodCatRes.status).toBe(201);
+    const authorGoodCatJson = (await authorGoodCatRes.json()) as { categories: string[] };
+    expect(authorGoodCatJson.categories).toContain("তাযকিয়া ও চরিত্র");
+    expect(authorGoodCatJson.categories).not.toContain("আমিলুস সালিহাত/Amilus Salihat");
+
+    const authorPostRes = await exports.default.fetch("http://example.com/api/author/articles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: authorCookie },
+      body: JSON.stringify({
+        title_bn: "লেখকের নিজস্ব ক্যাটাগরি ও ম্যানুয়াল ক্যাটাগরি পোস্ট",
+        content: "<p>লেখকের পোস্ট স্বয়ংক্রিয়ভাবে তার নামের ক্যাটাগরিতে যুক্ত হয়।</p>",
+        category: "তাযকিয়া ও চরিত্র",
+        tags: ["আখলাক"],
+        is_published: true,
+      }),
+    });
+    expect(authorPostRes.status).toBe(201);
+    const authorPostJson = (await authorPostRes.json()) as {
+      article: { id: number; slug: string; category: string; categories: string[]; tags: string[] };
+    };
+    expect(authorPostJson.article.categories).toContain(authorFullName);
+    expect(authorPostJson.article.categories).toContain("তাযকিয়া ও চরিত্র");
+    expect(authorPostJson.article.categories).not.toContain("আমিলুস সালিহাত/Amilus Salihat");
+    expect(authorPostJson.article.tags).toEqual(["আখলাক"]);
+
+    // Updating own post into reserved category MUST ALSO return 403
+    const authorBadUpdateRes = await exports.default.fetch(
+      `http://example.com/api/author/articles/${authorPostJson.article.id}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: authorCookie },
+        body: JSON.stringify({
+          title_bn: "আপডেট চেষ্টা",
+          content: "<p>অবৈধ আপডেট</p>",
+          categories: ["আমিলুস সালিহাত/Amilus Salihat"],
+        }),
+      }
+    );
+    expect(authorBadUpdateRes.status).toBe(403);
+
+    // 7. Public /api/articles filtering works for BOTH "আমিলুস সালিহাত/Amilus Salihat" and Author's name category and manual category
+    const [adminCatFilterRes, authorCatFilterRes, manualCatFilterRes] = await Promise.all([
+      exports.default.fetch(
+        `http://example.com/api/articles?category=${encodeURIComponent("আমিলুস সালিহাত/Amilus Salihat")}`
+      ),
+      exports.default.fetch(
+        `http://example.com/api/articles?category=${encodeURIComponent(authorFullName)}`
+      ),
+      exports.default.fetch(
+        `http://example.com/api/articles?category=${encodeURIComponent("তাযকিয়া ও চরিত্র")}`
+      ),
+    ]);
+    expect(adminCatFilterRes.status).toBe(200);
+    expect(authorCatFilterRes.status).toBe(200);
+    expect(manualCatFilterRes.status).toBe(200);
+
+    const adminCatData = (await adminCatFilterRes.json()) as {
+      articles: Array<{ slug: string }>;
+      categoryCounts?: Record<string, number>;
+    };
+    const authorCatData = (await authorCatFilterRes.json()) as {
+      articles: Array<{ slug: string }>;
+      categories: string[];
+      categoryCounts?: Record<string, number>;
+    };
+    const manualCatData = (await manualCatFilterRes.json()) as {
+      articles: Array<{ slug: string }>;
+    };
+
+    expect(adminCatData.articles.some((a) => a.slug === adminManualJson.article.slug)).toBe(true);
+    expect(adminCatData.articles.some((a) => a.slug === authorPostJson.article.slug)).toBe(false);
+    expect(authorCatData.articles.some((a) => a.slug === authorPostJson.article.slug)).toBe(true);
+    expect(manualCatData.articles.some((a) => a.slug === authorPostJson.article.slug)).toBe(true);
+    expect(authorCatData.categories).toContain(authorFullName);
+    expect(authorCatData.categories).toContain("আমিলুস সালিহাত/Amilus Salihat");
+    expect(authorCatData.categoryCounts?.[authorFullName]).toBe(1);
+    expect(authorCatData.categoryCounts?.["আমিলুস সালিহাত/Amilus Salihat"]).toBeGreaterThanOrEqual(1);
   });
 });

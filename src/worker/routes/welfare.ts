@@ -6,7 +6,7 @@ import { normalizeArticleRecord } from "../../shared/site-settings";
 import type { AppEnv } from "../lib/auth";
 import { withEdgeCache } from "../lib/cache";
 import { getCommunityDb } from "../lib/hybrid-db";
-import { loadPublicSiteSettings } from "../lib/site-store";
+import { loadPublicSiteSettings, runWithArticleCategoriesSchema } from "../lib/site-store";
 
 export const welfareRoutes = new Hono<AppEnv>();
 
@@ -80,13 +80,16 @@ welfareRoutes.get("/home", (c) =>
       db.all<SocialActivity>(
         "SELECT * FROM social_activities WHERE is_featured = 1 ORDER BY sort_order ASC, id ASC"
       ),
-      db.all<Article>(
-        `SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(tags, '[]') AS tags,
-                cover_image, author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
-         FROM articles
-         WHERE is_published = 1
-         ORDER BY COALESCE(published_at, created_at) DESC
-         LIMIT 3`
+      runWithArticleCategoriesSchema(db, () =>
+        db.all<Article>(
+          `SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(categories, '[]') AS categories,
+                  COALESCE(tags, '[]') AS tags,
+                  cover_image, author_name, reading_time_minutes, is_published, published_at, created_at, updated_at
+           FROM articles
+           WHERE is_published = 1
+           ORDER BY COALESCE(published_at, created_at) DESC
+           LIMIT 3`
+        )
       ),
       loadPublicSiteSettings(db),
     ]);

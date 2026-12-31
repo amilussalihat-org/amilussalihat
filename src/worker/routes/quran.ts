@@ -26,6 +26,7 @@ import type { AppEnv } from "../lib/auth";
 import { withEdgeCache } from "../lib/cache";
 import { isD1QuotaError } from "../lib/comments";
 import { getCommunityDb } from "../lib/hybrid-db";
+import { runWithArticleCategoriesSchema } from "../lib/site-store";
 import {
   isMissingTableError,
   loadSurahWithAyahs,
@@ -641,55 +642,59 @@ quranRoutes.get("/search", (c) =>
     const communityDb = getCommunityDb(c);
     const queryArticles = async () => {
       if (isSingleArabicSurahLetter) return [];
-      const rawMatches = await communityDb.all<{
-        id: number;
-        slug: string;
-        title: string;
-        title_bn: string;
-        excerpt: string;
-        category: string;
-        tags: string;
-        published_at: string | null;
-      }>(
-        `SELECT id, slug, title, title_bn, excerpt, category, COALESCE(tags, '[]') AS tags, published_at
-         FROM articles
-         WHERE is_published = 1
-           AND (title ${communityDb.ilike} ? OR title_bn ${communityDb.ilike} ? OR excerpt ${communityDb.ilike} ? OR content ${communityDb.ilike} ? OR category ${communityDb.ilike} ? OR COALESCE(tags, '[]') ${communityDb.ilike} ?)
-         ORDER BY published_at DESC
-         LIMIT 10`,
-        [pattern, pattern, pattern, pattern, pattern, pattern]
-      );
-      if (!isArabicQuery || rawMatches.length >= 5) {
-        return rawMatches;
-      }
+      return runWithArticleCategoriesSchema(communityDb, async () => {
+        const rawMatches = await communityDb.all<{
+          id: number;
+          slug: string;
+          title: string;
+          title_bn: string;
+          excerpt: string;
+          category: string;
+          categories?: string;
+          tags: string;
+          published_at: string | null;
+        }>(
+          `SELECT id, slug, title, title_bn, excerpt, category, COALESCE(categories, '[]') AS categories, COALESCE(tags, '[]') AS tags, published_at
+           FROM articles
+           WHERE is_published = 1
+             AND (title ${communityDb.ilike} ? OR title_bn ${communityDb.ilike} ? OR excerpt ${communityDb.ilike} ? OR content ${communityDb.ilike} ? OR category ${communityDb.ilike} ? OR COALESCE(categories, '[]') ${communityDb.ilike} ? OR COALESCE(tags, '[]') ${communityDb.ilike} ?)
+           ORDER BY published_at DESC
+           LIMIT 10`,
+          [pattern, pattern, pattern, pattern, pattern, pattern, pattern]
+        );
+        if (!isArabicQuery || rawMatches.length >= 5) {
+          return rawMatches;
+        }
 
-      const candidates = await communityDb.all<{
-        id: number;
-        slug: string;
-        title: string;
-        title_bn: string;
-        excerpt: string;
-        content: string;
-        category: string;
-        tags: string;
-        published_at: string | null;
-      }>(
-        `SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(tags, '[]') AS tags, published_at
-         FROM articles
-         WHERE is_published = 1
-         ORDER BY published_at DESC
-         LIMIT 60`
-      );
-      return candidates
-        .filter(
-          (art) =>
-            matchesTextOrNormalizedArabic(art.title, normalizedInput) ||
-            matchesTextOrNormalizedArabic(art.title_bn, normalizedInput) ||
-            matchesTextOrNormalizedArabic(art.excerpt, normalizedInput) ||
-            matchesTextOrNormalizedArabic(art.content, normalizedInput)
-        )
-        .slice(0, 10)
-        .map(({ content: _c, ...rest }) => rest);
+        const candidates = await communityDb.all<{
+          id: number;
+          slug: string;
+          title: string;
+          title_bn: string;
+          excerpt: string;
+          content: string;
+          category: string;
+          categories?: string;
+          tags: string;
+          published_at: string | null;
+        }>(
+          `SELECT id, slug, title, title_bn, excerpt, content, category, COALESCE(categories, '[]') AS categories, COALESCE(tags, '[]') AS tags, published_at
+           FROM articles
+           WHERE is_published = 1
+           ORDER BY published_at DESC
+           LIMIT 60`
+        );
+        return candidates
+          .filter(
+            (art) =>
+              matchesTextOrNormalizedArabic(art.title, normalizedInput) ||
+              matchesTextOrNormalizedArabic(art.title_bn, normalizedInput) ||
+              matchesTextOrNormalizedArabic(art.excerpt, normalizedInput) ||
+              matchesTextOrNormalizedArabic(art.content, normalizedInput)
+          )
+          .slice(0, 10)
+          .map(({ content: _c, ...rest }) => rest);
+      });
     };
 
     const [surahsRes, ayahsRes, articleResults] = await Promise.all([

@@ -16,6 +16,77 @@ export const DEFAULT_SOCIAL_LINKS: SocialLinksSettings = {
   email: "mailto:contact@amilussalihat.org",
 };
 
+export const ADMIN_OFFICIAL_CATEGORY = "আমিলুস সালিহাত/Amilus Salihat";
+
+export function normalizeCategoryName(raw: unknown): string {
+  return String(raw ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+}
+
+/**
+ * Checks whether a category string matches the Admin-only official category
+ * ("আমিলুস সালিহাত/Amilus Salihat"), regardless of spacing around '/'.
+ */
+export function isReservedAdminCategory(raw: unknown): boolean {
+  const normalized = normalizeCategoryName(raw)
+    .replace(/\s*\/\s*/g, "/")
+    .toLowerCase();
+  return (
+    normalized === "আমিলুস সালিহাত/amilus salihat" ||
+    normalized === "amilus salihat/আমিলুস সালিহাত"
+  );
+}
+
+/**
+ * Normalizes article categories from JSON string, array, or primary category fallback into deduplicated names.
+ */
+export function parseArticleCategories(rawCategories: unknown, primaryCategory?: unknown): string[] {
+  let candidates: string[] = [];
+  if (Array.isArray(rawCategories)) {
+    candidates = rawCategories.map((item) => String(item ?? ""));
+  } else if (typeof rawCategories === "string") {
+    const trimmed = rawCategories.trim();
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          candidates = parsed.map((item) => String(item ?? ""));
+        } else if (trimmed) {
+          candidates = [trimmed];
+        }
+      } catch {
+        candidates = trimmed ? [trimmed] : [];
+      }
+    } else if (trimmed) {
+      candidates = [trimmed];
+    }
+  }
+
+  const cleanPrimary = normalizeCategoryName(primaryCategory);
+  if (cleanPrimary) {
+    candidates = [...candidates, cleanPrimary];
+  }
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const rawCat of candidates) {
+    const clean = normalizeCategoryName(rawCat);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(clean);
+    if (result.length >= 12) break;
+  }
+  return result;
+}
+
+export function serializeArticleCategories(rawCategories: unknown, primaryCategory?: unknown): string {
+  return JSON.stringify(parseArticleCategories(rawCategories, primaryCategory));
+}
+
 export type SocialChannelKind = "facebook" | "youtube" | "whatsapp" | "telegram" | "email";
 
 function isDangerousScheme(val: string): boolean {
@@ -147,11 +218,18 @@ export function serializeArticleTags(raw: unknown): string {
   return JSON.stringify(parseArticleTags(raw));
 }
 
-export function normalizeArticleRecord<T extends { tags?: unknown }>(
+export function normalizeArticleRecord<
+  T extends { tags?: unknown; category?: unknown; categories?: unknown },
+>(
   article: T
-): Omit<T, "tags"> & { tags: string[] } {
+): Omit<T, "tags" | "categories"> & { categories: string[]; tags: string[] } {
+  const categories = parseArticleCategories(article.categories, article.category);
+  const primaryCategory =
+    normalizeCategoryName(article.category) || categories[0] || "Quranic Reflections";
   return {
     ...article,
+    category: primaryCategory,
+    categories,
     tags: parseArticleTags(article.tags),
   };
 }

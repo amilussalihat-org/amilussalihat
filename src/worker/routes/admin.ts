@@ -1181,6 +1181,8 @@ adminRoutes.post("/articles", async (c) => {
   const db = getCommunityDb(c);
   const result = await createArticleRecord(c, db, parsed.data, {
     authorMemberId: authUser?.memberId ?? null,
+    actorRole: "admin",
+    memberFullName: authUser?.fullName,
   });
   if (result.status !== 201 || !result.article) {
     return c.json({ error: result.error ?? "Failed to create article." }, 503);
@@ -1206,7 +1208,12 @@ adminRoutes.put("/articles/:id", async (c) => {
     return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid article input." }, 400);
   }
 
-  const result = await updateArticleRecord(c, db, existing, parsed.data, {});
+  const authUser = c.get("authUser");
+  const result = await updateArticleRecord(c, db, existing, parsed.data, {
+    actorRole: "admin",
+    actorMemberId: authUser?.memberId ?? null,
+    memberFullName: authUser?.fullName,
+  });
   if (result.status !== 200 || !result.article) {
     return c.json({ error: result.error ?? "Failed to update article." }, 503);
   }
@@ -1867,15 +1874,22 @@ adminRoutes.put("/taxonomies", async (c) => {
   }
 
   const db = getCommunityDb(c);
-  const renamed = await renameArticleTaxonomyItem(
-    db,
-    parsed.data.kind,
-    parsed.data.oldName,
-    parsed.data.newName
-  );
-  await purgeArticlesAndFeedsCache(c);
-  const taxonomies = await listArticleTaxonomies(db);
-  return c.json({ ok: true, renamed, oldName: parsed.data.oldName, ...taxonomies });
+  try {
+    const renamed = await renameArticleTaxonomyItem(
+      db,
+      parsed.data.kind,
+      parsed.data.oldName,
+      parsed.data.newName
+    );
+    await purgeArticlesAndFeedsCache(c);
+    const taxonomies = await listArticleTaxonomies(db);
+    return c.json({ ok: true, renamed, oldName: parsed.data.oldName, ...taxonomies });
+  } catch (err) {
+    return c.json(
+      { error: err instanceof Error ? err.message : "Failed to rename taxonomy." },
+      400
+    );
+  }
 });
 
 adminRoutes.delete("/taxonomies", async (c) => {
@@ -1890,10 +1904,17 @@ adminRoutes.delete("/taxonomies", async (c) => {
     return c.json({ error: "Invalid taxonomy delete payload." }, 400);
   }
   const db = getCommunityDb(c);
-  await deleteArticleTaxonomyItem(db, parsed.data.kind, parsed.data.name);
-  await purgeArticlesAndFeedsCache(c);
-  const taxonomies = await listArticleTaxonomies(db);
-  return c.json({ ok: true, ...taxonomies });
+  try {
+    await deleteArticleTaxonomyItem(db, parsed.data.kind, parsed.data.name);
+    await purgeArticlesAndFeedsCache(c);
+    const taxonomies = await listArticleTaxonomies(db);
+    return c.json({ ok: true, ...taxonomies });
+  } catch (err) {
+    return c.json(
+      { error: err instanceof Error ? err.message : "Failed to delete taxonomy." },
+      400
+    );
+  }
 });
 
 // ==================== Site Settings: Editable Footer Social Media Links ====================

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Calendar, Clock, FileText, Hash, PenTool, PlaySquare, Search, User, X } from "lucide-react";
 import { normalizePostImageSrc, parseYouTubeUrl } from "../../shared/post-html";
+import { parseArticleCategories } from "../../shared/site-settings";
 import type { Article } from "../../shared/types";
 import { useApp, usePageCopy } from "../context/AppContext";
 import {
@@ -287,9 +288,16 @@ export function ArticlesPage() {
                   )}
                   <div className="p-6 pb-0 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]">
-                        {lang === "en" ? instantTranslateBnToEn(article.category) : article.category}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {parseArticleCategories(article.categories, article.category).map((cat) => (
+                          <span
+                            key={cat}
+                            className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-800 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]"
+                          >
+                            {lang === "en" ? instantTranslateBnToEn(cat) : cat}
+                          </span>
+                        ))}
+                      </div>
                       <div className="flex items-center gap-2">
                         {hasVideo && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-200">

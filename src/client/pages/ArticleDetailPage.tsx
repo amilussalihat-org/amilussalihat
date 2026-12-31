@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type { Article, ArticleComment, CommentMathChallenge } from "../../shared/types";
 import { normalizePostImageSrc, parseYouTubeUrl } from "../../shared/post-html";
+import { parseArticleCategories } from "../../shared/site-settings";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { YouTubeVideoBox } from "../components/YouTubeVideoBox";
 import { FacebookIcon, TelegramIcon, WhatsAppIcon } from "../components/SocialIcons";
@@ -266,12 +267,15 @@ export function ArticleDetailPage() {
 
       <header className="space-y-3.5 sm:space-y-4 border-b border-[var(--border-soft)] px-3 pb-5 sm:px-0 sm:pb-6">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <Link
-            to={`/articles?category=${encodeURIComponent(article.category)}`}
-            className="rounded-full bg-amber-500/15 px-3 py-1 font-semibold text-amber-800 hover:opacity-85 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]"
-          >
-            {lang === "en" ? instantTranslateBnToEn(article.category) : article.category}
-          </Link>
+          {parseArticleCategories(article.categories, article.category).map((cat) => (
+            <Link
+              key={cat}
+              to={`/articles?category=${encodeURIComponent(cat)}`}
+              className="rounded-full bg-amber-500/15 px-3 py-1 font-semibold text-amber-800 hover:opacity-85 dark:border dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]"
+            >
+              {lang === "en" ? instantTranslateBnToEn(cat) : cat}
+            </Link>
+          ))}
           {article.tags?.map((tg) => (
             <Link
               key={tg}
