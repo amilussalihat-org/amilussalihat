@@ -181,7 +181,7 @@ export function QuranDirectoryPage() {
         </p>
 
         <div className="mx-auto max-w-2xl">
-          <div className="relative flex items-center rounded-2xl border border-emerald-700/25 bg-white/95 p-1.5 shadow-md dark:border-[#E0CEBA]/30 dark:bg-[#1e2125]/92">
+          <div className="relative flex items-center rounded-2xl border border-[#362616]/25 bg-[#C6B199]/95 p-1.5 shadow-md dark:border-[#E0CEBA]/30 dark:bg-[#1e2125]/92">
             <Search className="ml-3 h-5 w-5 text-emerald-700 dark:text-[#E0CEBA] shrink-0" />
             <input
               type="text"
@@ -191,7 +191,7 @@ export function QuranDirectoryPage() {
                 "সূরার নাম, নম্বর বা আরবি/বাংলা আয়াত লিখুন (যেমন: আল-ফাতিহা, الفاتحة, الحمد, Mulk, 2:261)...",
                 "Search Surah name, number, Arabic or verse (e.g., Al-Fatihah, الفاتحة, الحمد, Mulk, 2:261)..."
               )}
-              className="w-full bg-transparent px-3 py-2.5 text-sm sm:text-base text-slate-900 placeholder:text-slate-500 focus:outline-none dark:text-[#E0CEBA] dark:placeholder:text-[#E0CEBA]/60"
+              className="w-full bg-transparent px-3 py-2.5 text-sm sm:text-base text-[#17201c] placeholder:text-[#1e2823]/75 focus:outline-none dark:text-[#E0CEBA] dark:placeholder:text-[#E0CEBA]/60"
             />
             {query && (
               <button

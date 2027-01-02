@@ -506,7 +506,7 @@ export function AyahEmbedModal({
           className={`rounded-xl border p-4 space-y-2 ${
             embedTheme === "dark"
               ? "border-[#E0CEBA]/25 bg-[#26292E] text-[#E0CEBA]"
-              : "border-[var(--border-soft)] bg-[#FFF3E3] text-[#17201c]"
+              : "border-[var(--border-soft)] bg-[#CFB89E] text-[#17201c]"
           }`}
         >
           <p className="font-arabic text-right text-xl leading-loose" dir="rtl" lang="ar">

@@ -99,7 +99,7 @@ export function ArticlesPage() {
       {/* Category & Articles Hero Band (matching quran-explore-pro-5574 layout) */}
       <section
         data-testid="articles-hero-section"
-        className="islamic-pattern-bg relative border-b border-[var(--border-soft)] bg-gradient-to-b from-[#EAE0CD]/85 via-[#F2E9D8]/75 to-[#FAF5EA]/90 dark:from-[#1B1F24]/95 dark:via-[#22262B]/90 dark:to-[#23262B]"
+        className="islamic-pattern-bg relative border-b border-[var(--border-soft)] bg-gradient-to-b from-[#B8A186]/80 via-[#C4AF94]/75 to-[#CFB89E]/90 dark:from-[#1B1F24]/95 dark:via-[#22262B]/90 dark:to-[#23262B]"
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 pt-7 pb-6 sm:pt-9 sm:pb-7">
@@ -169,7 +169,7 @@ export function ArticlesPage() {
                 className={`font-bengali inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                   selectedCategory === "all"
                     ? "bg-emerald-900 text-white shadow-xs dark:bg-[#E0CEBA] dark:text-[#23262B]"
-                    : "border border-[#C4AA82]/50 bg-[#E6D9C2]/75 text-[var(--text-primary)] hover:bg-[#DECBA9] dark:border-white/15 dark:bg-white/10 dark:text-[#E0CEBA] dark:hover:bg-white/15"
+                    : "border border-[#362616]/25 bg-[#B8A186]/85 text-[var(--text-primary)] hover:bg-[#AD9579] dark:border-white/15 dark:bg-white/10 dark:text-[#E0CEBA] dark:hover:bg-white/15"
                 }`}
               >
                 <span>{t("সকল", "All")}</span>
@@ -192,7 +192,7 @@ export function ArticlesPage() {
                     className={`font-bengali inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                       isSelected
                         ? "bg-emerald-900 text-white shadow-xs dark:bg-[#E0CEBA] dark:text-[#23262B]"
-                        : "border border-[#C4AA82]/50 bg-[#E6D9C2]/75 text-[var(--text-primary)] hover:bg-[#DECBA9] dark:border-white/15 dark:bg-white/10 dark:text-[#E0CEBA] dark:hover:bg-white/15"
+                        : "border border-[#362616]/25 bg-[#B8A186]/85 text-[var(--text-primary)] hover:bg-[#AD9579] dark:border-white/15 dark:bg-white/10 dark:text-[#E0CEBA] dark:hover:bg-white/15"
                     }`}
                   >
                     <span>{lang === "en" ? instantTranslateBnToEn(cat) : cat}</span>
@@ -212,7 +212,7 @@ export function ArticlesPage() {
                 className={`font-bengali inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   topicsIndexOpen
                     ? "border-emerald-800 bg-emerald-800/15 text-emerald-900 dark:border-[#E0CEBA] dark:bg-white/15 dark:text-[#E0CEBA]"
-                    : "border-[#C4AA82]/65 bg-[#E6D9C2]/55 text-[var(--text-primary)] hover:border-emerald-700/50 dark:border-white/20 dark:bg-white/5 dark:text-[#E0CEBA]"
+                    : "border-[#362616]/30 bg-[#B8A186]/75 text-[var(--text-primary)] hover:border-emerald-800/60 dark:border-white/20 dark:bg-white/5 dark:text-[#E0CEBA]"
                 }`}
               >
                 <Layers className="h-3.5 w-3.5 text-emerald-700 dark:text-[#E0CEBA]" />
@@ -227,7 +227,7 @@ export function ArticlesPage() {
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={t("প্রবন্ধ খুঁজুন...", "Search articles...")}
-                  className="w-full rounded-full border border-[#C4AA82]/65 bg-[var(--bg-surface)]/90 py-1.5 pl-8 pr-3 text-xs text-[var(--text-primary)] focus:border-emerald-700 dark:border-white/20 dark:focus:border-[#E0CEBA] focus:outline-none"
+                  className="w-full rounded-full border border-[#362616]/25 bg-[var(--bg-surface)] py-1.5 pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[#1e2823]/75 dark:placeholder:text-[#E0CEBA]/65 focus:border-emerald-800 dark:border-white/20 dark:focus:border-[#E0CEBA] focus:outline-none"
                 />
               </div>
             </div>

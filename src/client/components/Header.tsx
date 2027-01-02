@@ -304,7 +304,7 @@ export function Header() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-[var(--border-soft)] bg-[#FFFBF4]/95 backdrop-blur-md shadow-[0_2px_12px_rgba(23,32,28,0.05)] dark:bg-[#23262B]/95 dark:shadow-[0_2px_14px_rgba(0,0,0,0.35)]">
+      <header className="sticky top-0 z-40 border-b border-[var(--border-soft)] bg-[#C4AE92]/95 backdrop-blur-md shadow-[0_2px_12px_rgba(23,32,28,0.08)] dark:bg-[#23262B]/95 dark:shadow-[0_2px_14px_rgba(0,0,0,0.35)]">
         <div className="mx-auto flex h-14 lg:h-16 max-w-7xl items-center justify-between gap-2 xl:gap-3 px-3 sm:px-6 lg:px-8">
           {/* Brand */}
           <Link
@@ -509,7 +509,7 @@ export function Header() {
               {unreadNotificationCount > 0 && (
                 <span
                   data-testid="desktop-notifications-badge"
-                  className="pointer-events-none absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold leading-none text-slate-950 ring-2 ring-[#FFFBF4] dark:bg-[#E0CEBA] dark:text-[#23262B] dark:ring-[#23262B]"
+                  className="pointer-events-none absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold leading-none text-slate-950 ring-2 ring-[#C4AE92] dark:bg-[#E0CEBA] dark:text-[#23262B] dark:ring-[#23262B]"
                 >
                   {unreadBadgeText}
                 </span>
@@ -796,7 +796,7 @@ export function Header() {
       <nav
         aria-label="Universal Mobile Bottom Navigation"
         data-testid="mobile-bottom-nav"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-[60px] border-t border-[var(--border-soft)] bg-[#FFFBF4]/95 backdrop-blur-md shadow-[0_-4px_20px_rgba(0,0,0,0.08)] dark:bg-[#23262B]/95 dark:shadow-[0_-6px_24px_rgba(0,0,0,0.45)] px-1.5 select-none"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-[60px] border-t border-[var(--border-soft)] bg-[#C4AE92]/95 backdrop-blur-md shadow-[0_-4px_20px_rgba(0,0,0,0.1)] dark:bg-[#23262B]/95 dark:shadow-[0_-6px_24px_rgba(0,0,0,0.45)] px-1.5 select-none"
       >
         <div className="mx-auto flex h-full w-full max-w-md items-center justify-around gap-1">
           <button
@@ -819,7 +819,7 @@ export function Header() {
             {unreadNotificationCount > 0 && (
               <span
                 data-testid="mobile-notifications-badge"
-                className="absolute top-0.5 right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9.5px] font-bold leading-none text-slate-950 ring-2 ring-[#FFFBF4] dark:bg-[#E0CEBA] dark:text-[#23262B] dark:ring-[#23262B]"
+                className="absolute top-0.5 right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9.5px] font-bold leading-none text-slate-950 ring-2 ring-[#C4AE92] dark:bg-[#E0CEBA] dark:text-[#23262B] dark:ring-[#23262B]"
               >
                 {unreadBadgeText}
               </span>

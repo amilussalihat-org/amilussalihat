@@ -116,7 +116,7 @@ function applyBundleToDom(bundle: Pick<StoredSettingsBundle, "theme" | "lang">):
   document.documentElement.lang = bundle.lang;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute("content", bundle.theme === "dark" ? "#26292E" : "#FFF3E3");
+    meta.setAttribute("content", bundle.theme === "dark" ? "#26292E" : "#CFB89E");
   }
 }
 

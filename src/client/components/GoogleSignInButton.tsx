@@ -88,7 +88,7 @@ export function GoogleSignInButton({
         onClick={() => {
           onUnavailable?.(formatOAuthErrorMessage("google_not_configured", t) ?? "");
         }}
-        className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl border border-[var(--border-soft)] bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 shadow-xs transition-colors hover:bg-slate-50 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA] dark:hover:bg-white/15 cursor-pointer"
+        className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl border border-[var(--border-soft)] bg-[#C6B199] px-4 py-2.5 text-sm font-semibold text-[#17201c] shadow-xs transition-colors hover:bg-[#B8A186] dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA] dark:hover:bg-white/15 cursor-pointer"
       >
         <GoogleLogoSvg />
         <span>{label}</span>
@@ -100,7 +100,7 @@ export function GoogleSignInButton({
     <a
       href={startHref}
       data-testid={testId}
-      className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl border border-[var(--border-soft)] bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 shadow-xs transition-colors hover:bg-slate-50 dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA] dark:hover:bg-white/15"
+      className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl border border-[var(--border-soft)] bg-[#C6B199] px-4 py-2.5 text-sm font-semibold text-[#17201c] shadow-xs transition-colors hover:bg-[#B8A186] dark:border-white/25 dark:bg-white/10 dark:text-[#E0CEBA] dark:hover:bg-white/15"
     >
       <GoogleLogoSvg />
       <span>{label}</span>

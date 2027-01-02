@@ -107,7 +107,7 @@ export function BanglaQrPaymentCard({
   return (
     <div
       data-testid="bangla-qr-card"
-      className="animate-amilus-reveal md:col-span-12 rounded-2xl border border-[#1B4332]/20 bg-gradient-to-br from-[#FAF8F1] via-[#F4EFE6] to-white/95 p-4 sm:p-5 shadow-md dark:border-[#E0CEBA]/30 dark:from-[#2e3238] dark:via-[#2a2e33] dark:to-[#24272c]"
+      className="animate-amilus-reveal md:col-span-12 rounded-2xl border border-[#362616]/25 bg-gradient-to-br from-[#C8B297] via-[#B8A186] to-[#AD9579] p-4 sm:p-5 shadow-md dark:border-[#E0CEBA]/30 dark:from-[#2e3238] dark:via-[#2a2e33] dark:to-[#24272c]"
     >
       {/* Official Bangla QR Branded Frame Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 mb-4 border-b border-[#1B4332]/15 dark:border-[#E0CEBA]/20">
