@@ -516,6 +516,31 @@ html[lang="en"] .font-bengali[lang="bn"] {
   color: var(--accent-primary);
 }
 
+.article-prose .qep-align-left,
+.article-prose th.qep-align-left,
+.article-prose td.qep-align-left {
+  text-align: left;
+}
+
+.article-prose .qep-align-center,
+.article-prose th.qep-align-center,
+.article-prose td.qep-align-center {
+  text-align: center;
+}
+
+.article-prose .qep-align-right,
+.article-prose th.qep-align-right,
+.article-prose td.qep-align-right {
+  text-align: right;
+}
+
+.article-prose .qep-align-justify,
+.article-prose th.qep-align-justify,
+.article-prose td.qep-align-justify {
+  text-align: justify;
+  text-justify: inter-word;
+}
+
 /* Subtle Islamic geometric pattern overlay for Light mode base theme */
 .islamic-pattern-bg {
   background-image: radial-gradient(circle at 1px 1px, rgba(15, 92, 77, 0.1) 1px, transparent 0);

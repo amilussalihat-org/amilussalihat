@@ -252,3 +252,129 @@ export function exitEnclosingRichContainer(
   }
   return true;
 }
+
+export type RichTextAlignment = "left" | "center" | "right" | "justify";
+
+const ALIGN_CLASSES: readonly string[] = [
+  "qep-align-left",
+  "qep-align-center",
+  "qep-align-right",
+  "qep-align-justify",
+];
+
+const ALIGNABLE_SELECTOR = "p, h1, h2, h3, h4, h5, h6, li, blockquote, td, th";
+
+function findNearestAlignBlock(editorEl: HTMLElement, node: Node | null): HTMLElement | null {
+  if (!node) return null;
+  const baseEl = node instanceof Element ? node : node.parentElement;
+  if (!baseEl || !editorEl.contains(baseEl)) return null;
+  const match = baseEl.closest(ALIGNABLE_SELECTOR);
+  if (match instanceof HTMLElement && editorEl.contains(match) && match !== editorEl) {
+    return match;
+  }
+  return null;
+}
+
+/**
+ * Resolves explicit paragraph/block text alignment at the current selection.
+ */
+export function resolveActiveTextAlign(
+  editorEl: HTMLElement | null,
+  node: Node | null
+): RichTextAlignment | null {
+  if (!editorEl || !node) return null;
+  const block = findNearestAlignBlock(editorEl, node);
+  if (!block) return null;
+
+  for (const align of ["left", "center", "right", "justify"] as const) {
+    if (block.classList.contains(`qep-align-${align}`)) {
+      return align;
+    }
+  }
+
+  const inlineAlign = block.style.textAlign?.toLowerCase();
+  if (
+    inlineAlign === "left" ||
+    inlineAlign === "center" ||
+    inlineAlign === "right" ||
+    inlineAlign === "justify"
+  ) {
+    return inlineAlign;
+  }
+  return null;
+}
+
+/**
+ * Applies left, center, right, or justified alignment cleanly via semantic
+ * `.qep-align-*` classes to every selected block inside the editor.
+ */
+export function applyTextAlignmentToSelection(
+  editorEl: HTMLElement | null,
+  align: RichTextAlignment
+): boolean {
+  if (!editorEl) return false;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || !sel.anchorNode || !editorEl.contains(sel.anchorNode)) {
+    return false;
+  }
+
+  const targets: HTMLElement[] = [];
+  const seen = new Set<HTMLElement>();
+  const addTarget = (el: HTMLElement | null) => {
+    if (el && !seen.has(el)) {
+      seen.add(el);
+      targets.push(el);
+    }
+  };
+
+  const range = sel.getRangeAt(0);
+  if (range.collapsed) {
+    let block = findNearestAlignBlock(editorEl, range.startContainer);
+    if (!block) {
+      try {
+        document.execCommand("defaultParagraphSeparator", false, "p");
+        document.execCommand("formatBlock", false, "p");
+      } catch {
+        // Fallback handled below
+      }
+      const refreshedSel = window.getSelection();
+      block = findNearestAlignBlock(editorEl, refreshedSel?.anchorNode ?? range.startContainer);
+    }
+    if (!block) {
+      const p = document.createElement("p");
+      p.innerHTML = "<br>";
+      editorEl.appendChild(p);
+      focusEditableNode(p);
+      block = p;
+    }
+    addTarget(block);
+  } else {
+    const candidates = Array.from(editorEl.querySelectorAll<HTMLElement>(ALIGNABLE_SELECTOR));
+    for (const candidate of candidates) {
+      // If a parent blockquote contains inner <p>/<li> elements also intersecting the range, align the leaf blocks instead
+      const hasInnerAlignable = Boolean(candidate.querySelector(ALIGNABLE_SELECTOR));
+      if (hasInnerAlignable && candidate.tagName === "BLOCKQUOTE") continue;
+      try {
+        if (range.intersectsNode(candidate)) {
+          addTarget(candidate);
+        }
+      } catch {
+        // Ignore cross-boundary range checks
+      }
+    }
+    if (targets.length === 0) {
+      addTarget(findNearestAlignBlock(editorEl, range.startContainer));
+    }
+  }
+
+  if (targets.length === 0) return false;
+
+  for (const el of targets) {
+    el.classList.remove(...ALIGN_CLASSES);
+    if (el.style.textAlign) {
+      el.style.removeProperty("text-align");
+    }
+    el.classList.add(`qep-align-${align}`);
+  }
+  return true;
+}

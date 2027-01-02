@@ -4260,5 +4260,31 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(richPostJson.article.content).toContain("<u>মূল কথা</u>");
     expect(richPostJson.article.content).toContain("qep-grid-2");
     expect(richPostJson.article.content).toContain("<table>");
+
+    // 7. Paragraph Left, Center, Right, and Justified alignment classes + style/align normalization preserve across save
+    const alignedHtml = autoFormatCleanHtml(
+      `<p class="qep-align-center">মাঝের অনুচ্ছেদ</p><p style="text-align: justify; color: red;">জাস্টিফাইড অনুচ্ছেদ</p><p align="left">বামের অনুচ্ছেদ</p><p class="qep-align-right">ডানের অনুচ্ছেদ</p>`
+    );
+    expect(alignedHtml).not.toContain("style=");
+    expect(alignedHtml).toContain('class="qep-align-center"');
+    expect(alignedHtml).toContain('class="qep-align-justify"');
+    expect(alignedHtml).toContain('class="qep-align-left"');
+    expect(alignedHtml).toContain('class="qep-align-right"');
+
+    const alignedPostRes = await exports.default.fetch("http://example.com/api/admin/articles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        title_bn: "অ্যালাইনমেন্ট টেস্ট প্রবন্ধ",
+        content: alignedHtml,
+        is_published: true,
+      }),
+    });
+    expect(alignedPostRes.status).toBe(201);
+    const alignedPostJson = (await alignedPostRes.json()) as { article: { content: string } };
+    expect(alignedPostJson.article.content).toContain("qep-align-center");
+    expect(alignedPostJson.article.content).toContain("qep-align-justify");
+    expect(alignedPostJson.article.content).toContain("qep-align-left");
+    expect(alignedPostJson.article.content).toContain("qep-align-right");
   });
 });

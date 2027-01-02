@@ -57,7 +57,64 @@ const ALLOWED_TAGS = new Set([
 const VOID_TAGS = new Set(["br", "hr", "img", "col"]);
 
 const SAFE_LAYOUT_CLASS_RE =
-  /^(?:article-(?:card-box|media-figure|inline-image|video-box)|qep-(?:box|ayah-card|grid|grid-[23]|col|nested-header|nested-row|callout|callout-warn|callout-label|ayah-ref|ayah-translit|ayah-meaning|table-wrap|section|lead-title|muted-note)|font-arabic|arabic|not-prose)$/;
+  /^(?:article-(?:card-box|media-figure|inline-image|video-box)|qep-(?:box|ayah-card|grid|grid-[23]|col|nested-header|nested-row|callout|callout-warn|callout-label|ayah-ref|ayah-translit|ayah-meaning|table-wrap|section|lead-title|muted-note|align-(?:left|center|right|justify))|font-arabic|arabic|not-prose)$/;
+
+const ALIGNABLE_TAGS = new Set([
+  "p",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "blockquote",
+  "li",
+  "th",
+  "td",
+  "div",
+  "section",
+  "figcaption",
+]);
+
+function extractSafeTextAlign(
+  rawAttrs: string,
+  classVal: string
+): "left" | "center" | "right" | "justify" | null {
+  const clsMatch = /\bqep-align-(left|center|right|justify)\b/i.exec(classVal);
+  if (clsMatch?.[1]) {
+    return clsMatch[1].toLowerCase() as "left" | "center" | "right" | "justify";
+  }
+
+  const styleVal = extractTagAttr(rawAttrs, "style");
+  if (styleVal) {
+    const styleMatch = /(?:^|;)\s*text-align\s*:\s*(left|center|right|justify|start|end)\b/i.exec(
+      styleVal
+    );
+    if (styleMatch?.[1]) {
+      const v = styleMatch[1].toLowerCase();
+      if (v === "start") return "left";
+      if (v === "end") return "right";
+      return v as "left" | "center" | "right" | "justify";
+    }
+  }
+
+  const alignAttr = extractTagAttr(rawAttrs, "align").toLowerCase();
+  if (
+    alignAttr === "left" ||
+    alignAttr === "center" ||
+    alignAttr === "right" ||
+    alignAttr === "justify"
+  ) {
+    return alignAttr;
+  }
+
+  const twMatch = /\btext-(left|center|right|justify)\b/i.exec(classVal);
+  if (twMatch?.[1]) {
+    return twMatch[1].toLowerCase() as "left" | "center" | "right" | "justify";
+  }
+
+  return null;
+}
 
 function filterSafeClasses(rawAttrVal: string): string {
   const safe: string[] = [];
@@ -455,6 +512,18 @@ export function sanitizePostHtml(html: string): string {
       } else if (/\b(?:sm|md):grid-cols-3\b/.test(classVal)) {
         safeClasses = "qep-grid qep-grid-3";
       }
+    }
+
+    const resolvedAlign = ALIGNABLE_TAGS.has(normalizedTag)
+      ? extractSafeTextAlign(rawAttrs || "", classVal)
+      : null;
+
+    if (resolvedAlign) {
+      const filteredTokens = safeClasses
+        .split(/\s+/)
+        .filter((tok) => tok && !tok.startsWith("qep-align-"));
+      filteredTokens.push(`qep-align-${resolvedAlign}`);
+      safeClasses = filteredTokens.join(" ");
     }
 
     const attrsOut: string[] = [];

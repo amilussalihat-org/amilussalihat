@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
   Bold,
   Check,
   Code2,
@@ -43,10 +47,13 @@ import {
 import {
   addTableColumnAfter,
   addTableRowBelow,
+  applyTextAlignmentToSelection,
   exitEnclosingRichContainer,
   removeActiveTableRow,
   resolveActiveTableContext,
+  resolveActiveTextAlign,
   type ActiveTableContext,
+  type RichTextAlignment,
 } from "../lib/rich-block-dom";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { RichBlockMenu } from "./RichBlockMenu";
@@ -139,6 +146,7 @@ interface ActiveFormats {
   bold: boolean;
   italic: boolean;
   underline: boolean;
+  align: RichTextAlignment | null;
   h1: boolean;
   h2: boolean;
   h3: boolean;
@@ -152,6 +160,7 @@ const EMPTY_FORMATS: ActiveFormats = {
   bold: false,
   italic: false,
   underline: false,
+  align: null,
   h1: false,
   h2: false,
   h3: false,
@@ -434,6 +443,7 @@ export function RichTextEditor({
         bold: document.queryCommandState("bold"),
         italic: document.queryCommandState("italic"),
         underline: document.queryCommandState("underline"),
+        align: resolveActiveTextAlign(editorRef.current, sel.anchorNode),
         h1: blockTag === "h1",
         h2: blockTag === "h2",
         h3: blockTag === "h3",
@@ -1321,6 +1331,26 @@ export function RichTextEditor({
     syncActiveBlockFromSelection();
   };
 
+  const applyTextAlignment = (align: RichTextAlignment) => {
+    if (visualDisabled || !editorRef.current) return;
+    editorRef.current.focus();
+    const sel = window.getSelection();
+    if ((!sel || sel.rangeCount === 0 || !editorRef.current.contains(sel.anchorNode)) && lastEditorRangeRef.current) {
+      sel?.removeAllRanges();
+      sel?.addRange(lastEditorRangeRef.current);
+    }
+    if (!applyTextAlignmentToSelection(editorRef.current, align)) {
+      const range = document.createRange();
+      range.selectNodeContents(editorRef.current);
+      range.collapse(false);
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      applyTextAlignmentToSelection(editorRef.current, align);
+    }
+    emitFromDom(true);
+    refreshActiveFormats();
+  };
+
   const handleInsertPreset = (preset: RichTextBlockPreset) => {
     insertRichBlockHtml(preset.html);
   };
@@ -1529,12 +1559,67 @@ export function RichTextEditor({
           type="button"
           onMouseDown={(e) => e.preventDefault()}
           onClick={toggleBlockquote}
+          disabled={visualDisabled}
           title={t("উদ্ধৃতি (Blockquote — বক্সের ভেতরেও বসানো যাবে)", "Blockquote (works inside Card Box too)")}
           aria-label="Blockquote"
           data-testid="rte-quote-btn"
-          className={iconBtnClass(formats.blockquote, false)}
+          className={iconBtnClass(formats.blockquote, visualDisabled)}
         >
           <Quote className="h-3.5 w-3.5" />
+        </button>
+
+        <span className="mx-0.5 h-5 w-px bg-[var(--border-soft)]" />
+
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => applyTextAlignment("left")}
+          disabled={visualDisabled}
+          title={t("বাম অ্যালাইনমেন্ট (Left Align)", "Align Left")}
+          aria-label="Align Left"
+          data-testid="rte-align-left-btn"
+          className={iconBtnClass(formats.align === "left", visualDisabled)}
+        >
+          <AlignLeft className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => applyTextAlignment("center")}
+          disabled={visualDisabled}
+          title={t("মাঝে অ্যালাইনমেন্ট (Centered)", "Align Center")}
+          aria-label="Align Center"
+          data-testid="rte-align-center-btn"
+          className={iconBtnClass(formats.align === "center", visualDisabled)}
+        >
+          <AlignCenter className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => applyTextAlignment("right")}
+          disabled={visualDisabled}
+          title={t("ডান অ্যালাইনমেন্ট (Right Align)", "Align Right")}
+          aria-label="Align Right"
+          data-testid="rte-align-right-btn"
+          className={iconBtnClass(formats.align === "right", visualDisabled)}
+        >
+          <AlignRight className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => applyTextAlignment("justify")}
+          disabled={visualDisabled}
+          title={t("জাস্টিফাইড অ্যালাইনমেন্ট (Justified)", "Justify")}
+          aria-label="Justify"
+          data-testid="rte-align-justify-btn"
+          className={iconBtnClass(formats.align === "justify", visualDisabled)}
+        >
+          <AlignJustify className="h-3.5 w-3.5" />
         </button>
 
         <button
