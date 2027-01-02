@@ -256,6 +256,7 @@ export async function listArticleTaxonomies(
   db: HybridDb,
   opts?: { includeReservedAdmin?: boolean }
 ): Promise<{ categories: string[]; tags: string[] }> {
+  await ensureLegacyAuthorCategoriesCleaned(db);
   const includeReservedAdmin = opts?.includeReservedAdmin !== false;
   const [savedRows, articleRows] = await Promise.all([
     runWithTaxonomiesTable(db, () =>
@@ -554,5 +555,58 @@ export async function deleteArticleTaxonomyItem(
         row.id,
       ]);
     }
+  }
+}
+
+const AUTHOR_CATEGORIES_CLEANUP_KEY = "author_categories_cleaned_v1";
+let legacyAuthorCategoriesCleanedInIsolate = false;
+
+/**
+ * One-time idempotent cleanup removing legacy auto-created Author-name
+ * categories (while preserving Admin's Amilus Salihat category and manual topics).
+ */
+export async function ensureLegacyAuthorCategoriesCleaned(db: HybridDb): Promise<void> {
+  if (legacyAuthorCategoriesCleanedInIsolate) return;
+  try {
+    const marker = await runWithSiteSettingsTable(db, () =>
+      db.first<{ setting_value: string }>(
+        "SELECT setting_value FROM site_settings WHERE setting_key = ? LIMIT 1",
+        [AUTHOR_CATEGORIES_CLEANUP_KEY]
+      )
+    ).catch(() => null);
+    if (marker?.setting_value === "1") {
+      legacyAuthorCategoriesCleanedInIsolate = true;
+      return;
+    }
+
+    const authorRows = await db
+      .all<{ full_name: string }>(
+        "SELECT full_name FROM members WHERE role = 'author' AND trim(full_name) != ''"
+      )
+      .catch(() => null);
+    if (!authorRows) return;
+
+    for (const row of authorRows) {
+      const cleanName = normalizeCategoryName(row.full_name);
+      if (!cleanName || isReservedAdminCategory(cleanName)) continue;
+      if (/^(?:আমিলুস সালিহাত|amilus salihat)$/i.test(cleanName)) continue;
+      await deleteArticleTaxonomyItem(db, "category", cleanName).catch(() => {});
+    }
+
+    const nowIso = db.now();
+    await runWithSiteSettingsTable(db, () =>
+      db.run(
+        `INSERT INTO site_settings (setting_key, setting_value, updated_at)
+         VALUES (?, '1', ?)
+         ON CONFLICT(setting_key) DO UPDATE SET
+           setting_value = excluded.setting_value,
+           updated_at = excluded.updated_at`,
+        [AUTHOR_CATEGORIES_CLEANUP_KEY, nowIso]
+      )
+    );
+
+    legacyAuthorCategoriesCleanedInIsolate = true;
+  } catch {
+    // Non-fatal if DB schema not yet ready or daily write quota reached
   }
 }

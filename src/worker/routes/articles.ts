@@ -14,7 +14,10 @@ import {
 } from "../lib/auth";
 import { withEdgeCache } from "../lib/cache";
 import { getCommunityDb } from "../lib/hybrid-db";
-import { runWithArticleCategoriesSchema } from "../lib/site-store";
+import {
+  ensureLegacyAuthorCategoriesCleaned,
+  runWithArticleCategoriesSchema,
+} from "../lib/site-store";
 import {
   isD1QuotaError,
   issueMathChallenge,
@@ -81,6 +84,7 @@ articleRoutes.get("/articles", (c) =>
     `;
     const params: Array<string | number> = [];
     const db = getCommunityDb(c);
+    await ensureLegacyAuthorCategoriesCleaned(db);
     const authorNameFilter = (c.req.query("author") ?? "").trim();
 
     if (category && category !== "all") {

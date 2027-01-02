@@ -3848,7 +3848,7 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(revokedRes.status).toBe(403);
   });
 
-  it("enforces Admin official category, auto-creates Author name categories, supports manual categories/tags, and hides/blocks Admin category for Authors", async () => {
+  it("enforces Admin official category, removes auto-created Author name categories, supports manual categories/tags, and hides/blocks Admin category for Authors", async () => {
     const adminLogin = await exports.default.fetch("http://example.com/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3875,7 +3875,7 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     });
     expect(delAdminCatRes.status).toBe(400);
 
-    // 2. Admin posts with an extra manual category + manual tags -> auto-attached to "আমিলুস সালিহাত/Amilus Salihat"
+    // 2. Admin posts with an extra manual category + manual tags -> auto-attached ONLY to "আমিলুস সালিহাত/Amilus Salihat"
     const adminManualRes = await exports.default.fetch("http://example.com/api/admin/articles", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: adminCookie },
@@ -3921,7 +3921,7 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     );
     expect(grantRes.status).toBe(200);
 
-    // 4. Author GET /api/author/articles MUST NOT expose "আমিলুস সালিহাত/Amilus Salihat"
+    // 4. Author GET /api/author/articles MUST NOT expose "আমিলুস সালিহাত/Amilus Salihat" and has NO personal author category
     const authorGetRes = await exports.default.fetch("http://example.com/api/author/articles", {
       headers: { Cookie: authorCookie },
     });
@@ -3931,7 +3931,7 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       author?: { category_name?: string };
     };
     expect(authorGetJson.categories).not.toContain("আমিলুস সালিহাত/Amilus Salihat");
-    expect(authorGetJson.author?.category_name).toBe(authorFullName);
+    expect(authorGetJson.author?.category_name).toBe("");
 
     // 5. Author CANNOT create or post into "আমিলুস সালিহাত/Amilus Salihat" (even with whitespace variation)
     const authorBadTaxRes = await exports.default.fetch("http://example.com/api/author/taxonomies", {
@@ -3953,7 +3953,7 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     });
     expect(authorBadPostRes.status).toBe(403);
 
-    // 6. Author creates a manual category & tag and publishes -> Author's own name category is auto-created & attached
+    // 6. Author creates a manual category & tag and publishes -> Author's own name category is NOT auto-created or attached
     const authorGoodCatRes = await exports.default.fetch("http://example.com/api/author/taxonomies", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: authorCookie },
@@ -3968,8 +3968,8 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: authorCookie },
       body: JSON.stringify({
-        title_bn: "লেখকের নিজস্ব ক্যাটাগরি ও ম্যানুয়াল ক্যাটাগরি পোস্ট",
-        content: "<p>লেখকের পোস্ট স্বয়ংক্রিয়ভাবে তার নামের ক্যাটাগরিতে যুক্ত হয়।</p>",
+        title_bn: "লেখকের ম্যানুয়াল ক্যাটাগরি পোস্ট",
+        content: "<p>লেখকের নামে আর স্বয়ংক্রিয় ক্যাটাগরি তৈরি হয় না, শুধুমাত্র নির্বাচিত ক্যাটাগরি থাকে।</p>",
         category: "তাযকিয়া ও চরিত্র",
         tags: ["আখলাক"],
         is_published: true,
@@ -3979,8 +3979,8 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     const authorPostJson = (await authorPostRes.json()) as {
       article: { id: number; slug: string; category: string; categories: string[]; tags: string[] };
     };
-    expect(authorPostJson.article.categories).toContain(authorFullName);
-    expect(authorPostJson.article.categories).toContain("তাযকিয়া ও চরিত্র");
+    expect(authorPostJson.article.categories).not.toContain(authorFullName);
+    expect(authorPostJson.article.categories).toEqual(["তাযকিয়া ও চরিত্র"]);
     expect(authorPostJson.article.categories).not.toContain("আমিলুস সালিহাত/Amilus Salihat");
     expect(authorPostJson.article.tags).toEqual(["আখলাক"]);
 
@@ -3999,43 +3999,37 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     );
     expect(authorBadUpdateRes.status).toBe(403);
 
-    // 7. Public /api/articles filtering works for BOTH "আমিলুস সালিহাত/Amilus Salihat" and Author's name category and manual category
-    const [adminCatFilterRes, authorCatFilterRes, manualCatFilterRes] = await Promise.all([
+    // 7. Public /api/articles returns ONLY Admin official category and manual categories (no auto Author-name category)
+    const [adminCatFilterRes, manualCatFilterRes] = await Promise.all([
       exports.default.fetch(
         `http://example.com/api/articles?category=${encodeURIComponent("আমিলুস সালিহাত/Amilus Salihat")}`
-      ),
-      exports.default.fetch(
-        `http://example.com/api/articles?category=${encodeURIComponent(authorFullName)}`
       ),
       exports.default.fetch(
         `http://example.com/api/articles?category=${encodeURIComponent("তাযকিয়া ও চরিত্র")}`
       ),
     ]);
     expect(adminCatFilterRes.status).toBe(200);
-    expect(authorCatFilterRes.status).toBe(200);
     expect(manualCatFilterRes.status).toBe(200);
 
     const adminCatData = (await adminCatFilterRes.json()) as {
       articles: Array<{ slug: string }>;
       categoryCounts?: Record<string, number>;
     };
-    const authorCatData = (await authorCatFilterRes.json()) as {
+    const manualCatData = (await manualCatFilterRes.json()) as {
       articles: Array<{ slug: string }>;
       categories: string[];
       categoryCounts?: Record<string, number>;
     };
-    const manualCatData = (await manualCatFilterRes.json()) as {
-      articles: Array<{ slug: string }>;
-    };
 
     expect(adminCatData.articles.some((a) => a.slug === adminManualJson.article.slug)).toBe(true);
     expect(adminCatData.articles.some((a) => a.slug === authorPostJson.article.slug)).toBe(false);
-    expect(authorCatData.articles.some((a) => a.slug === authorPostJson.article.slug)).toBe(true);
     expect(manualCatData.articles.some((a) => a.slug === authorPostJson.article.slug)).toBe(true);
-    expect(authorCatData.categories).toContain(authorFullName);
-    expect(authorCatData.categories).toContain("আমিলুস সালিহাত/Amilus Salihat");
-    expect(authorCatData.categoryCounts?.[authorFullName]).toBe(1);
-    expect(authorCatData.categoryCounts?.["আমিলুস সালিহাত/Amilus Salihat"]).toBeGreaterThanOrEqual(1);
+    expect(manualCatData.categories).not.toContain(authorFullName);
+    expect(manualCatData.categories).toContain("তাযকিয়া ও চরিত্র");
+    expect(manualCatData.categories).toContain("আমিলুস সালিহাত/Amilus Salihat");
+    expect(manualCatData.categoryCounts?.[authorFullName]).toBeUndefined();
+    expect(manualCatData.categoryCounts?.["তাযকিয়া ও চরিত্র"]).toBe(1);
+    expect(manualCatData.categoryCounts?.["আমিলুস সালিহাত/Amilus Salihat"]).toBeGreaterThanOrEqual(1);
   });
 
   it("preserves QEP rich-text blocks, tables, underline, RTL arabic spans while stripping XSS & inline styles", () => {

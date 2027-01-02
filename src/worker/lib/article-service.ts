@@ -33,17 +33,6 @@ import { warmArticleTranslations } from "./translator";
 
 export const DEFAULT_EDITORIAL_AUTHOR = "আমিলুস সালিহাত সম্পাদকীয়";
 
-export function resolveAuthorPersonalCategoryName(
-  rawFullName: string,
-  memberId?: number | null
-): string {
-  const clean = normalizeCategoryName(rawFullName);
-  if (clean && !isReservedAdminCategory(clean)) {
-    return clean;
-  }
-  return memberId ? `লেখক #${memberId}` : "";
-}
-
 export function resolveArticleCategoriesForActor(opts: {
   actorRole: MemberRole;
   memberId: number | null;
@@ -65,17 +54,9 @@ export function resolveArticleCategoriesForActor(opts: {
         error: `লেখক হিসেবে "${ADMIN_OFFICIAL_CATEGORY}" ক্যাটাগরিতে পোস্ট করা যাবে না। এটি শুধুমাত্র অ্যাডমিনের জন্য সংরক্ষিত।`,
       };
     }
-    const authorCategory = resolveAuthorPersonalCategoryName(
-      opts.memberFullName || opts.authorName || "",
-      opts.memberId
-    );
-    const merged = parseArticleCategories([
-      ...submittedList,
-      ...(authorCategory ? [authorCategory] : []),
-    ]);
     const primaryCategory =
-      submittedPrimary || merged[0] || authorCategory || "Quranic Reflections";
-    const categories = parseArticleCategories(merged, primaryCategory);
+      submittedPrimary || submittedList[0] || "Quranic Reflections";
+    const categories = parseArticleCategories(submittedList, primaryCategory);
     return {
       ok: true,
       primaryCategory,

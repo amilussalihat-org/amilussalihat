@@ -11,7 +11,6 @@ import {
   articleInputSchema,
   createArticleRecord,
   purgeArticlesAndFeedsCache,
-  resolveAuthorPersonalCategoryName,
   toggleArticlePublishRecord,
   updateArticleRecord,
 } from "../lib/article-service";
@@ -52,9 +51,7 @@ authorRoutes.get("/articles", async (c) => {
     listArticleTaxonomies(db, { includeReservedAdmin: isAdmin }),
   ]);
 
-  const personalCategory = isAdmin
-    ? ADMIN_OFFICIAL_CATEGORY
-    : resolveAuthorPersonalCategoryName(user.fullName, user.memberId);
+  const personalCategory = isAdmin ? ADMIN_OFFICIAL_CATEGORY : "";
 
   return c.json({
     articles: articles.map((a) => normalizeArticleRecord(a)),

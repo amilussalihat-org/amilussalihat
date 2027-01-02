@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Calendar, Clock, FileText, Hash, PenTool, PlaySquare, Search, User, X } from "lucide-react";
+import { Calendar, Clock, FileText, FolderOpen, Hash, Layers, PlaySquare, Search, User, X } from "lucide-react";
 import { normalizePostImageSrc, parseYouTubeUrl } from "../../shared/post-html";
 import { parseArticleCategories } from "../../shared/site-settings";
 import type { Article } from "../../shared/types";
@@ -29,6 +29,7 @@ export function ArticlesPage() {
   const [selectedAuthor, setSelectedAuthor] = useState(() => searchParams.get("author") || "");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
+  const [topicsIndexOpen, setTopicsIndexOpen] = useState(false);
 
   useEffect(() => {
     const paramCat = searchParams.get("category") || "all";
@@ -94,156 +95,251 @@ export function ArticlesPage() {
   }, [selectedCategory, selectedTag, selectedAuthor, query]);
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 border-b border-[var(--border-soft)] pb-6">
-        <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-[#E0CEBA]">
-            <FileText className="h-4 w-4" />
-            <span>{t("আমিলুস সালিহাত ব্লগ ও প্রবন্ধ", "Amilus Salihat Blog & Articles")}</span>
-          </div>
-          <h1 className="font-bengali text-3xl sm:text-4xl font-bold text-[var(--text-primary)]">
-            {t("কুরআনিক রিফ্লেকশন ও ইসলামী প্রবন্ধ", "Quranic Reflections & Islamic Essays")}
-          </h1>
-          <p className="font-bengali text-sm text-[var(--text-secondary)] max-w-2xl">
-            {t(
-              "তাফসীর ভাবনা, শব্দে শব্দে কুরআন শিক্ষার পদ্ধতি এবং দৈনন্দিন আমল বিষয়ে গবেষণামূলক লেখা।",
-              "Thoughtful articles on Tadabbur, word-by-word Quran study methods, and practical righteous action."
-            )}
-          </p>
-        </div>
-
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full md:w-auto">
-          <div className="relative w-full md:w-72">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-secondary)]" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t("প্রবন্ধ খুঁজুন...", "Search articles...")}
-              className="w-full rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] py-2 pl-9 pr-3 text-sm text-[var(--text-primary)] focus:border-emerald-600 dark:focus:border-white/50 focus:outline-none"
-            />
-          </div>
-
-          <Link
-            to="/author"
-            className={
-              user?.role === "author" || user?.role === "admin"
-                ? "btn-logo inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs whitespace-nowrap shrink-0"
-                : "btn-logo-outline inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs whitespace-nowrap shrink-0"
-            }
-          >
-            <PenTool className="h-3.5 w-3.5" />
-            <span className="font-bengali">
-              {user?.role === "author" || user?.role === "admin"
-                ? t("পোস্ট লিখুন (লেখক)", "Write Post")
-                : t("লেখক পেইজ", "Authors")}
-            </span>
-          </Link>
-        </div>
-      </div>
-
-      {selectedAuthor && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-700/30 bg-emerald-700/10 px-3 py-1 font-semibold text-emerald-800 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA]">
-            <User className="h-3.5 w-3.5" />
-            <span>
-              {t("লেখক:", "Author:")}{" "}
-              {lang === "en" ? instantTranslateBnToEn(selectedAuthor) : selectedAuthor}
-            </span>
-            <button
-              type="button"
-              onClick={clearAuthorFilter}
-              aria-label={t("ফিল্টার সরান", "Clear author filter")}
-              className="ml-1 cursor-pointer hover:opacity-75"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </span>
-        </div>
-      )}
-
-      {/* Category & Tag Filters */}
-      <div className="space-y-3">
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => updateCategoryFilter("all")}
-            data-testid="article-category-pill-all"
-            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold cursor-pointer ${
-              selectedCategory === "all" ? "btn-logo" : "btn-logo-outline"
-            }`}
-          >
-            <span>{t("সকল বিষয়", "All Topics")}</span>
-            {totalArticlesCount > 0 && (
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
-                  selectedCategory === "all"
-                    ? "bg-white/20 text-white"
-                    : "bg-emerald-700/12 text-emerald-800 dark:bg-white/15 dark:text-[#E0CEBA]"
-                }`}
-              >
-                {localizeDigits(totalArticlesCount, lang)}
-              </span>
-            )}
-          </button>
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => updateCategoryFilter(cat)}
-              data-testid={`article-category-pill-${cat}`}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold cursor-pointer ${
-                selectedCategory === cat ? "btn-logo" : "btn-logo-outline"
-              }`}
-            >
-              <span>{lang === "en" ? instantTranslateBnToEn(cat) : cat}</span>
-              {typeof categoryCounts[cat] === "number" && (
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
-                    selectedCategory === cat
-                      ? "bg-white/20 text-white"
-                      : "bg-emerald-700/12 text-emerald-800 dark:bg-white/15 dark:text-[#E0CEBA]"
-                  }`}
-                >
-                  {localizeDigits(categoryCounts[cat], lang)}
+    <div className="min-h-screen">
+      {/* Category & Articles Hero Band (matching quran-explore-pro-5574 layout) */}
+      <section
+        data-testid="articles-hero-section"
+        className="islamic-pattern-bg relative border-b border-[var(--border-soft)] bg-gradient-to-b from-[#EAE0CD]/85 via-[#F2E9D8]/75 to-[#FAF5EA]/90 dark:from-[#1B1F24]/95 dark:via-[#22262B]/90 dark:to-[#23262B]"
+      >
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 pt-7 pb-6 sm:pt-9 sm:pb-7">
+            <div className="space-y-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-800/25 bg-emerald-800/10 px-3.5 py-1 text-xs font-semibold text-emerald-900 shadow-xs backdrop-blur-xs dark:border-[#E0CEBA]/25 dark:bg-white/10 dark:text-[#E0CEBA]">
+                <FileText className="h-3.5 w-3.5" />
+                <span className="font-bengali">
+                  {t("কুরআনিক গবেষণা ও প্রবন্ধমালা", "Quranic Reflections & Articles")}
                 </span>
-              )}
-            </button>
-          ))}
-        </div>
+              </span>
+              <h1 className="font-bengali text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]">
+                {t("আর্টিকেল", "Articles")}
+              </h1>
+              <p className="font-bengali text-sm text-[var(--text-secondary)] max-w-2xl leading-relaxed">
+                {t(
+                  "পবিত্র কুরআনের গভীর আলোচনা, ভাষাতাত্ত্বিক বিশ্লেষণ ও আধুনিক তাদাব্বুর প্রবন্ধসমূহ।",
+                  "Deep discussions on the Noble Quran, word-by-word insights, and contemporary reflections."
+                )}
+              </p>
+            </div>
 
-        {availableTags.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--text-secondary)] mr-1">
-              <Hash className="h-3 w-3" />
-              {t("ট্যাগ:", "Tags:")}
-            </span>
-            {selectedTag !== "all" && (
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <button
                 type="button"
-                onClick={() => updateTagFilter("all")}
-                className="rounded-full border border-[var(--border-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-              >
-                {t("সব ট্যাগ", "All Tags")} ×
-              </button>
-            )}
-            {availableTags.map((tg) => (
-              <button
-                key={tg}
-                type="button"
-                onClick={() => updateTagFilter(selectedTag === tg ? "all" : tg)}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
-                  selectedTag === tg
-                    ? "bg-emerald-700 text-white dark:bg-[#E0CEBA] dark:text-[#23262B]"
-                    : "border border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-emerald-600/40"
+                onClick={() => {
+                  setTopicsIndexOpen((v) => !v);
+                  document
+                    .getElementById("articles-category-strip")
+                    ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                }}
+                data-testid="articles-hero-topics-btn"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors cursor-pointer ${
+                  topicsIndexOpen
+                    ? "border-emerald-800 bg-emerald-800 text-white dark:border-[#E0CEBA] dark:bg-[#E0CEBA] dark:text-[#23262B]"
+                    : "border-[#C4AA82]/75 bg-[var(--bg-surface)]/85 text-[var(--text-primary)] hover:border-emerald-700/50 dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA]"
                 }`}
               >
-                #{lang === "en" ? instantTranslateBnToEn(tg) : tg}
+                <Layers className="h-3.5 w-3.5 text-emerald-700 dark:text-[#E0CEBA]" />
+                <span className="font-bengali">{t("বিষয়ভিত্তিক প্রবন্ধ", "By Category")}</span>
               </button>
-            ))}
+
+              <Link
+                to="/author"
+                data-testid="articles-hero-authors-btn"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#C4AA82]/75 bg-[var(--bg-surface)]/85 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:border-emerald-700/50 dark:border-white/20 dark:bg-white/10 dark:text-[#E0CEBA] transition-colors"
+              >
+                <User className="h-3.5 w-3.5" />
+                <span className="font-bengali">
+                  {user?.role === "author" || user?.role === "admin"
+                    ? t("লেখক ও পোস্ট স্টুডিও", "Writers & Studio")
+                    : t("লেখক ও গবেষকবৃন্দ", "Authors & Researchers")}
+                </span>
+              </Link>
+            </div>
+          </div>
+
+          {/* Horizontal Divider + Category Pills Strip inside Hero Band */}
+          <div
+            id="articles-category-strip"
+            className="border-t border-[var(--border-soft)]/80 pt-5 pb-6 space-y-3"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => updateCategoryFilter("all")}
+                data-testid="article-category-pill-all"
+                className={`font-bengali inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                  selectedCategory === "all"
+                    ? "bg-emerald-900 text-white shadow-xs dark:bg-[#E0CEBA] dark:text-[#23262B]"
+                    : "border border-[#C4AA82]/50 bg-[#E6D9C2]/75 text-[var(--text-primary)] hover:bg-[#DECBA9] dark:border-white/15 dark:bg-white/10 dark:text-[#E0CEBA] dark:hover:bg-white/15"
+                }`}
+              >
+                <span>{t("সকল", "All")}</span>
+                {totalArticlesCount > 0 && (
+                  <span className="text-[11px] opacity-80">
+                    ({localizeDigits(totalArticlesCount, lang)})
+                  </span>
+                )}
+              </button>
+
+              {categories.map((cat) => {
+                const isSelected = selectedCategory === cat;
+                const count = categoryCounts[cat];
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => updateCategoryFilter(isSelected ? "all" : cat)}
+                    data-testid={`article-category-pill-${cat}`}
+                    className={`font-bengali inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                      isSelected
+                        ? "bg-emerald-900 text-white shadow-xs dark:bg-[#E0CEBA] dark:text-[#23262B]"
+                        : "border border-[#C4AA82]/50 bg-[#E6D9C2]/75 text-[var(--text-primary)] hover:bg-[#DECBA9] dark:border-white/15 dark:bg-white/10 dark:text-[#E0CEBA] dark:hover:bg-white/15"
+                    }`}
+                  >
+                    <span>{lang === "en" ? instantTranslateBnToEn(cat) : cat}</span>
+                    {typeof count === "number" && (
+                      <span className="text-[11px] opacity-75">
+                        ({localizeDigits(count, lang)})
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => setTopicsIndexOpen((v) => !v)}
+                data-testid="articles-topics-index-btn"
+                className={`font-bengali inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  topicsIndexOpen
+                    ? "border-emerald-800 bg-emerald-800/15 text-emerald-900 dark:border-[#E0CEBA] dark:bg-white/15 dark:text-[#E0CEBA]"
+                    : "border-[#C4AA82]/65 bg-[#E6D9C2]/55 text-[var(--text-primary)] hover:border-emerald-700/50 dark:border-white/20 dark:bg-white/5 dark:text-[#E0CEBA]"
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5 text-emerald-700 dark:text-[#E0CEBA]" />
+                <span>{t("বিষয়ভিত্তিক সূচী", "Topics Index")}</span>
+                <FolderOpen className="h-3.5 w-3.5 text-amber-600 dark:text-amber-300" />
+              </button>
+
+              <div className="relative w-full sm:w-64 sm:ml-auto mt-1 sm:mt-0">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-secondary)]" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t("প্রবন্ধ খুঁজুন...", "Search articles...")}
+                  className="w-full rounded-full border border-[#C4AA82]/65 bg-[var(--bg-surface)]/90 py-1.5 pl-8 pr-3 text-xs text-[var(--text-primary)] focus:border-emerald-700 dark:border-white/20 dark:focus:border-[#E0CEBA] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {availableTags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--text-secondary)] mr-1">
+                  <Hash className="h-3 w-3" />
+                  {t("ট্যাগ:", "Tags:")}
+                </span>
+                {selectedTag !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => updateTagFilter("all")}
+                    className="rounded-full border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  >
+                    {t("সব ট্যাগ", "All Tags")} ×
+                  </button>
+                )}
+                {availableTags.map((tg) => (
+                  <button
+                    key={tg}
+                    type="button"
+                    onClick={() => updateTagFilter(selectedTag === tg ? "all" : tg)}
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                      selectedTag === tg
+                        ? "bg-emerald-800 text-white dark:bg-[#E0CEBA] dark:text-[#23262B]"
+                        : "border border-[var(--border-soft)] bg-[var(--bg-surface)]/80 text-[var(--text-secondary)] hover:border-emerald-600/40"
+                    }`}
+                  >
+                    #{lang === "en" ? instantTranslateBnToEn(tg) : tg}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Main Content Container */}
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
+        {topicsIndexOpen && categories.length > 0 && (
+          <div
+            data-testid="articles-topics-index-panel"
+            className="rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-5 shadow-xs space-y-3"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border-soft)] pb-2.5">
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-emerald-700 dark:text-[#E0CEBA]" />
+                <h2 className="font-bengali text-sm font-bold text-[var(--text-primary)]">
+                  {t("বিষয়ভিত্তিক সূচী ও ক্যাটাগরি সমূহ", "Categories & Topics Directory")}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTopicsIndexOpen(false)}
+                className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                aria-label={t("বন্ধ করুন", "Close")}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+              {categories.map((cat) => {
+                const count = categoryCounts[cat] ?? 0;
+                const isSelected = selectedCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => {
+                      updateCategoryFilter(cat);
+                      setTopicsIndexOpen(false);
+                    }}
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-all cursor-pointer ${
+                      isSelected
+                        ? "border-emerald-700 bg-emerald-700/10 text-emerald-900 dark:border-[#E0CEBA] dark:bg-white/15 dark:text-[#E0CEBA]"
+                        : "border-[var(--border-soft)] bg-[var(--bg-canvas)]/70 hover:border-emerald-700/40"
+                    }`}
+                  >
+                    <span className="truncate font-bengali text-xs font-bold">
+                      {lang === "en" ? instantTranslateBnToEn(cat) : cat}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-emerald-700/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-white/10 dark:text-[#E0CEBA]">
+                      {localizeDigits(count, lang)} {t("টি", "")}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
-      </div>
+
+        {selectedAuthor && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-700/30 bg-emerald-700/10 px-3 py-1 font-semibold text-emerald-800 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA]">
+              <User className="h-3.5 w-3.5" />
+              <span>
+                {t("লেখক:", "Author:")}{" "}
+                {lang === "en" ? instantTranslateBnToEn(selectedAuthor) : selectedAuthor}
+              </span>
+              <button
+                type="button"
+                onClick={clearAuthorFilter}
+                aria-label={t("ফিল্টার সরান", "Clear author filter")}
+                className="ml-1 cursor-pointer hover:opacity-75"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </span>
+          </div>
+        )}
 
       {/* Articles Grid */}
       {loading ? (
@@ -367,6 +463,7 @@ export function ArticlesPage() {
           })}
         </div>
       )}
+      </div>
     </div>
   );
 }

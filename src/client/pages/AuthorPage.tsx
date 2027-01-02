@@ -52,7 +52,6 @@ export function AuthorPage() {
   const [articles, setArticles] = useState<Article[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(false);
   const [statusFilter, setStatusFilter] = useState<"all" | "published" | "draft">("all");
-  const [authorCategoryName, setAuthorCategoryName] = useState("");
   const [availableCategories, setAvailableCategories] = useState<string[]>([
     "Quranic Reflections",
   ]);
@@ -86,17 +85,7 @@ export function AuthorPage() {
     is_published: true,
   });
 
-  const personalAutoCategory = useMemo(() => {
-    if (isAdminUser) return ADMIN_OFFICIAL_CATEGORY;
-    if (authorCategoryName && !isReservedAdminCategory(authorCategoryName)) {
-      return authorCategoryName;
-    }
-    const cleanFullName = (user?.full_name ?? "").replace(/\s+/g, " ").trim();
-    if (cleanFullName && !isReservedAdminCategory(cleanFullName)) {
-      return cleanFullName;
-    }
-    return user?.id ? `লেখক #${user.id}` : "";
-  }, [isAdminUser, authorCategoryName, user?.full_name, user?.id]);
+  const personalAutoCategory = isAdminUser ? ADMIN_OFFICIAL_CATEGORY : "";
 
   const visibleCategories = useMemo(() => {
     const base = parseArticleCategories(
@@ -131,9 +120,10 @@ export function AuthorPage() {
         editingArticleId === "new" && !prev.author_name && user.full_name
           ? user.full_name
           : prev.author_name;
+      const defaultFallback = personalAutoCategory || visibleCategories[0] || "Quranic Reflections";
       const nextCategory =
-        editingArticleId === "new" && !prev.category && personalAutoCategory
-          ? personalAutoCategory
+        editingArticleId === "new" && !prev.category
+          ? defaultFallback
           : prev.category;
       const nextCategories =
         editingArticleId === "new" && prev.categories.length === 0 && personalAutoCategory
@@ -153,7 +143,7 @@ export function AuthorPage() {
         categories: nextCategories,
       };
     });
-  }, [user, editingArticleId, personalAutoCategory]);
+  }, [user, editingArticleId, personalAutoCategory, visibleCategories]);
 
   const loadAuthorArticles = useCallback(async () => {
     if (!canWrite) return;
@@ -163,12 +153,8 @@ export function AuthorPage() {
         articles: Article[];
         categories: string[];
         tags: string[];
-        author?: { category_name?: string };
       }>("/api/author/articles?scope=mine");
       setArticles(res.articles ?? []);
-      if (res.author?.category_name) {
-        setAuthorCategoryName(res.author.category_name);
-      }
       if (res.categories) {
         setAvailableCategories(
           isAdminUser
@@ -694,20 +680,15 @@ export function AuthorPage() {
                   <label className="font-bengali block text-xs font-semibold">
                     {t("বিভাগসমূহ (Categories) *", "Categories *")}
                   </label>
-                  {personalAutoCategory && (
+                  {isAdminUser && personalAutoCategory && (
                     <div
                       data-testid="author-auto-category-badge"
                       className="rounded-xl border border-emerald-700/25 bg-emerald-700/8 px-3 py-1.5 text-[11px] font-medium text-emerald-900 dark:border-[#E0CEBA]/30 dark:bg-white/10 dark:text-[#E0CEBA]"
                     >
-                      {isAdminUser
-                        ? t(
-                            `স্বয়ংক্রিয় অ্যাডমিন ক্যাটাগরি: "${personalAutoCategory}" (অ্যাডমিন পোস্টে স্বয়ংক্রিয়ভাবে যুক্ত হবে)`,
-                            `Auto Admin Category: "${personalAutoCategory}" (automatically included)`
-                          )
-                        : t(
-                            `স্বয়ংক্রিয় লেখক ক্যাটাগরি: "${personalAutoCategory}" (আপনার নামে ক্যাটাগরি স্বয়ংক্রিয় তৈরি/যুক্ত হবে)`,
-                            `Auto Author Category: "${personalAutoCategory}" (automatically included on save)`
-                          )}
+                      {t(
+                        `স্বয়ংক্রিয় অ্যাডমিন ক্যাটাগরি: "${personalAutoCategory}" (অ্যাডমিন পোস্টে স্বয়ংক্রিয়ভাবে যুক্ত হবে)`,
+                        `Auto Admin Category: "${personalAutoCategory}" (included automatically)`
+                      )}
                     </div>
                   )}
                   <select
