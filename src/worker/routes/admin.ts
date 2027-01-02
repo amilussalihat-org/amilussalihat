@@ -5,6 +5,7 @@ import type {
   Ayah,
   AyahTranslation,
   AyahWord,
+  CustomPage,
   DonationFund,
   DonationRecord,
   MemberProfile,
@@ -50,9 +51,16 @@ import {
   loadPageCopy,
   loadSocialLinks,
   renameArticleTaxonomyItem,
+  runWithCustomPagesTable,
   savePageCopy,
   saveSocialLinks,
 } from "../lib/site-store";
+import {
+  createCustomPageRecord,
+  customPageInputSchema,
+  purgeCustomPagesCache,
+  updateCustomPageRecord,
+} from "./pages";
 import { sanitizePageCopySettings } from "../../shared/page-copy";
 import {
   buildFallbackTranslationsForAyah,
@@ -1989,4 +1997,100 @@ adminRoutes.put("/site-settings/page-copy", async (c) => {
     ["/api/site-settings", "/api/home"]
   );
   return c.json({ ok: true, pageCopy });
+});
+
+// ==================== Custom Rich-Text Pages CMS (/p/:slug) ====================
+
+adminRoutes.get("/pages", async (c) => {
+  const db = getCommunityDb(c);
+  const pages = await runWithCustomPagesTable(db, () =>
+    db.all<CustomPage>(
+      "SELECT * FROM custom_pages ORDER BY sort_order ASC, updated_at DESC, id DESC"
+    )
+  );
+  return c.json({ pages });
+});
+
+adminRoutes.post("/pages", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = customPageInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid page payload." }, 400);
+  }
+  const db = getCommunityDb(c);
+  const authUser = c.get("authUser");
+  const result = await createCustomPageRecord(c, db, parsed.data, authUser?.memberId ?? null);
+  if (result.status !== 201 || !result.page) {
+    return c.json({ error: result.error ?? "Failed to create page." }, 503);
+  }
+  return c.json({ page: result.page }, 201);
+});
+
+adminRoutes.put("/pages/:id", async (c) => {
+  const pageId = Number.parseInt(c.req.param("id"), 10);
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    return c.json({ error: "Invalid Page ID." }, 400);
+  }
+  const db = getCommunityDb(c);
+  const existing = await runWithCustomPagesTable(db, () =>
+    db.first<CustomPage>("SELECT * FROM custom_pages WHERE id = ?", [pageId])
+  );
+  if (!existing) {
+    return c.json({ error: "Page not found." }, 404);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = customPageInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid page payload." }, 400);
+  }
+  const result = await updateCustomPageRecord(c, db, existing, parsed.data);
+  if (result.status === 409) {
+    return c.json({ error: result.error }, 409);
+  }
+  if (result.status !== 200 || !result.page) {
+    return c.json({ error: result.error ?? "Failed to update page." }, 503);
+  }
+  return c.json({ page: result.page });
+});
+
+adminRoutes.patch("/pages/:id/publish", async (c) => {
+  const pageId = Number.parseInt(c.req.param("id"), 10);
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    return c.json({ error: "Invalid Page ID." }, 400);
+  }
+  const body = await c.req.json().catch(() => ({}));
+  const isPublished = Boolean(body?.is_published);
+  const db = getCommunityDb(c);
+  const nowIso = db.now();
+  await runWithCustomPagesTable(db, () =>
+    db.run("UPDATE custom_pages SET is_published = ?, updated_at = ? WHERE id = ?", [
+      isPublished ? 1 : 0,
+      nowIso,
+      pageId,
+    ])
+  );
+  const page = await db.first<CustomPage>("SELECT * FROM custom_pages WHERE id = ?", [pageId]);
+  if (!page) {
+    return c.json({ error: "Page not found." }, 404);
+  }
+  await purgeCustomPagesCache(c, [page.slug]);
+  return c.json({ page });
+});
+
+adminRoutes.delete("/pages/:id", async (c) => {
+  const pageId = Number.parseInt(c.req.param("id"), 10);
+  if (!Number.isInteger(pageId) || pageId <= 0) {
+    return c.json({ error: "Invalid Page ID." }, 400);
+  }
+  const db = getCommunityDb(c);
+  const existing = await runWithCustomPagesTable(db, () =>
+    db.first<{ slug: string }>("SELECT slug FROM custom_pages WHERE id = ?", [pageId])
+  );
+  if (!existing) {
+    return c.json({ error: "Page not found." }, 404);
+  }
+  await db.run("DELETE FROM custom_pages WHERE id = ?", [pageId]);
+  await purgeCustomPagesCache(c, [existing.slug]);
+  return c.json({ ok: true });
 });

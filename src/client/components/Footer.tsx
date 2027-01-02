@@ -18,7 +18,7 @@ import {
 } from "./SocialIcons";
 
 export function Footer() {
-  const { lang, user } = useApp();
+  const { lang, user, navPages } = useApp();
   const t = usePageCopy("footer");
   const [email, setEmail] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -233,6 +233,18 @@ export function Footer() {
                   {t("সদস্যপদ ও যুক্ত হোন", "Membership & Get Involved")}
                 </Link>
               </li>
+              {navPages
+                .filter((p) => Number(p.show_in_footer) === 1)
+                .map((page) => (
+                  <li key={page.slug}>
+                    <Link
+                      to={`/p/${page.slug}`}
+                      className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors"
+                    >
+                      {lang === "en" ? page.title_en || page.title_bn : page.title_bn || page.title_en}
+                    </Link>
+                  </li>
+                ))}
               {user?.role === "admin" && (
                 <li>
                   <Link to="/admin" className="hover:text-emerald-700 dark:hover:text-[#E0CEBA] transition-colors">

@@ -156,7 +156,7 @@ sitemapRoutes.get("/sitemap-main.xml", (c) =>
       const today = todayUtcDate();
       const communityDb = getCommunityDb(c);
 
-      const [surahs, articles, funds] = await Promise.all([
+      const [surahs, articles, funds, customPages] = await Promise.all([
         loadSurahCounts(c),
         communityDb
           .all<{
@@ -181,6 +181,19 @@ sitemapRoutes.get("/sitemap-main.xml", (c) =>
             `SELECT slug, updated_at, created_at
              FROM donation_funds
              WHERE is_active = 1
+             ORDER BY sort_order ASC, id ASC
+             LIMIT 500`
+          )
+          .catch(() => []),
+        communityDb
+          .all<{
+            slug: string;
+            updated_at: string | null;
+            created_at: string | null;
+          }>(
+            `SELECT slug, updated_at, created_at
+             FROM custom_pages
+             WHERE is_published = 1
              ORDER BY sort_order ASC, id ASC
              LIMIT 500`
           )
@@ -221,6 +234,16 @@ sitemapRoutes.get("/sitemap-main.xml", (c) =>
           loc: `${baseUrl}/donate/${encodeURIComponent(fund.slug)}`,
           lastmod: toIsoDateOnly(fund.updated_at || fund.created_at, today),
           changefreq: "weekly",
+          priority: "0.8",
+        });
+      }
+
+      for (const page of customPages) {
+        if (!page.slug) continue;
+        entries.push({
+          loc: `${baseUrl}/p/${encodeURIComponent(page.slug)}`,
+          lastmod: toIsoDateOnly(page.updated_at || page.created_at, today),
+          changefreq: "monthly",
           priority: "0.8",
         });
       }

@@ -36,6 +36,9 @@ const ProfilePage = lazy(() =>
 const QuranDirectoryPage = lazy(() =>
   import("./pages/QuranDirectoryPage").then((m) => ({ default: m.QuranDirectoryPage }))
 );
+const CustomPageView = lazy(() =>
+  import("./pages/CustomPageView").then((m) => ({ default: m.CustomPageView }))
+);
 
 function RouteLoadingFallback() {
   return (
@@ -108,6 +111,7 @@ export function AppShellContent() {
               <Route path="/articles/:slug" element={<ArticleDetailPage />} />
               <Route path="/author" element={<AuthorPage />} />
               <Route path="/authors" element={<Navigate to="/author" replace />} />
+              <Route path="/p/:slug" element={<CustomPageView />} />
               <Route path="/admin" element={<AdminPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

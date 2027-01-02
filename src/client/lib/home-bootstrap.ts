@@ -1,4 +1,9 @@
-import type { Article, DonationFund, SocialActivity } from "../../shared/types";
+import type {
+  Article,
+  CustomPageNavItem,
+  DonationFund,
+  SocialActivity,
+} from "../../shared/types";
 import type { PageCopySettings } from "../../shared/page-copy";
 import type { SocialLinksSettings } from "../../shared/site-settings";
 import { apiFetch } from "./api";
@@ -10,11 +15,13 @@ export interface HomeBootstrapResponse {
   articles: Article[];
   socialLinks: SocialLinksSettings;
   pageCopy?: PageCopySettings;
+  navPages?: CustomPageNavItem[];
 }
 
 export interface PublicSiteSettingsResponse {
   socialLinks: SocialLinksSettings;
   pageCopy: PageCopySettings;
+  navPages?: CustomPageNavItem[];
 }
 
 declare global {

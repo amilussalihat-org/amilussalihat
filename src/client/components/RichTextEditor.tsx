@@ -3,6 +3,7 @@ import {
   Bold,
   Check,
   Code2,
+  Columns2,
   CornerDownLeft,
   ExternalLink,
   Eye,
@@ -12,12 +13,16 @@ import {
   Link2,
   List,
   ListOrdered,
+  Minus,
   PlaySquare,
   Plus,
   Quote,
   Redo2,
+  Rows3,
   Sparkles,
+  Table2,
   Trash2,
+  Underline,
   Undo2,
   Unlink,
   X,
@@ -31,8 +36,20 @@ import {
   normalizePostImageSrc,
   normalizePostLinkHref,
   parseYouTubeUrl,
+  RICH_TEXT_BLOCK_PRESETS,
+  type RichTextBlockPreset,
   sanitizePostHtml,
 } from "../../shared/post-html";
+import {
+  addTableColumnAfter,
+  addTableRowBelow,
+  exitEnclosingRichContainer,
+  removeActiveTableRow,
+  resolveActiveTableContext,
+  type ActiveTableContext,
+} from "../lib/rich-block-dom";
+import { MarkdownRenderer } from "./MarkdownRenderer";
+import { RichBlockMenu } from "./RichBlockMenu";
 import { useApp } from "../context/AppContext";
 import { CloudinaryQuickTool } from "./CloudinaryQuickTool";
 
@@ -121,6 +138,7 @@ function restoreCaretCharacterOffset(root: HTMLElement, targetOffset: number): v
 interface ActiveFormats {
   bold: boolean;
   italic: boolean;
+  underline: boolean;
   h1: boolean;
   h2: boolean;
   h3: boolean;
@@ -133,6 +151,7 @@ interface ActiveFormats {
 const EMPTY_FORMATS: ActiveFormats = {
   bold: false,
   italic: false,
+  underline: false,
   h1: false,
   h2: false,
   h3: false,
@@ -156,7 +175,7 @@ export function RichTextEditor({
   editorKey,
   placeholder,
 }: RichTextEditorProps) {
-  const { t } = useApp();
+  const { lang, t } = useApp();
   const effectivePlaceholder =
     placeholder ?? t("এখানে আপনার পোস্ট বা প্রবন্ধ লিখুন...", "Write your post or article here...");
   const editorRef = useRef<HTMLDivElement | null>(null);
@@ -173,7 +192,12 @@ export function RichTextEditor({
   const lastKnownCaretOffsetRef = useRef<number | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
 
-  const [htmlMode, setHtmlMode] = useState(false);
+  const [editorMode, setEditorMode] = useState<"visual" | "preview" | "html">("visual");
+  const htmlMode = editorMode === "html";
+  const previewMode = editorMode === "preview";
+  const visualDisabled = editorMode !== "visual";
+  const [richMenuOpen, setRichMenuOpen] = useState(false);
+  const [activeTableCtx, setActiveTableCtx] = useState<ActiveTableContext | null>(null);
   const [formats, setFormats] = useState<ActiveFormats>(EMPTY_FORMATS);
   const [activeBlock, setActiveBlock] = useState<ActiveBlockOverlay | null>(null);
   const [activeAnchorHref, setActiveAnchorHref] = useState<string | null>(null);
@@ -231,7 +255,7 @@ export function RichTextEditor({
       return;
     }
     lastEmittedRef.current = normalized;
-    if (editorRef.current && !htmlMode) {
+    if (editorRef.current && !visualDisabled) {
       editorRef.current.innerHTML = normalized;
     }
     activeBlockElRef.current = null;
@@ -275,6 +299,13 @@ export function RichTextEditor({
         (cur.classList.contains("article-video-box") ||
           cur.classList.contains("article-media-figure") ||
           cur.classList.contains("article-card-box") ||
+          cur.classList.contains("qep-box") ||
+          cur.classList.contains("qep-section") ||
+          cur.classList.contains("qep-callout") ||
+          cur.classList.contains("qep-callout-warn") ||
+          cur.classList.contains("qep-table-wrap") ||
+          cur.hasAttribute("data-qep") ||
+          cur.tagName === "SECTION" ||
           cur.tagName === "BLOCKQUOTE")
       ) {
         return cur;
@@ -337,7 +368,14 @@ export function RichTextEditor({
       ? "video"
       : targetEl.classList.contains("article-media-figure")
         ? "image"
-        : targetEl.classList.contains("article-card-box")
+        : targetEl.classList.contains("article-card-box") ||
+            targetEl.classList.contains("qep-box") ||
+            targetEl.classList.contains("qep-section") ||
+            targetEl.classList.contains("qep-callout") ||
+            targetEl.classList.contains("qep-callout-warn") ||
+            targetEl.classList.contains("qep-table-wrap") ||
+            targetEl.hasAttribute("data-qep") ||
+            targetEl.tagName === "SECTION"
           ? "card"
           : "blockquote";
 
@@ -351,9 +389,10 @@ export function RichTextEditor({
   }, []);
 
   const syncActiveBlockFromSelection = useCallback(() => {
-    if (htmlMode || typeof document === "undefined") {
+    if (visualDisabled || typeof document === "undefined") {
       activeBlockElRef.current = null;
       setActiveBlock(null);
+      setActiveTableCtx(null);
       return;
     }
     const sel = window.getSelection();
@@ -367,13 +406,14 @@ export function RichTextEditor({
       activeBlockElRef.current = null;
       setActiveBlock(null);
     }
-  }, [htmlMode, resolveSpecialBlock, syncActiveBlockPosition]);
+  }, [visualDisabled, resolveSpecialBlock, syncActiveBlockPosition]);
 
   const refreshActiveFormats = useCallback(() => {
-    if (htmlMode || typeof document === "undefined") {
+    if (visualDisabled || typeof document === "undefined") {
       setFormats(EMPTY_FORMATS);
       activeBlockElRef.current = null;
       setActiveBlock(null);
+      setActiveTableCtx(null);
       return;
     }
     try {
@@ -393,6 +433,7 @@ export function RichTextEditor({
       setFormats({
         bold: document.queryCommandState("bold"),
         italic: document.queryCommandState("italic"),
+        underline: document.queryCommandState("underline"),
         h1: blockTag === "h1",
         h2: blockTag === "h2",
         h3: blockTag === "h3",
@@ -401,6 +442,7 @@ export function RichTextEditor({
         blockquote: blockTag === "blockquote",
         link: Boolean(anchor),
       });
+      setActiveTableCtx(resolveActiveTableContext(editorRef.current, sel.anchorNode));
       const liveOffset = editorRef.current ? getCaretCharacterOffset(editorRef.current) : null;
       if (liveOffset !== null) {
         lastKnownCaretOffsetRef.current = liveOffset;
@@ -409,7 +451,7 @@ export function RichTextEditor({
     } catch {
       // Ignore browser selection query quirks
     }
-  }, [htmlMode, resolveActiveAnchor, syncActiveBlockFromSelection]);
+  }, [visualDisabled, resolveActiveAnchor, syncActiveBlockFromSelection]);
 
   useEffect(() => {
     const onSelectionChange = () => refreshActiveFormats();
@@ -430,7 +472,9 @@ export function RichTextEditor({
       lastEmittedRef.current = clean;
       setIsEmpty(
         !el.textContent?.trim() &&
-          !el.querySelector("img, .article-video-box, .article-media-figure, .article-card-box")
+          !el.querySelector(
+            "img, table, .article-video-box, .article-media-figure, .article-card-box, .qep-box, .qep-section, .qep-callout, .qep-callout-warn, [data-qep]"
+          )
       );
       onChange(clean);
 
@@ -1201,24 +1245,117 @@ export function RichTextEditor({
     applyHistoryAt(historyRef.current.index + 1);
   };
 
-  const toggleHtmlMode = () => {
-    if (!htmlMode) {
+  const switchEditorMode = (nextMode: "visual" | "preview" | "html") => {
+    setRichMenuOpen(false);
+    setActiveBlock(null);
+    if (nextMode === editorMode) return;
+
+    if (editorMode === "visual") {
       const current = sanitizePostHtml(editorRef.current?.innerHTML ?? value);
       lastEmittedRef.current = current;
       onChange(current);
-      setHtmlMode(true);
-    } else {
+      setEditorMode(nextMode);
+      return;
+    }
+
+    if (editorMode === "html") {
       const sanitized = ensureEditorHtml(value);
       lastEmittedRef.current = sanitized;
       onChange(sanitized);
       pushSnapshot(sanitized);
-      setHtmlMode(false);
+      setEditorMode(nextMode);
+      if (nextMode === "visual") {
+        window.requestAnimationFrame(() => {
+          if (editorRef.current) {
+            editorRef.current.innerHTML = sanitized;
+            setIsEmpty(!sanitized.replace(/<[^>]+>/g, "").trim());
+          }
+        });
+      }
+      return;
+    }
+
+    // Leaving preview mode
+    setEditorMode(nextMode);
+    if (nextMode === "visual") {
+      const sanitized = ensureEditorHtml(value);
       window.requestAnimationFrame(() => {
         if (editorRef.current) {
           editorRef.current.innerHTML = sanitized;
           setIsEmpty(!sanitized.replace(/<[^>]+>/g, "").trim());
         }
       });
+    }
+  };
+
+  const insertRichBlockHtml = (html: string) => {
+    if (visualDisabled || !editorRef.current) return;
+    setRichMenuOpen(false);
+    editorRef.current.focus();
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || !editorRef.current.contains(sel.anchorNode)) {
+      const range = document.createRange();
+      range.selectNodeContents(editorRef.current);
+      range.collapse(false);
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
+
+    // Never trap top-level rich containers or grids inside a table cell or another QEP grid/card
+    const activeAnchorNode = sel?.anchorNode ?? null;
+    const inTable = Boolean(resolveActiveTableContext(editorRef.current, activeAnchorNode));
+    const anchorEl =
+      activeAnchorNode instanceof Element ? activeAnchorNode : activeAnchorNode?.parentElement;
+    const inQepBlock = Boolean(
+      anchorEl?.closest(".qep-grid, .qep-box, .qep-section, .qep-callout, .qep-callout-warn, [data-qep]")
+    );
+    if (inTable || inQepBlock) {
+      exitEnclosingRichContainer(editorRef.current, activeAnchorNode);
+    }
+
+    const sanitizedSnippet = sanitizePostHtml(html);
+    document.execCommand("insertHTML", false, `${sanitizedSnippet}<p><br></p>`);
+    emitFromDom(true);
+    refreshActiveFormats();
+    setActiveTableCtx(resolveActiveTableContext(editorRef.current, window.getSelection()?.anchorNode ?? null));
+    syncActiveBlockFromSelection();
+  };
+
+  const handleInsertPreset = (preset: RichTextBlockPreset) => {
+    insertRichBlockHtml(preset.html);
+  };
+
+  const handleTableMutation = (action: "add-row" | "del-row" | "add-col") => {
+    if (visualDisabled || !editorRef.current) return;
+    const ctx =
+      resolveActiveTableContext(editorRef.current, window.getSelection()?.anchorNode ?? null) ??
+      activeTableCtx;
+    if (!ctx) return;
+
+    if (action === "add-row") {
+      addTableRowBelow(ctx);
+    } else if (action === "del-row") {
+      if (!removeActiveTableRow(ctx)) return;
+    } else {
+      addTableColumnAfter(ctx);
+    }
+
+    emitFromDom(true);
+    setActiveTableCtx(resolveActiveTableContext(editorRef.current, window.getSelection()?.anchorNode ?? null));
+    syncActiveBlockFromSelection();
+  };
+
+  const handleExitRichBlock = () => {
+    if (visualDisabled || !editorRef.current) return;
+    const exited = exitEnclosingRichContainer(
+      editorRef.current,
+      window.getSelection()?.anchorNode ?? null
+    );
+    if (exited) {
+      emitFromDom(true);
+      refreshActiveFormats();
+      setActiveTableCtx(null);
+      syncActiveBlockFromSelection();
     }
   };
 
@@ -1230,19 +1367,41 @@ export function RichTextEditor({
       const cleaned = autoFormatCleanHtml(htmlClip);
       document.execCommand("insertHTML", false, cleaned || textClip);
       emitFromDom(true);
-    } else if (
-      textClip &&
-      !looksLikeHtml(textClip) &&
-      /(^#{1,3}\s|^\*\s|^-\s|^\d+\.\s|^>\s|\*\*[^*]+\*\*)/m.test(textClip)
-    ) {
-      e.preventDefault();
-      const converted = sanitizePostHtml(markdownToHtml(textClip));
-      document.execCommand("insertHTML", false, converted);
-      emitFromDom(true);
+    } else if (textClip) {
+      const trimmed = textClip.trim();
+      const parsedYt = !trimmed.includes("\n") ? parseYouTubeUrl(trimmed) : null;
+      if (parsedYt) {
+        e.preventDefault();
+        document.execCommand(
+          "insertHTML",
+          false,
+          `${buildYouTubeVideoBoxHtml(parsedYt.watchUrl)}<p><br></p>`
+        );
+        emitFromDom(true);
+      } else if (
+        !looksLikeHtml(textClip) &&
+        /(^#{1,3}\s|^\*\s|^-\s|^\d+\.\s|^>\s|\*\*[^*]+\*\*)/m.test(textClip)
+      ) {
+        e.preventDefault();
+        const converted = sanitizePostHtml(markdownToHtml(textClip));
+        document.execCommand("insertHTML", false, converted);
+        emitFromDom(true);
+      }
     }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      if (exitEnclosingRichContainer(editorRef.current, window.getSelection()?.anchorNode ?? null)) {
+        e.preventDefault();
+        e.stopPropagation();
+        emitFromDom(true);
+        refreshActiveFormats();
+        setActiveTableCtx(null);
+        syncActiveBlockFromSelection();
+        return;
+      }
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       e.stopPropagation();
@@ -1276,10 +1435,10 @@ export function RichTextEditor({
         <button
           type="button"
           onClick={() => runCommand("bold")}
-          disabled={htmlMode}
+          disabled={visualDisabled}
           title="Bold (Ctrl+B)"
           aria-label="Bold"
-          className={iconBtnClass(formats.bold, htmlMode)}
+          className={iconBtnClass(formats.bold, visualDisabled)}
         >
           <Bold className="h-3.5 w-3.5" />
         </button>
@@ -1287,12 +1446,24 @@ export function RichTextEditor({
         <button
           type="button"
           onClick={() => runCommand("italic")}
-          disabled={htmlMode}
+          disabled={visualDisabled}
           title="Italic (Ctrl+I)"
           aria-label="Italic"
-          className={iconBtnClass(formats.italic, htmlMode)}
+          className={iconBtnClass(formats.italic, visualDisabled)}
         >
           <Italic className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => runCommand("underline")}
+          disabled={visualDisabled}
+          title="Underline (Ctrl+U)"
+          aria-label="Underline"
+          data-testid="rte-underline-btn"
+          className={iconBtnClass(formats.underline, visualDisabled)}
+        >
+          <Underline className="h-3.5 w-3.5" />
         </button>
 
         <span className="mx-0.5 h-5 w-px bg-[var(--border-soft)]" />
@@ -1300,10 +1471,10 @@ export function RichTextEditor({
         <button
           type="button"
           onClick={() => toggleHeading("h1")}
-          disabled={htmlMode}
+          disabled={visualDisabled}
           title="Heading 1"
           aria-label="Heading 1"
-          className={iconBtnClass(formats.h1, htmlMode)}
+          className={iconBtnClass(formats.h1, visualDisabled)}
         >
           H<sub className="text-[9px] ml-0.5">1</sub>
         </button>
@@ -1311,10 +1482,10 @@ export function RichTextEditor({
         <button
           type="button"
           onClick={() => toggleHeading("h2")}
-          disabled={htmlMode}
+          disabled={visualDisabled}
           title="Heading 2"
           aria-label="Heading 2"
-          className={iconBtnClass(formats.h2, htmlMode)}
+          className={iconBtnClass(formats.h2, visualDisabled)}
         >
           H<sub className="text-[9px] ml-0.5">2</sub>
         </button>
@@ -1322,10 +1493,10 @@ export function RichTextEditor({
         <button
           type="button"
           onClick={() => toggleHeading("h3")}
-          disabled={htmlMode}
+          disabled={visualDisabled}
           title="Heading 3"
           aria-label="Heading 3"
-          className={iconBtnClass(formats.h3, htmlMode)}
+          className={iconBtnClass(formats.h3, visualDisabled)}
         >
           H<sub className="text-[9px] ml-0.5">3</sub>
         </button>
@@ -1335,10 +1506,10 @@ export function RichTextEditor({
         <button
           type="button"
           onClick={() => runCommand("insertUnorderedList")}
-          disabled={htmlMode}
+          disabled={visualDisabled}
           title={t("বুলেট তালিকা (Bullet List)", "Bullet List")}
           aria-label="Bullet list"
-          className={iconBtnClass(formats.ul, htmlMode)}
+          className={iconBtnClass(formats.ul, visualDisabled)}
         >
           <List className="h-3.5 w-3.5" />
         </button>
@@ -1346,10 +1517,10 @@ export function RichTextEditor({
         <button
           type="button"
           onClick={() => runCommand("insertOrderedList")}
-          disabled={htmlMode}
+          disabled={visualDisabled}
           title={t("ক্রমবদ্ধ তালিকা (Numbered List)", "Numbered List")}
           aria-label="Numbered list"
-          className={iconBtnClass(formats.ol, htmlMode)}
+          className={iconBtnClass(formats.ol, visualDisabled)}
         >
           <ListOrdered className="h-3.5 w-3.5" />
         </button>
@@ -1443,13 +1614,71 @@ export function RichTextEditor({
           type="button"
           onMouseDown={(e) => e.preventDefault()}
           onClick={insertCardBox}
+          disabled={visualDisabled}
           title={t("কার্ড বক্স যুক্ত করুন (বক্সের ভেতরেও আরেকটি বক্স করা যাবে)", "Insert Card Box (works inside another box too)")}
           data-testid="rte-card-btn"
-          className="font-bengali inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:border-emerald-700/40 dark:hover:border-white/40 cursor-pointer transition-colors"
+          className="font-bengali inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:border-emerald-700/40 dark:hover:border-white/40 disabled:opacity-40 cursor-pointer transition-colors"
         >
           <LayoutGrid className="h-3.5 w-3.5 text-emerald-700 dark:text-[#E0CEBA]" />
           <span>{t("কার্ড বক্স", "Card Box")}</span>
         </button>
+
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          disabled={visualDisabled}
+          onClick={() => {
+            const preset = RICH_TEXT_BLOCK_PRESETS.find((p) => p.id === "columns_2");
+            if (preset) handleInsertPreset(preset);
+          }}
+          data-testid="rte-quick-col2-btn"
+          title={t("পাশাপাশি ২ কলাম বক্স", "Insert 2-Column Grid")}
+          className="font-bengali inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:border-emerald-700/40 dark:hover:border-white/40 disabled:opacity-40 cursor-pointer transition-colors"
+        >
+          <Columns2 className="h-3.5 w-3.5 text-emerald-700 dark:text-[#E0CEBA]" />
+          <span>{t("২ কলাম", "2 Columns")}</span>
+        </button>
+
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          disabled={visualDisabled}
+          onClick={() => {
+            const preset = RICH_TEXT_BLOCK_PRESETS.find((p) => p.id === "nested_rows_card");
+            if (preset) handleInsertPreset(preset);
+          }}
+          data-testid="rte-quick-nested-btn"
+          title={t("কার্ডের ভেতরে সাজানো সারি", "Insert Nested Rows Card")}
+          className="font-bengali inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:border-emerald-700/40 dark:hover:border-white/40 disabled:opacity-40 cursor-pointer transition-colors"
+        >
+          <Rows3 className="h-3.5 w-3.5 text-emerald-700 dark:text-[#E0CEBA]" />
+          <span>{t("নেস্টেড রো", "Nested Row")}</span>
+        </button>
+
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          disabled={visualDisabled}
+          onClick={() => {
+            const preset = RICH_TEXT_BLOCK_PRESETS.find((p) => p.id === "comparison_table");
+            if (preset) handleInsertPreset(preset);
+          }}
+          data-testid="rte-quick-table-btn"
+          title={t("শব্দ/তুলনামূলক টেবিল", "Insert Comparison Table")}
+          className="font-bengali inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:border-emerald-700/40 dark:hover:border-white/40 disabled:opacity-40 cursor-pointer transition-colors"
+        >
+          <Table2 className="h-3.5 w-3.5 text-emerald-700 dark:text-[#E0CEBA]" />
+          <span>{t("টেবিল", "Table")}</span>
+        </button>
+
+        {!visualDisabled && (
+          <RichBlockMenu
+            open={richMenuOpen}
+            onToggleOpen={() => setRichMenuOpen((v) => !v)}
+            onInsertPreset={handleInsertPreset}
+            lang={lang === "en" ? "en" : "bn"}
+          />
+        )}
 
         <button
           type="button"
@@ -1485,28 +1714,97 @@ export function RichTextEditor({
           <Redo2 className="h-3.5 w-3.5" />
         </button>
 
-        <button
-          type="button"
-          onClick={toggleHtmlMode}
-          className={`font-bengali ml-auto inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold shadow-xs transition-colors cursor-pointer ${
-            htmlMode
-              ? "btn-logo"
-              : "border-[var(--border-soft)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
-          }`}
-        >
-          {htmlMode ? (
-            <>
-              <Eye className="h-3.5 w-3.5" />
-              <span>{t("ভিজ্যুয়াল এডিটর", "Visual Editor")}</span>
-            </>
-          ) : (
-            <>
-              <Code2 className="h-3.5 w-3.5" />
-              <span>{t("HTML কোড এডিটর", "HTML Code Editor")}</span>
-            </>
-          )}
-        </button>
+        <div className="ml-auto inline-flex items-center rounded-xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-0.5 shadow-xs">
+          <button
+            type="button"
+            data-testid="rte-mode-visual"
+            onClick={() => switchEditorMode("visual")}
+            className={`font-bengali inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+              editorMode === "visual"
+                ? "btn-logo"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <span>{t("ভিজ্যুয়াল", "Visual")}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="rte-mode-preview"
+            onClick={() => switchEditorMode("preview")}
+            className={`font-bengali inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+              editorMode === "preview"
+                ? "btn-logo"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Eye className="h-3 w-3" />
+            <span>{t("প্রিভিউ", "Preview")}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="rte-mode-html"
+            onClick={() => switchEditorMode("html")}
+            className={`font-bengali inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+              editorMode === "html"
+                ? "btn-logo"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Code2 className="h-3 w-3" />
+            <span>{t("HTML কোড", "HTML")}</span>
+          </button>
+        </div>
       </div>
+
+      {/* Contextual Table Controls Bar */}
+      {!visualDisabled && activeTableCtx && (
+        <div
+          data-testid="rte-table-controls"
+          onMouseDown={(e) => e.preventDefault()}
+          className="flex flex-wrap items-center gap-1.5 border-b border-emerald-700/20 bg-emerald-700/[0.06] px-3.5 py-1.5 text-xs dark:border-[#E0CEBA]/20 dark:bg-white/[0.05]"
+        >
+          <span className="font-bengali mr-1 inline-flex items-center gap-1 font-bold text-emerald-900 dark:text-[#E0CEBA]">
+            <Table2 className="h-3.5 w-3.5" />
+            <span>{t("টেবিল কন্ট্রোল:", "Table:")}</span>
+          </span>
+          <button
+            type="button"
+            data-testid="rte-table-add-row"
+            onClick={() => handleTableMutation("add-row")}
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-semibold hover:border-emerald-700/40 cursor-pointer"
+          >
+            <Plus className="h-3 w-3 text-emerald-700 dark:text-[#E0CEBA]" />
+            <span>{t("সারি", "Row")}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="rte-table-del-row"
+            onClick={() => handleTableMutation("del-row")}
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-semibold hover:border-rose-500/40 cursor-pointer"
+          >
+            <Minus className="h-3 w-3 text-rose-600 dark:text-amber-300" />
+            <span>{t("সারি", "Row")}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="rte-table-add-col"
+            onClick={() => handleTableMutation("add-col")}
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-semibold hover:border-emerald-700/40 cursor-pointer"
+          >
+            <Plus className="h-3 w-3 text-emerald-700 dark:text-[#E0CEBA]" />
+            <span>{t("কলাম", "Col")}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="rte-exit-block-btn"
+            onClick={handleExitRichBlock}
+            className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[var(--border-soft)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:border-emerald-700/40 dark:text-[#E0CEBA] cursor-pointer"
+          >
+            <CornerDownLeft className="h-3 w-3" />
+            <span>{t("টেবিল থেকে নিচে বের হন", "Exit Table Below")}</span>
+          </button>
+        </div>
+      )}
 
       {/* Non-Overlapping Docked Link Builder Bar */}
       {linkPanelOpen && (
@@ -1877,7 +2175,20 @@ export function RichTextEditor({
 
       {/* Editor Body */}
       <div className="relative bg-[var(--bg-canvas)]">
-        {htmlMode ? (
+        {previewMode ? (
+          <div
+            data-testid="rte-preview-pane"
+            className="min-h-[340px] max-h-[580px] overflow-y-auto px-5 py-4 bg-[var(--bg-canvas)]"
+          >
+            {value.trim() ? (
+              <MarkdownRenderer content={value} />
+            ) : (
+              <p className="font-bengali text-sm text-[var(--text-secondary)]">
+                {t("প্রিভিউ দেখার জন্য এখনো কোনো লেখা যুক্ত করা হয়নি।", "No content to preview yet.")}
+              </p>
+            )}
+          </div>
+        ) : htmlMode ? (
           <textarea
             ref={htmlTextareaRef}
             rows={15}
@@ -1979,7 +2290,7 @@ export function RichTextEditor({
         onPointerDown={(e) => e.preventDefault()}
         className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-soft)]/70 bg-[var(--bg-subtle)]/65 px-3 py-1.5"
       >
-        {!htmlMode && activeBlock ? (
+        {!visualDisabled && activeBlock ? (
           <div
             data-testid="block-inline-actions"
             className="flex flex-wrap items-center gap-1"
@@ -2167,7 +2478,7 @@ export function RichTextEditor({
           >
             <Redo2 className="h-3.5 w-3.5" />
           </button>
-          {!htmlMode && activeBlock && (
+          {!visualDisabled && activeBlock && (
             <>
               <span className="h-4 w-px bg-[var(--border-soft)]" />
               <button
@@ -2188,15 +2499,20 @@ export function RichTextEditor({
       {/* Footer Status Bar */}
       <div className="flex items-center justify-between border-t border-[var(--border-soft)]/70 bg-[var(--bg-subtle)]/40 px-3.5 py-1.5 text-[11px] text-[var(--text-secondary)]">
         <span className="font-bengali">
-          {htmlMode
+          {previewMode
             ? t(
-                "HTML সোর্স মোড • সেভ করার আগে অটো ফরম্যাট ক্লিন বা ভিজ্যুয়াল এডিটর দেখে নিতে পারেন",
-                "HTML Source Mode • Switch to Visual Editor or run Auto Format Clean before saving"
+                "লাইভ প্রিভিউ মোড • পাঠকদের স্ক্রিনে লেখাটি ঠিক এভাবেই দেখা যাবে",
+                "Live Preview Mode • Readers see this exact layout"
               )
-            : t(
-                "ভিজ্যুয়াল এডিটর • কপি-পেস্ট করা লেখায় 'অটো ফরম্যাট ক্লিন' ব্যবহার করুন",
-                "Visual Editor • Use 'Auto Format Clean' on pasted text for crisp layout"
-              )}
+            : htmlMode
+              ? t(
+                  "HTML সোর্স মোড • সেভ করার আগে প্রিভিউ বা ভিজ্যুয়াল এডিটর দেখে নিতে পারেন",
+                  "HTML Source Mode • Switch to Visual or Preview before saving"
+                )
+              : t(
+                  "ভিজ্যুয়াল এডিটর • কলাম/বক্স/টেবিল থেকে বের হতে Ctrl+Enter চাপুন",
+                  "Visual Editor • Press Ctrl+Enter to exit active box or table"
+                )}
         </span>
         {statusNote && (
           <span className="font-bengali font-semibold text-emerald-700 dark:text-[#E0CEBA]">

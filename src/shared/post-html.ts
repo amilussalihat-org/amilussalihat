@@ -13,6 +13,8 @@ const ALLOWED_TAGS = new Set([
   "h2",
   "h3",
   "h4",
+  "h5",
+  "h6",
   "p",
   "br",
   "hr",
@@ -22,21 +24,58 @@ const ALLOWED_TAGS = new Set([
   "i",
   "u",
   "s",
+  "del",
+  "ins",
+  "mark",
+  "sub",
+  "sup",
   "ul",
   "ol",
   "li",
   "blockquote",
   "pre",
   "code",
+  "section",
   "div",
   "span",
   "figure",
   "figcaption",
   "img",
   "a",
+  "table",
+  "caption",
+  "colgroup",
+  "col",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "th",
+  "td",
 ]);
 
-const VOID_TAGS = new Set(["br", "hr", "img"]);
+const VOID_TAGS = new Set(["br", "hr", "img", "col"]);
+
+const SAFE_LAYOUT_CLASS_RE =
+  /^(?:article-(?:card-box|media-figure|inline-image|video-box)|qep-(?:box|ayah-card|grid|grid-[23]|col|nested-header|nested-row|callout|callout-warn|callout-label|ayah-ref|ayah-translit|ayah-meaning|table-wrap|section|lead-title|muted-note)|font-arabic|arabic|not-prose)$/;
+
+function filterSafeClasses(rawAttrVal: string): string {
+  const safe: string[] = [];
+  const seen = new Set<string>();
+  for (const token of rawAttrVal.split(/\s+/)) {
+    const clean = token.trim();
+    if (!clean || !SAFE_LAYOUT_CLASS_RE.test(clean) || seen.has(clean)) continue;
+    seen.add(clean);
+    safe.push(clean);
+  }
+  return safe.join(" ");
+}
+
+function extractTagAttr(rawAttrs: string, attrName: string): string {
+  const re = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i");
+  const match = re.exec(rawAttrs);
+  return (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -209,7 +248,7 @@ export function normalizePostLinkHref(raw: string): string | null {
  */
 export function looksLikeHtml(input: string): boolean {
   if (!input) return false;
-  return /<(h[1-6]|p|div|ul|ol|li|blockquote|strong|b|em|i|br|hr|a|pre|code|img|figure|figcaption)\b[^>]*>/i.test(
+  return /<(h[1-6]|p|div|section|table|thead|tbody|tr|th|td|ul|ol|li|blockquote|strong|b|em|i|u|s|del|ins|mark|br|hr|a|pre|code|img|figure|figcaption)\b[^>]*>/i.test(
     input
   );
 }
@@ -401,11 +440,45 @@ export function sanitizePostHtml(html: string): string {
       return VOID_TAGS.has(normalizedTag) ? "" : `</${normalizedTag}>`;
     }
 
+    const classVal = extractTagAttr(rawAttrs || "", "class");
+    let safeClasses = filterSafeClasses(classVal);
+
+    if (normalizedTag === "div" && !safeClasses) {
+      if (/\bmd:grid-cols-2\b/.test(classVal)) {
+        safeClasses = "qep-grid qep-grid-2";
+      } else if (/\b(?:sm|md):grid-cols-3\b/.test(classVal)) {
+        safeClasses = "qep-grid qep-grid-3";
+      }
+    } else if (normalizedTag === "div" && safeClasses === "qep-grid") {
+      if (/\bmd:grid-cols-2\b/.test(classVal)) {
+        safeClasses = "qep-grid qep-grid-2";
+      } else if (/\b(?:sm|md):grid-cols-3\b/.test(classVal)) {
+        safeClasses = "qep-grid qep-grid-3";
+      }
+    }
+
+    const attrsOut: string[] = [];
+    if (safeClasses) {
+      attrsOut.push(`class="${escapeHtml(safeClasses)}"`);
+    }
+
+    const dirVal = extractTagAttr(rawAttrs || "", "dir").toLowerCase();
+    if (
+      (dirVal === "rtl" || dirVal === "ltr" || dirVal === "auto") &&
+      /^(?:p|div|section|span|blockquote|h[1-6]|th|td)$/.test(normalizedTag)
+    ) {
+      attrsOut.push(`dir="${dirVal}"`);
+    }
+
+    const dataQep = extractTagAttr(rawAttrs || "", "data-qep");
+    if (dataQep && /^[a-z0-9_-]{1,40}$/i.test(dataQep) && (normalizedTag === "div" || normalizedTag === "section")) {
+      attrsOut.push(`data-qep="${escapeHtml(dataQep)}"`);
+    }
+
     if (normalizedTag === "a") {
-      const hrefMatch = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(rawAttrs || "");
-      const hrefVal = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? "").trim();
+      const hrefVal = extractTagAttr(rawAttrs || "", "href");
       if (!isSafeHref(hrefVal)) {
-        return "<a>";
+        return attrsOut.length ? `<a ${attrsOut.join(" ")}>` : "<a>";
       }
       const safeHref = escapeHtml(hrefVal);
       const wantsNewTab = /\btarget\s*=\s*(?:"_blank"|'_blank'|_blank\b)/i.test(rawAttrs || "");
@@ -416,43 +489,49 @@ export function sanitizePostHtml(html: string): string {
     }
 
     if (normalizedTag === "img") {
-      const srcMatch = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(rawAttrs || "");
-      const rawSrc = (srcMatch?.[1] ?? srcMatch?.[2] ?? srcMatch?.[3] ?? "").trim();
+      const rawSrc = extractTagAttr(rawAttrs || "", "src");
       const safeSrc = normalizePostImageSrc(rawSrc);
       if (!safeSrc) return "";
-      const altMatch = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(rawAttrs || "");
-      const altVal = escapeHtml((altMatch?.[1] ?? altMatch?.[2] ?? "").trim());
+      const altVal = escapeHtml(extractTagAttr(rawAttrs || "", "alt"));
       return `<img src="${escapeHtml(safeSrc)}" alt="${altVal}" class="article-inline-image" loading="lazy">`;
     }
 
     if (normalizedTag === "figure") {
-      const classMatch = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(rawAttrs || "");
-      const classList = (classMatch?.[1] ?? classMatch?.[2] ?? "").split(/\s+/);
-      if (classList.includes("article-media-figure")) {
-        return `<figure class="article-media-figure">`;
-      }
-      return "<figure>";
+      return safeClasses ? `<figure class="${escapeHtml(safeClasses)}">` : "<figure>";
     }
 
     if (normalizedTag === "div") {
-      const classMatch = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(rawAttrs || "");
-      const classList = (classMatch?.[1] ?? classMatch?.[2] ?? "").split(/\s+/);
+      const classList = classVal.split(/\s+/);
       if (classList.includes("article-video-box")) {
-        const ytIdMatch = /\bdata-youtube-id\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(rawAttrs || "");
-        const ytUrlMatch = /\bdata-youtube-url\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(rawAttrs || "");
-        const rawYt = (ytUrlMatch?.[1] ?? ytUrlMatch?.[2] ?? ytIdMatch?.[1] ?? ytIdMatch?.[2] ?? "").trim();
+        const rawYt =
+          extractTagAttr(rawAttrs || "", "data-youtube-url") ||
+          extractTagAttr(rawAttrs || "", "data-youtube-id");
         const parsedYt = parseYouTubeUrl(rawYt);
         if (parsedYt) {
           return `<div class="article-video-box" data-youtube-id="${parsedYt.videoId}" data-youtube-url="${escapeHtml(parsedYt.watchUrl)}">`;
         }
       }
-      if (classList.includes("article-card-box")) {
-        return `<div class="article-card-box">`;
-      }
-      return "<div>";
     }
 
-    return `<${normalizedTag}>`;
+    if (normalizedTag === "th" || normalizedTag === "td") {
+      const colspan = Number.parseInt(extractTagAttr(rawAttrs || "", "colspan"), 10);
+      if (Number.isInteger(colspan) && colspan >= 2 && colspan <= 12) {
+        attrsOut.push(`colspan="${colspan}"`);
+      }
+      const rowspan = Number.parseInt(extractTagAttr(rawAttrs || "", "rowspan"), 10);
+      if (Number.isInteger(rowspan) && rowspan >= 2 && rowspan <= 24) {
+        attrsOut.push(`rowspan="${rowspan}"`);
+      }
+      const scope = extractTagAttr(rawAttrs || "", "scope").toLowerCase();
+      if (
+        normalizedTag === "th" &&
+        (scope === "col" || scope === "row" || scope === "colgroup" || scope === "rowgroup")
+      ) {
+        attrsOut.push(`scope="${scope}"`);
+      }
+    }
+
+    return attrsOut.length > 0 ? `<${normalizedTag} ${attrsOut.join(" ")}>` : `<${normalizedTag}>`;
   });
 
   return cleaned.trim();
@@ -511,8 +590,109 @@ export function autoFormatCleanHtml(raw: string): string {
 
   // Pretty-separate top-level blocks for clean HTML code editor view
   html = html
-    .replace(/(<\/(?:h[1-4]|p|ul|ol|blockquote|div|figure|pre)>|<hr>)(?=<(?:h[1-4]|p|ul|ol|blockquote|div|figure|pre|hr))/gi, "$1\n")
+    .replace(
+      /(<\/(?:h[1-6]|p|ul|ol|blockquote|div|section|table|figure|pre)>|<hr>)(?=<(?:h[1-6]|p|ul|ol|blockquote|div|section|table|figure|pre|hr))/gi,
+      "$1\n"
+    )
     .trim();
 
   return html;
 }
+
+export interface RichTextBlockPreset {
+  id: string;
+  labelBn: string;
+  labelEn: string;
+  descBn: string;
+  descEn: string;
+  category: "layout" | "quote" | "quran" | "callout" | "table";
+  html: string;
+}
+
+/**
+ * Curated house rich-text presets inspired by quran-explore-pro-5574 (Lead Quote,
+ * Sections, Ayah Cards, 2/3-Column Grids, Nested Rows Cards, Callouts, and Word Analysis Tables).
+ */
+export const RICH_TEXT_BLOCK_PRESETS: RichTextBlockPreset[] = [
+  {
+    id: "lead_quote",
+    labelBn: "লিড কোট / ভূমিকা বক্স",
+    labelEn: "Lead Quote / Summary Box",
+    descBn: "প্রবন্ধ বা পেইজের শুরুতে মূল প্রতিপাদ্য ও সারাংশ কার্ড",
+    descEn: "Featured thesis or summary card at top of post or page",
+    category: "quote",
+    html: `<div class="qep-box" data-qep="lead-quote"><p class="qep-callout-label">📌 মূল প্রতিপাদ্য</p><p>এখানে নিবন্ধ বা পেইজের মূল বক্তব্য, উদ্ধৃতি বা কেন্দ্রীয় বার্তা লিখুন...</p></div>`,
+  },
+  {
+    id: "section_box",
+    labelBn: "সেকশন হেডার + অনুচ্ছেদ",
+    labelEn: "Section Header + Body",
+    descBn: "আলাদা অধ্যায়ের শিরোনাম ও বিস্তারিত আলোচনা ব্লক",
+    descEn: "Structured section block with heading and paragraph",
+    category: "layout",
+    html: `<section class="qep-section" data-qep="section"><h2>১. অধ্যায়ের শিরোনাম লিখুন</h2><p>এখানে এই অধ্যায়ের বিস্তারিত বিশ্লেষণ ও কুরআনিক ব্যাখ্যা লিখুন...</p></section>`,
+  },
+  {
+    id: "ayah_card",
+    labelBn: "আয়াত কার্ড (আরবি + অনুবাদ)",
+    labelEn: "Quranic Ayah Card",
+    descBn: "আরবি পাঠ (RTL), উচ্চারণ ও বাংলা অনুবাদসহ কুরআনিক কার্ড",
+    descEn: "Arabic RTL text, transliteration, and translation card",
+    category: "quran",
+    html: `<div class="qep-box qep-ayah-card" data-qep="ayah-card"><p class="qep-ayah-ref">📖 সূরা আল-ফাতিহা ১:১ — <a href="/surah/1?ayah=1">আয়াত দেখুন ↗</a></p><p class="font-arabic" dir="rtl">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</p><p class="qep-ayah-translit"><strong>উচ্চারণ:</strong> বিসমিল্লাহির রাহমানির রাহীম।</p><p class="qep-ayah-meaning"><strong>অনুবাদ:</strong> পরম করুণাময়, অসীম দয়ালু আল্লাহর নামে।</p></div>`,
+  },
+  {
+    id: "columns_2",
+    labelBn: "২ কলাম গ্রিড (পাশাপাশি ২টি বক্স)",
+    labelEn: "2-Column Grid",
+    descBn: "ডেস্কটপে পাশাপাশি ২ কলাম, মোবাইলে স্বয়ংক্রিয়ভাবে নিচে নিচে",
+    descEn: "Side-by-side 2 cards on desktop, stacked neatly on mobile",
+    category: "layout",
+    html: `<div class="qep-grid qep-grid-2" data-qep="columns-2"><div class="qep-col" data-qep="col"><h3>প্রথম কলামের শিরোনাম</h3><p>প্রথম দিক বা তুলনার প্রথম অংশ এখানে লিখুন...</p></div><div class="qep-col" data-qep="col"><h3>দ্বিতীয় কলামের শিরোনাম</h3><p>দ্বিতীয় দিক বা তুলনার দ্বিতীয় অংশ এখানে লিখুন...</p></div></div>`,
+  },
+  {
+    id: "columns_3",
+    labelBn: "৩ কলাম গ্রিড (পাশাপাশি ৩টি বক্স)",
+    labelEn: "3-Column Grid",
+    descBn: "তিনটি মূল ধাপ বা ৩টি পয়েন্টের রেসপনসিভ গ্রিড",
+    descEn: "3-column responsive grid for pillars or highlights",
+    category: "layout",
+    html: `<div class="qep-grid qep-grid-3" data-qep="columns-3"><div class="qep-col" data-qep="col"><p><strong>১. প্রথম বিষয়</strong></p><p>সংক্ষিপ্ত বিবরণ লিখুন...</p></div><div class="qep-col" data-qep="col"><p><strong>২. দ্বিতীয় বিষয়</strong></p><p>সংক্ষিপ্ত বিবরণ লিখুন...</p></div><div class="qep-col" data-qep="col"><p><strong>৩. তৃতীয় বিষয়</strong></p><p>সংক্ষিপ্ত বিবরণ লিখুন...</p></div></div>`,
+  },
+  {
+    id: "nested_rows_card",
+    labelBn: "নেস্টেড রো কার্ড (বক্সের ভেতরে সারি)",
+    labelEn: "Nested Rows Card",
+    descBn: "একটি মূল কার্ডের ভেতরে একাধিক সাজানো উপ-বক্স ও সারি",
+    descEn: "Parent card containing distinct nested sub-cards",
+    category: "layout",
+    html: `<div class="qep-box" data-qep="nested-parent"><div class="qep-nested-header" data-qep="nested-header"><h3>📚 মূল বক্সের শিরোনাম (যেমন: শব্দের ধাতু বিশ্লেষণ)</h3><p class="qep-muted-note">এই কার্ডের ভেতরে নিচে প্রতিটি সারি আলাদা বক্স হিসেবে সাজানো:</p></div><div class="qep-nested-row" data-qep="nested-row"><p><strong>১ম সারি / উপ-বিষয়</strong></p><p>প্রথম সারির বিস্তারিত ব্যাখ্যা ও উদাহরণ এখানে লিখুন...</p></div><div class="qep-nested-row" data-qep="nested-row"><p><strong>২য় সারি / উপ-বিষয়</strong></p><p>দ্বিতীয় সারির বিস্তারিত ব্যাখ্যা ও উদাহরণ এখানে লিখুন...</p></div></div>`,
+  },
+  {
+    id: "callout_note",
+    labelBn: "গুরুত্বপূর্ণ নোট কলআউট",
+    labelEn: "Note Callout Box",
+    descBn: "হাইলাইট করা গুরুত্বপূর্ণ নোট ও মূল শিক্ষা বক্স",
+    descEn: "Highlighted emerald callout box for key notes",
+    category: "callout",
+    html: `<div class="qep-callout" data-qep="callout-note"><p class="qep-callout-label">💡 গুরুত্বপূর্ণ নোট</p><p>পাঠকদের জন্য বিশেষভাবে লক্ষণীয় বিষয়টি এখানে স্পষ্ট করে লিখুন...</p></div>`,
+  },
+  {
+    id: "callout_warning",
+    labelBn: "সতর্কতা / পর্যালোচনা বক্স",
+    labelEn: "Warning / Review Callout",
+    descBn: "প্রচলিত ভুল ধারণা বা সতর্কতা তুলে ধরার সোনালী-অ্যাম্বার বক্স",
+    descEn: "Amber highlight box for cautions & clarifications",
+    category: "callout",
+    html: `<div class="qep-callout-warn" data-qep="callout-warn"><p class="qep-callout-label">⚠️ সতর্কতা ও পর্যালোচনা</p><p>এখানে প্রচলিত ভুল ধারণা বা সতর্কতামূলক বিশ্লেষণ উল্লেখ করুন...</p></div>`,
+  },
+  {
+    id: "comparison_table",
+    labelBn: "তুলনামূলক / শব্দ বিশ্লেষণ টেবিল",
+    labelEn: "Word / Comparison Table",
+    descBn: "আরবি শব্দ, মূলধাতু ও অর্থের রেসপনসিভ স্ক্রলেবল টেবিল",
+    descEn: "Responsive scrollable table for Arabic root & comparison analysis",
+    category: "table",
+    html: `<div class="qep-table-wrap" data-qep="table-wrap"><table><thead><tr><th scope="col"><p>আরবি শব্দ</p></th><th scope="col"><p>মূলধাতু</p></th><th scope="col"><p>অর্থ ও তাৎপর্য</p></th></tr></thead><tbody><tr><td><p><span class="font-arabic" dir="rtl">عَمِلُوا الصَّالِحَاتِ</span></p></td><td><p>ع م ل · ص ل ح</p></td><td><p>যারা সৎকর্ম সম্পাদন করে</p></td></tr><tr><td><p><span class="font-arabic" dir="rtl">صَبْر</span></p></td><td><p>ص ب ر</p></td><td><p>ধৈর্য ও অবিচলতা</p></td></tr></tbody></table></div>`,
+  },
+];

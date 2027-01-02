@@ -18,6 +18,7 @@ import {
   parsePageCopyJson,
   sanitizePageCopySettings,
 } from "../../shared/page-copy";
+import type { CustomPageNavItem } from "../../shared/types";
 import type { HybridDb } from "./hybrid-db";
 import { isMissingTableError } from "./quran-hydrator";
 
@@ -165,31 +166,90 @@ export async function savePageCopy(
 }
 
 /**
- * Loads public site settings (`socialLinks` + `pageCopy`) in a single DB query.
+ * Ensures the `custom_pages` table exists on both SQLite D1 and Supabase Postgres.
+ */
+export async function runWithCustomPagesTable<T>(
+  db: HybridDb,
+  fn: () => Promise<T>
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isMissingColumnOrTableError(err)) throw err;
+    await db.run(
+      `CREATE TABLE IF NOT EXISTS custom_pages (
+         id ${db.isPostgres ? "BIGSERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT"},
+         slug TEXT NOT NULL UNIQUE,
+         title_bn TEXT NOT NULL,
+         title_en TEXT NOT NULL DEFAULT '',
+         content_bn TEXT NOT NULL DEFAULT '',
+         content_en TEXT NOT NULL DEFAULT '',
+         meta_description_bn TEXT NOT NULL DEFAULT '',
+         meta_description_en TEXT NOT NULL DEFAULT '',
+         is_published INTEGER NOT NULL DEFAULT 1 CHECK (is_published IN (0, 1)),
+         show_in_header INTEGER NOT NULL DEFAULT 0 CHECK (show_in_header IN (0, 1)),
+         show_in_footer INTEGER NOT NULL DEFAULT 1 CHECK (show_in_footer IN (0, 1)),
+         sort_order INTEGER NOT NULL DEFAULT 50,
+         author_member_id ${db.isPostgres ? "BIGINT" : "INTEGER"} DEFAULT NULL,
+         created_at TEXT NOT NULL DEFAULT '',
+         updated_at TEXT NOT NULL DEFAULT ''
+       )`
+    );
+    await db
+      .run(
+        "CREATE INDEX IF NOT EXISTS idx_custom_pages_published_nav ON custom_pages(is_published, show_in_header, show_in_footer, sort_order ASC, id ASC)"
+      )
+      .catch(() => {});
+    return await fn();
+  }
+}
+
+export async function loadPublicNavPages(db: HybridDb): Promise<CustomPageNavItem[]> {
+  try {
+    return await runWithCustomPagesTable(db, () =>
+      db.all<CustomPageNavItem>(
+        `SELECT id, slug, title_bn, title_en, show_in_header, show_in_footer, sort_order
+         FROM custom_pages
+         WHERE is_published = 1 AND (show_in_header = 1 OR show_in_footer = 1)
+         ORDER BY sort_order ASC, id ASC
+         LIMIT 40`
+      )
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Loads public site settings (`socialLinks` + `pageCopy` + `navPages`) in a batched lookup.
  */
 export async function loadPublicSiteSettings(
   db: HybridDb
-): Promise<{ socialLinks: SocialLinksSettings; pageCopy: PageCopySettings }> {
-  try {
-    const rows = await runWithSiteSettingsTable(db, () =>
+): Promise<{
+  socialLinks: SocialLinksSettings;
+  pageCopy: PageCopySettings;
+  navPages: CustomPageNavItem[];
+}> {
+  const [rowsResult, navPages] = await Promise.all([
+    runWithSiteSettingsTable(db, () =>
       db.all<{ setting_key: string; setting_value: string }>(
         "SELECT setting_key, setting_value FROM site_settings WHERE setting_key IN (?, ?)",
         [SOCIAL_LINKS_SETTING_KEY, PAGE_COPY_SETTING_KEY]
       )
-    );
-    let socialLinks: SocialLinksSettings = { ...DEFAULT_SOCIAL_LINKS };
-    let pageCopy: PageCopySettings = {};
-    for (const row of rows) {
-      if (row.setting_key === SOCIAL_LINKS_SETTING_KEY) {
-        socialLinks = parseSocialLinksJson(row.setting_value);
-      } else if (row.setting_key === PAGE_COPY_SETTING_KEY) {
-        pageCopy = parsePageCopyJson(row.setting_value);
-      }
+    ).catch(() => [] as Array<{ setting_key: string; setting_value: string }>),
+    loadPublicNavPages(db),
+  ]);
+
+  let socialLinks: SocialLinksSettings = { ...DEFAULT_SOCIAL_LINKS };
+  let pageCopy: PageCopySettings = {};
+  for (const row of rowsResult) {
+    if (row.setting_key === SOCIAL_LINKS_SETTING_KEY) {
+      socialLinks = parseSocialLinksJson(row.setting_value);
+    } else if (row.setting_key === PAGE_COPY_SETTING_KEY) {
+      pageCopy = parsePageCopyJson(row.setting_value);
     }
-    return { socialLinks, pageCopy };
-  } catch {
-    return { socialLinks: { ...DEFAULT_SOCIAL_LINKS }, pageCopy: {} };
   }
+  return { socialLinks, pageCopy, navPages };
 }
 
 export async function listArticleTaxonomies(

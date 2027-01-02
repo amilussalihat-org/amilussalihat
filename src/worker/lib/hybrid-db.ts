@@ -110,6 +110,7 @@ const MIRROR_SECONDARY_TABLES = new Set([
   "articles",
   "article_taxonomies",
   "article_comments",
+  "custom_pages",
   "donation_funds",
   "social_activities",
   "donations",

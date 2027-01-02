@@ -41,6 +41,7 @@ export function MobileHeaderSheets({
     logout,
     readingPrefs,
     updateReadingPrefs,
+    navPages,
   } = useApp();
   const t = usePageCopy("header");
 
@@ -125,6 +126,27 @@ export function MobileHeaderSheets({
                     </NavLink>
                   );
                 })}
+                {navPages
+                  .filter((p) => Number(p.show_in_header) === 1)
+                  .map((page) => (
+                    <NavLink
+                      key={page.slug}
+                      to={`/p/${page.slug}`}
+                      onClick={() => setMobileOpen(false)}
+                      className={({ isActive }) =>
+                        `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                          isActive
+                            ? "bg-emerald-700/12 text-emerald-900 font-semibold dark:bg-white/15 dark:text-[#E0CEBA]"
+                            : "text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
+                        }`
+                      }
+                    >
+                      <FileText className="h-4 w-4 shrink-0" />
+                      <span className="font-bengali">
+                        {lang === "en" ? page.title_en || page.title_bn : page.title_bn || page.title_en}
+                      </span>
+                    </NavLink>
+                  ))}
               </div>
             </div>
 

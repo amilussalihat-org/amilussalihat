@@ -308,6 +308,58 @@ export async function syncDynamicTablesFromD1ToSupabase(
   }
   migrated.article_comments = commentRows.length;
 
+  // 6b. custom_pages
+  const customPageRows = await readD1RowsSafe<Record<string, unknown>>(
+    d1,
+    `SELECT id, slug, title_bn, title_en, content_bn, content_en,
+            meta_description_bn, meta_description_en, is_published,
+            show_in_header, show_in_footer, sort_order, author_member_id,
+            created_at, updated_at
+     FROM custom_pages ORDER BY id ASC`
+  ).catch(() => [] as Array<Record<string, unknown>>);
+  for (const r of customPageRows) {
+    await pgDb.run(
+      `INSERT INTO custom_pages (
+         id, slug, title_bn, title_en, content_bn, content_en,
+         meta_description_bn, meta_description_en, is_published,
+         show_in_header, show_in_footer, sort_order, author_member_id,
+         created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         slug = excluded.slug,
+         title_bn = excluded.title_bn,
+         title_en = excluded.title_en,
+         content_bn = excluded.content_bn,
+         content_en = excluded.content_en,
+         meta_description_bn = excluded.meta_description_bn,
+         meta_description_en = excluded.meta_description_en,
+         is_published = excluded.is_published,
+         show_in_header = excluded.show_in_header,
+         show_in_footer = excluded.show_in_footer,
+         sort_order = excluded.sort_order,
+         author_member_id = excluded.author_member_id,
+         updated_at = excluded.updated_at`,
+      [
+        r.id,
+        r.slug,
+        r.title_bn ?? "",
+        r.title_en ?? "",
+        r.content_bn ?? "",
+        r.content_en ?? "",
+        r.meta_description_bn ?? "",
+        r.meta_description_en ?? "",
+        r.is_published ?? 1,
+        r.show_in_header ?? 0,
+        r.show_in_footer ?? 1,
+        r.sort_order ?? 50,
+        r.author_member_id ?? null,
+        r.created_at,
+        r.updated_at,
+      ]
+    );
+  }
+  migrated.custom_pages = customPageRows.length;
+
   // 7. donation_funds
   const fundRows = await readD1RowsSafe<Record<string, unknown>>(
     d1,

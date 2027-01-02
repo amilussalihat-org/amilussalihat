@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation } from "react-router-dom";
 import {
   Bell,
   BookOpen,
+  ChevronDown,
   Compass,
   FileText,
   HeartHandshake,
@@ -95,6 +96,7 @@ export function Header() {
     user,
     refreshAuth,
     logout,
+    navPages,
   } = useApp();
   const t = usePageCopy("header");
   const prefetchTranslator = () => {
@@ -115,6 +117,12 @@ export function Header() {
   );
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
+  const [pagesMenuOpen, setPagesMenuOpen] = useState(false);
+  const pagesMenuRef = useRef<HTMLDivElement | null>(null);
+  const headerPages = useMemo(
+    () => navPages.filter((p) => Number(p.show_in_header) === 1),
+    [navPages]
+  );
   const location = useLocation();
 
   const fetchNotifications = useCallback(
@@ -228,6 +236,7 @@ export function Header() {
         setSearchOpen(false);
         setNotificationsOpen(false);
         setUserMenuOpen(false);
+        setPagesMenuOpen(false);
         setMobileOpen(false);
         setMobileSettingsOpen(false);
       }
@@ -239,6 +248,7 @@ export function Header() {
   useEffect(() => {
     setMobileOpen(false);
     setMobileSettingsOpen(false);
+    setPagesMenuOpen(false);
   }, [location.pathname, location.search]);
 
   async function handleMobileSync() {
@@ -269,11 +279,22 @@ export function Header() {
   }, [userMenuOpen]);
 
   useEffect(() => {
+    if (!pagesMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (pagesMenuRef.current && !pagesMenuRef.current.contains(e.target as Node)) {
+        setPagesMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [pagesMenuOpen]);
+
+  useEffect(() => {
     if (!user) setUserMenuOpen(false);
   }, [user]);
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `inline-flex items-center gap-1 xl:gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-xl text-[13px] font-medium whitespace-nowrap shrink-0 transition-all ${
+    `inline-flex items-center gap-1 xl:gap-1.5 px-1.5 xl:px-2.5 py-1.5 rounded-xl text-[12.5px] xl:text-[13px] font-medium whitespace-nowrap shrink-0 transition-all ${
       isActive
         ? "bg-emerald-700 text-white shadow-xs dark:bg-[#E0CEBA] dark:text-[#23262B] font-semibold"
         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/80 dark:hover:bg-white/10"
@@ -360,6 +381,50 @@ export function Header() {
               <FileText className="h-3.5 w-3.5" />
               <span>{t("প্রবন্ধ", "Articles")}</span>
             </NavLink>
+            {headerPages.length > 0 && (
+              <div ref={pagesMenuRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  data-testid="desktop-nav-pages"
+                  onClick={() => setPagesMenuOpen((v) => !v)}
+                  aria-expanded={pagesMenuOpen}
+                  aria-haspopup="menu"
+                  className={navLinkClass({
+                    isActive: location.pathname.startsWith("/p/"),
+                  })}
+                >
+                  <span>{t("পেইজ", "Pages")}</span>
+                  <ChevronDown className="h-3.5 w-3.5 opacity-80" />
+                </button>
+                {pagesMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-2 w-60 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] p-1.5 shadow-xl z-50 space-y-0.5"
+                  >
+                    {headerPages.map((page) => (
+                      <NavLink
+                        key={page.slug}
+                        to={`/p/${page.slug}`}
+                        role="menuitem"
+                        onClick={() => setPagesMenuOpen(false)}
+                        className={({ isActive }) =>
+                          `flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
+                            isActive
+                              ? "bg-emerald-700 text-white font-semibold dark:bg-[#E0CEBA] dark:text-[#23262B]"
+                              : "text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
+                          }`
+                        }
+                      >
+                        <FileText className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate font-bengali">
+                          {lang === "en" ? page.title_en || page.title_bn : page.title_bn || page.title_en}
+                        </span>
+                      </NavLink>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             {user?.role === "author" && (
               <NavLink to="/author" className={navLinkClass} data-testid="desktop-nav-author">
                 <PenTool className="h-3.5 w-3.5" />

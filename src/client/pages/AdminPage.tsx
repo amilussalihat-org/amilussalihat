@@ -11,6 +11,7 @@ import {
   Hash,
   HeartHandshake,
   LayoutDashboard,
+  LayoutGrid,
   Link2,
   Lock,
   Pencil,
@@ -56,6 +57,7 @@ import {
 } from "../../shared/site-settings";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { AdminPageCopyEditor } from "../components/AdminPageCopyEditor";
+import { AdminPagesManager } from "../components/AdminPagesManager";
 import { ArticleMediaInputs } from "../components/ArticleMediaInputs";
 import { RichTextEditor } from "../components/RichTextEditor";
 import { useApp } from "../context/AppContext";
@@ -96,7 +98,7 @@ interface AdminStats {
   total_volunteers?: number;
 }
 
-type AdminTab = "overview" | "welfare" | "quran" | "articles" | "page-copy" | "community";
+type AdminTab = "overview" | "welfare" | "quran" | "articles" | "pages" | "page-copy" | "community";
 
 function triggerCsvDownload(filename: string, header: string, matrix: unknown[][]) {
   const rows = matrix.map((cols) =>
@@ -117,7 +119,7 @@ export function AdminPage() {
 
   const initialTab = (searchParams.get("tab") as AdminTab) || "overview";
   const [tab, setTab] = useState<AdminTab>(
-    ["overview", "welfare", "quran", "articles", "page-copy", "community"].includes(initialTab)
+    ["overview", "welfare", "quran", "articles", "pages", "page-copy", "community"].includes(initialTab)
       ? initialTab
       : "overview"
   );
@@ -324,14 +326,14 @@ export function AdminPage() {
         comments: [],
       })),
     ]);
-    setArticles(res.articles);
+    setArticles(Array.isArray(res.articles) ? res.articles : []);
     if (Array.isArray(res.categories) && res.categories.length > 0) {
       setAvailableCategories(res.categories);
     }
     if (Array.isArray(res.tags)) {
       setAvailableTags(res.tags);
     }
-    setAdminComments(commentsRes.comments);
+    setAdminComments(Array.isArray(commentsRes?.comments) ? commentsRes.comments : []);
     const paramArticleId = Number.parseInt(searchParams.get("articleId") ?? "0", 10);
     if (paramArticleId > 0) {
       const target = res.articles.find((a) => a.id === paramArticleId);
@@ -1321,6 +1323,7 @@ export function AdminPage() {
             { id: "welfare", labelBn: "অনুদান ও কার্যক্রম", labelEn: "Donations & Welfare", icon: HeartHandshake },
             { id: "quran", labelBn: "কুরআন ও শব্দার্থ", labelEn: "Quran & WBW Editor", icon: BookOpen },
             { id: "articles", labelBn: "প্রবন্ধ / ব্লগ", labelEn: "Articles / Blog", icon: FileText },
+            { id: "pages", labelBn: "পেইজসমূহ (Rich Text)", labelEn: "Pages (Rich Text)", icon: LayoutGrid },
             { id: "page-copy", labelBn: "পেইজ টেক্সট ও বাটন", labelEn: "Page Texts & Buttons", icon: Pencil },
             { id: "community", labelBn: "সাবস্ক্রাইবার ও সদস্য", labelEn: "Subscribers & Members", icon: Users },
           ].map((item) => {
@@ -1550,6 +1553,17 @@ export function AdminPage() {
             )}
           </div>
         </div>
+      )}
+
+      {/* TAB: Custom Rich-Text Pages Manager */}
+      {tab === "pages" && (
+        <AdminPagesManager
+          initialEditId={
+            searchParams.get("edit") && Number.isFinite(Number(searchParams.get("edit")))
+              ? Number(searchParams.get("edit"))
+              : null
+          }
+        />
       )}
 
       {/* TAB: Live Page Texts & Buttons Editor */}

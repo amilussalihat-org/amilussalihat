@@ -264,6 +264,26 @@ export const SUPABASE_SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE site_settings ENABLE ROW LEVEL SECURITY`,
   `ALTER TABLE article_taxonomies ENABLE ROW LEVEL SECURITY`,
 
+  `CREATE TABLE IF NOT EXISTS custom_pages (
+    id BIGSERIAL PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    title_bn TEXT NOT NULL,
+    title_en TEXT NOT NULL DEFAULT '',
+    content_bn TEXT NOT NULL DEFAULT '',
+    content_en TEXT NOT NULL DEFAULT '',
+    meta_description_bn TEXT NOT NULL DEFAULT '',
+    meta_description_en TEXT NOT NULL DEFAULT '',
+    is_published INTEGER NOT NULL DEFAULT 1 CHECK (is_published IN (0, 1)),
+    show_in_header INTEGER NOT NULL DEFAULT 0 CHECK (show_in_header IN (0, 1)),
+    show_in_footer INTEGER NOT NULL DEFAULT 1 CHECK (show_in_footer IN (0, 1)),
+    sort_order INTEGER NOT NULL DEFAULT 50,
+    author_member_id BIGINT DEFAULT NULL,
+    created_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+    updated_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_custom_pages_published_nav ON custom_pages(is_published, show_in_header, show_in_footer, sort_order ASC, id ASC)`,
+  `ALTER TABLE custom_pages ENABLE ROW LEVEL SECURITY`,
+
   // Hybrid Quran Editorial Overlays & Notifications Delta (reduces public D1 reads to 0)
   `CREATE TABLE IF NOT EXISTS translation_sources (
     slug TEXT PRIMARY KEY,
@@ -488,6 +508,7 @@ export const SUPABASE_SEQUENCE_TABLES: readonly string[] = [
   "articles",
   "article_taxonomies",
   "article_comments",
+  "custom_pages",
   "donation_funds",
   "social_activities",
   "donations",

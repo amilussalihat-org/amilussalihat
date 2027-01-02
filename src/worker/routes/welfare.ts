@@ -111,6 +111,7 @@ welfareRoutes.get("/home", (c) =>
       articles,
       socialLinks: publicSettings.socialLinks,
       pageCopy: publicSettings.pageCopy,
+      navPages: publicSettings.navPages,
     });
   })
 );

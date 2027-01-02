@@ -2,6 +2,7 @@ import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  RICH_TEXT_BLOCK_PRESETS,
   autoFormatCleanHtml,
   buildAutoExcerpt,
   markdownToHtml,
@@ -4035,5 +4036,229 @@ describe("Amilus Salihat Worker & D1 Integration", () => {
     expect(authorCatData.categories).toContain("আমিলুস সালিহাত/Amilus Salihat");
     expect(authorCatData.categoryCounts?.[authorFullName]).toBe(1);
     expect(authorCatData.categoryCounts?.["আমিলুস সালিহাত/Amilus Salihat"]).toBeGreaterThanOrEqual(1);
+  });
+
+  it("preserves QEP rich-text blocks, tables, underline, RTL arabic spans while stripping XSS & inline styles", () => {
+    expect(RICH_TEXT_BLOCK_PRESETS.length).toBeGreaterThanOrEqual(9);
+
+    for (const preset of RICH_TEXT_BLOCK_PRESETS) {
+      const sanitized = sanitizePostHtml(preset.html);
+      const formatted = autoFormatCleanHtml(preset.html);
+      expect(sanitized).toBeTruthy();
+      expect(formatted).toBeTruthy();
+      expect(formatted).not.toContain("<script");
+      expect(formatted).not.toContain("style=");
+    }
+
+    const richInput = `
+      <div class="grid md:grid-cols-2" style="color:red" onclick="alert(1)">
+        <div class="qep-col"><p><u>গুরুত্বপূর্ণ</u> ও <mark>হাইলাইট</mark> <del>পুরোনো</del></p></div>
+        <div class="qep-col"><p><span class="font-arabic" dir="rtl">عَمِلُوا الصَّالِحَاتِ</span></p></div>
+      </div>
+      <div class="qep-table-wrap"><table><thead><tr><th scope="col"><p>কলাম ১</p></th></tr></thead><tbody><tr><td><p>ডেটা ১</p></td></tr></tbody></table></div>
+      <script>window.pwn = true;</script>
+    `;
+
+    const cleaned = autoFormatCleanHtml(richInput);
+    expect(cleaned).not.toContain("style=");
+    expect(cleaned).not.toContain("onclick=");
+    expect(cleaned).not.toContain("<script");
+    expect(cleaned).toContain("qep-grid");
+    expect(cleaned).toContain("qep-grid-2");
+    expect(cleaned).toContain("<u>গুরুত্বপূর্ণ</u>");
+    expect(cleaned).toContain("<mark>হাইলাইট</mark>");
+    expect(cleaned).toContain("<del>পুরোনো</del>");
+    expect(cleaned).toContain('dir="rtl"');
+    expect(cleaned).toContain('class="qep-table-wrap"');
+    expect(cleaned).toContain("<table>");
+    expect(cleaned).toContain("<th");
+    expect(cleaned).toContain("<td>");
+  });
+
+  it("supports full Admin Rich-Text Custom Pages CMS CRUD, draft gating, conflict checks, navPages & sitemap", async () => {
+    // 1. Unauthenticated requests cannot read or write /api/admin/pages
+    const unauthList = await exports.default.fetch("http://example.com/api/admin/pages");
+    expect(unauthList.status).toBe(401);
+
+    const unauthCreate = await exports.default.fetch("http://example.com/api/admin/pages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        slug: "unauth-page",
+        title_bn: "অনুমোদনহীন",
+        content_bn: "<p>Test</p>",
+      }),
+    });
+    expect(unauthCreate.status).toBe(401);
+
+    // 2. Admin login
+    const adminLogin = await exports.default.fetch("http://example.com/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEnv.ADMIN_EMAIL,
+        password: testEnv.ADMIN_PASSWORD,
+      }),
+    });
+    expect(adminLogin.status).toBe(200);
+    const adminCookie = extractSessionCookie(adminLogin);
+
+    // 3. Admin creates draft custom page with QEP Rich Text & XSS stripped
+    const createDraftRes = await exports.default.fetch("http://example.com/api/admin/pages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        slug: "rich-guide",
+        title_bn: "কুরআন অধ্যয়ন গাইড",
+        title_en: "Quran Study Guide",
+        content_bn:
+          '<div class="qep-box"><p><u>শুরু করুন</u></p></div><div class="qep-table-wrap"><table><thead><tr><th scope="col"><p>শব্দ</p></th></tr></thead><tbody><tr><td><p>অর্থ</p></td></tr></tbody></table></div><script>alert(1)</script>',
+        content_en:
+          '<div class="qep-grid qep-grid-2"><div class="qep-col"><p><u>Column A</u></p></div><div class="qep-col"><p>Column B</p></div></div>',
+        meta_description_bn: "কুরআন শিক্ষার পূর্ণাঙ্গ দিকনির্দেশনা",
+        meta_description_en: "Complete guide to word-by-word Quran study",
+        is_published: false,
+        show_in_header: true,
+        show_in_footer: true,
+        sort_order: 10,
+      }),
+    });
+    expect(createDraftRes.status).toBe(201);
+    const draftJson = (await createDraftRes.json()) as {
+      page: { id: number; slug: string; is_published: number; content_bn: string; content_en: string };
+    };
+    expect(draftJson.page.slug).toBe("rich-guide");
+    expect(draftJson.page.is_published).toBe(0);
+    expect(draftJson.page.content_bn).toContain("<u>শুরু করুন</u>");
+    expect(draftJson.page.content_bn).toContain("<table>");
+    expect(draftJson.page.content_bn).not.toContain("<script");
+    expect(draftJson.page.content_en).toContain("qep-grid-2");
+
+    // Draft is hidden from guests (404), excluded from /api/pages, but previewable by Admin (200)
+    const [guestDraftRes, guestListBeforeRes, adminPreviewRes] = await Promise.all([
+      exports.default.fetch("http://example.com/api/pages/rich-guide"),
+      exports.default.fetch("http://example.com/api/pages"),
+      exports.default.fetch("http://example.com/api/pages/rich-guide", {
+        headers: { Cookie: adminCookie },
+      }),
+    ]);
+    expect(guestDraftRes.status).toBe(404);
+    expect(guestListBeforeRes.status).toBe(200);
+    expect(adminPreviewRes.status).toBe(200);
+    const listBeforeJson = (await guestListBeforeRes.json()) as { pages: Array<{ slug: string }> };
+    expect(listBeforeJson.pages.some((p) => p.slug === "rich-guide")).toBe(false);
+
+    // 4. Admin publishes the page
+    const pubRes = await exports.default.fetch(
+      `http://example.com/api/admin/pages/${draftJson.page.id}/publish`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ is_published: true }),
+      }
+    );
+    expect(pubRes.status).toBe(200);
+
+    // Now visible across public API, public settings navPages, home bootstrap, and sitemap-main.xml
+    const [pubPageRes, pubListRes, settingsRes, homeRes, sitemapMainRes] = await Promise.all([
+      exports.default.fetch("http://example.com/api/pages/rich-guide"),
+      exports.default.fetch("http://example.com/api/pages"),
+      exports.default.fetch("http://example.com/api/site-settings/public"),
+      exports.default.fetch("http://example.com/api/home"),
+      exports.default.fetch("http://example.com/sitemap-main.xml"),
+    ]);
+    expect(pubPageRes.status).toBe(200);
+    expect(pubListRes.status).toBe(200);
+    expect(settingsRes.status).toBe(200);
+    expect(homeRes.status).toBe(200);
+    expect(sitemapMainRes.status).toBe(200);
+
+    const pubListJson = (await pubListRes.json()) as { pages: Array<{ slug: string }> };
+    const settingsJson = (await settingsRes.json()) as { navPages?: Array<{ slug: string }> };
+    const homeJson = (await homeRes.json()) as { navPages?: Array<{ slug: string }> };
+    const sitemapMainXml = await sitemapMainRes.text();
+
+    expect(pubListJson.pages.some((p) => p.slug === "rich-guide")).toBe(true);
+    expect(settingsJson.navPages?.some((p) => p.slug === "rich-guide")).toBe(true);
+    expect(homeJson.navPages?.some((p) => p.slug === "rich-guide")).toBe(true);
+    expect(sitemapMainXml).toContain("<loc>https://www.amilussalihat.org/p/rich-guide</loc>");
+
+    // 5. Duplicate slug update conflict returns 409; clean update returns 200; delete works
+    const secondRes = await exports.default.fetch("http://example.com/api/admin/pages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        slug: "second-guide",
+        title_bn: "দ্বিতীয় পেইজ",
+        content_bn: "<p>Content 2</p>",
+        is_published: true,
+      }),
+    });
+    expect(secondRes.status).toBe(201);
+    const secondJson = (await secondRes.json()) as { page: { id: number } };
+
+    const conflictRes = await exports.default.fetch(
+      `http://example.com/api/admin/pages/${secondJson.page.id}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          slug: "rich-guide",
+          title_bn: "দ্বিতীয় পেইজ",
+          content_bn: "<p>Content 2</p>",
+        }),
+      }
+    );
+    expect(conflictRes.status).toBe(409);
+
+    const updateFirstRes = await exports.default.fetch(
+      `http://example.com/api/admin/pages/${draftJson.page.id}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          slug: "rich-guide",
+          title_bn: "কুরআন অধ্যয়ন গাইড (আপডেট)",
+          title_en: "Quran Study Guide Updated",
+          content_bn:
+            '<div class="qep-box"><div class="qep-nested-row"><p><u>নতুন সারি</u></p></div></div>',
+          content_en: '<div class="qep-callout"><p>Updated note</p></div>',
+          is_published: true,
+          show_in_header: false,
+          show_in_footer: true,
+          sort_order: 20,
+        }),
+      }
+    );
+    expect(updateFirstRes.status).toBe(200);
+    const updatedFirst = (await updateFirstRes.json()) as {
+      page: { title_bn: string; content_bn: string; show_in_header: number };
+    };
+    expect(updatedFirst.page.title_bn).toBe("কুরআন অধ্যয়ন গাইড (আপডেট)");
+    expect(updatedFirst.page.content_bn).toContain("qep-nested-row");
+    expect(updatedFirst.page.show_in_header).toBe(0);
+
+    const deleteSecondRes = await exports.default.fetch(
+      `http://example.com/api/admin/pages/${secondJson.page.id}`,
+      { method: "DELETE", headers: { Cookie: adminCookie } }
+    );
+    expect(deleteSecondRes.status).toBe(200);
+
+    // 6. Rich-text QEP structures & underline also persist intact on Articles
+    const richPostRes = await exports.default.fetch("http://example.com/api/admin/articles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        title_bn: "রিচ টেক্সট প্রবন্ধ পরীক্ষা",
+        content:
+          '<div class="qep-grid qep-grid-2"><div class="qep-col"><p><u>মূল কথা</u></p></div><div class="qep-col"><p>ব্যাখ্যা</p></div></div><div class="qep-table-wrap"><table><thead><tr><th><p>শব্দ</p></th></tr></thead><tbody><tr><td><p>রহমত</p></td></tr></tbody></table></div>',
+        is_published: true,
+      }),
+    });
+    expect(richPostRes.status).toBe(201);
+    const richPostJson = (await richPostRes.json()) as { article: { content: string } };
+    expect(richPostJson.article.content).toContain("<u>মূল কথা</u>");
+    expect(richPostJson.article.content).toContain("qep-grid-2");
+    expect(richPostJson.article.content).toContain("<table>");
   });
 });

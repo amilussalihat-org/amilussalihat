@@ -119,6 +119,29 @@ export interface Article {
   updated_at: string;
 }
 
+export interface CustomPage {
+  id: number;
+  slug: string;
+  title_bn: string;
+  title_en: string;
+  content_bn: string;
+  content_en: string;
+  meta_description_bn: string;
+  meta_description_en: string;
+  is_published: number;
+  show_in_header: number;
+  show_in_footer: number;
+  sort_order: number;
+  author_member_id?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type CustomPageNavItem = Pick<
+  CustomPage,
+  "id" | "slug" | "title_bn" | "title_en" | "show_in_header" | "show_in_footer" | "sort_order"
+>;
+
 export interface AuthorDirectoryEntry {
   author_member_id: number | null;
   author_name: string;

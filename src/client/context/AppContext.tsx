@@ -7,6 +7,7 @@ import React, {
   useState,
 } from "react";
 import type {
+  CustomPageNavItem,
   MemberProfile,
   ReadingPreferences,
   SiteLanguage,
@@ -210,6 +211,8 @@ interface AppContextValue {
   settingsSyncStatus: SettingsSyncStatus;
   pageCopy: PageCopySettings;
   setPageCopy: (next: PageCopySettings) => void;
+  navPages: CustomPageNavItem[];
+  setNavPages: (next: CustomPageNavItem[]) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -230,10 +233,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authLoading, setAuthLoading] = useState(true);
   const [settingsSyncStatus, setSettingsSyncStatus] = useState<SettingsSyncStatus>("idle");
   const [pageCopy, setPageCopyState] = useState<PageCopySettings>({});
+  const [navPages, setNavPagesState] = useState<CustomPageNavItem[]>([]);
   const [, setTranslatorTick] = useState(0);
 
   const setPageCopy = useCallback((next: PageCopySettings) => {
     setPageCopyState(sanitizePageCopySettings(next));
+  }, []);
+
+  const setNavPages = useCallback((next: CustomPageNavItem[]) => {
+    setNavPagesState(Array.isArray(next) ? next : []);
   }, []);
 
   const userRef = useRef<MemberProfile | null>(null);
@@ -513,6 +521,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!cancelled && res?.pageCopy) {
           setPageCopyState(sanitizePageCopySettings(res.pageCopy));
         }
+        if (!cancelled && Array.isArray(res?.navPages)) {
+          setNavPagesState(res.navPages);
+        }
       })
       .catch(() => {});
 
@@ -522,10 +533,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setPageCopyState(sanitizePageCopySettings(detail));
       }
     };
+    const onNavPagesUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<CustomPageNavItem[]>).detail;
+      if (Array.isArray(detail)) {
+        setNavPagesState(detail);
+      }
+    };
     window.addEventListener("amilus:page-copy-updated", onPageCopyUpdated);
+    window.addEventListener("amilus:nav-pages-updated", onNavPagesUpdated);
     return () => {
       cancelled = true;
       window.removeEventListener("amilus:page-copy-updated", onPageCopyUpdated);
+      window.removeEventListener("amilus:nav-pages-updated", onNavPagesUpdated);
     };
   }, []);
 
@@ -616,6 +635,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         settingsSyncStatus,
         pageCopy,
         setPageCopy,
+        navPages,
+        setNavPages,
       }}
     >
       {children}
