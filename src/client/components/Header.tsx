@@ -509,7 +509,7 @@ export function Header() {
               {unreadNotificationCount > 0 && (
                 <span
                   data-testid="desktop-notifications-badge"
-                  className="pointer-events-none absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold leading-none text-slate-950 ring-2 ring-[#C4AE92] dark:bg-[#E0CEBA] dark:text-[#23262B] dark:ring-[#23262B]"
+                  className="pointer-events-none absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border border-[#faecc1]/80 bg-gradient-to-br from-[#edd596] via-[#dab567] to-[#be8d3b] px-1 text-[10px] font-bold leading-none text-[#090a0d] shadow-xs ring-2 ring-[#C4AE92] dark:border-transparent dark:bg-none dark:bg-[#E0CEBA] dark:text-[#23262B] dark:ring-[#23262B]"
                 >
                   {unreadBadgeText}
                 </span>
@@ -819,7 +819,7 @@ export function Header() {
             {unreadNotificationCount > 0 && (
               <span
                 data-testid="mobile-notifications-badge"
-                className="absolute top-0.5 right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9.5px] font-bold leading-none text-slate-950 ring-2 ring-[#C4AE92] dark:bg-[#E0CEBA] dark:text-[#23262B] dark:ring-[#23262B]"
+                className="absolute top-0.5 right-2 flex h-4 min-w-4 items-center justify-center rounded-full border border-[#faecc1]/80 bg-gradient-to-br from-[#edd596] via-[#dab567] to-[#be8d3b] px-1 text-[9.5px] font-bold leading-none text-[#090a0d] shadow-xs ring-2 ring-[#C4AE92] dark:border-transparent dark:bg-none dark:bg-[#E0CEBA] dark:text-[#23262B] dark:ring-[#23262B]"
               >
                 {unreadBadgeText}
               </span>
